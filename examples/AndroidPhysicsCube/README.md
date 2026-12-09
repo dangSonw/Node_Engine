@@ -1,27 +1,23 @@
 # Physics Cube
 
-Mở **AndroidPhysicsCube.nen**. Cube có rigid body động và rơi xuống sàn. Chạm màn hình Android hoặc bấm chuột trái trong Game View để đưa cube lên độ cao 3 rồi thả lại.
+Open **AndroidPhysicsCube.nen** to see a cube with a dynamic rigid body fall to the floor. Tap the Android screen or left-click in Game View to reset the cube to a height of 3 and drop it again.
 
-Chọn **Build → Build Android Game APK** để xuất APK debug cho arm64-v8a và x86_64. Công cụ dùng SDK Android 35, NDK r27c và JDK 17. APK nằm trong thư mục `dist/` của project.
+Choose **Build → Build Android Game APK** to export a debug APK for arm64-v8a and x86_64. The build uses Android SDK 35, NDK r27c and JDK 17. The APK is saved in the project's `dist/` folder.
 
-## Chạy và chỉnh sửa
+## Run and edit the project
 
-1. Thêm node từ Node Library hoặc nhấn Tab trong graph.
-2. Chọn node và nhấn F1 để xem tác dụng, IO, cách dùng và ví dụ.
-3. Khai báo biến trong Scene > Scene Variables… rồi nối các cổng cùng kiểu.
-4. Nhấn F5 để Play, F6 Pause, Shift+F5 Stop. Ctrl+S lưu project.
+1. Add a node from the Node Library, or press **Tab** in the graph.
+2. Select a node and press **F1** to see its inputs, outputs and usage examples.
+3. Declare variables under **Scene > Scene Variables…**, then connect ports of the same type.
+4. Press **F5** to play, **F6** to pause and **Shift+F5** to stop. Press **Ctrl+S** to save the project.
 
-## Tài liệu của project
+## Project documentation
 
-Mở **File > Project Markdown…** (Ctrl+Shift+M) để đọc, tạo và sửa `.md`.
-Chọn **New .md** rồi nhập `docs/notes.md`. Ctrl+S trong cửa sổ Markdown lưu tài liệu.
-Khung Preview hiển thị tiêu đề, danh sách, bảng, code và ảnh theo đường dẫn tương đối.
+Open **File > Project Markdown…** (**Ctrl+Shift+M**) to read, create or edit Markdown files. Choose **New .md**, enter `docs/notes.md` and press **Ctrl+S** in the Markdown window to save. The preview displays headings, lists, tables, code and images.
 
 ```markdown
-![Ví dụ ảnh](assets/example.png)
-[Mở ghi chú](docs/notes.md)
+![Example image](assets/example.png)
+[Open the notes](docs/notes.md)
 ```
 
-Đường dẫn tính từ thư mục chứa file Markdown. Lưu ảnh vào project trước khi chèn.
-File `.md` và ảnh hướng dẫn là dữ liệu nguồn cần giữ khi chia sẻ project.
-`generated/`, `build/`, `dist/` và cache là đầu ra có thể tạo lại.
+Paths are relative to the Markdown file. Save images in the project before linking to them. Include the Markdown files and their images when sharing the project. You can regenerate the cache and the contents of `generated/`, `build/` and `dist/`.

@@ -44,19 +44,6 @@
 | T06 | Asset dependency viewer, tài nguyên thiếu, lỗi, ngân sách mesh/texture | **Đạt trên Windows**. Đọc tham chiếu tĩnh scene/prefab/graph và glTF/GLB, chỉ ra file thiếu và lọc theo ngưỡng tam giác/kích thước ảnh. |
 | A01 | Runtime gameplay và physics trên Android, build và chạy trên thiết bị | **Đạt trên máy ảo Android 15 x86_64**. Cube Jolt rơi từ y = 3 xuống 0,550 ở frame 120. Chạm màn hình đưa cube lên lại (y = 2,715 ở frame 240). APK cuối 33,3 MiB có chữ ký v2 và hai ABI arm64-v8a/x86_64. Sau khi cài đè bản có tài nguyên rỗng, hai lần khởi động nguội đạt frame 144 và 147. Lần thứ ba cố ý làm rỗng một shader, app tự khôi phục và vẽ cube ở frame 149. Đã đối chiếu nội dung shader và game IR với APK, kiểm tra ảnh 720 × 1280. Khởi động lại Android và mở app đạt frame 151 với y = 0,550. Chưa thử điện thoại vật lý. |
 
-## Benchmark cube trên Windows
-
-Đo hai editor trên cùng máy Intel Iris Xe. Mỗi trạng thái lấy 12 mẫu cách nhau khoảng 1 giây. CPU tính trên toàn bộ CPU logic, RAM là tổng working set của cả nhóm tiến trình, GPU là bộ đếm engine bận nhất của nhóm. Nhịp zoom là một nấc mỗi 0,2 giây và đảo chiều sau bốn nấc. Đã xác nhận cube đổi kích thước trong cả hai cửa sổ trước khi đo. Máy ảo Android và trình biên dịch đã dừng.
-
-| Editor | Trạng thái | CPU | RAM (MiB) | GPU |
-|---|---|---:|---:|---:|
-| NodeEngine | Đứng yên | 0,74% | 279,4 | 3,61% |
-| NodeEngine | Zoom | 0,68% | 279,4 | 3,83% |
-| Renzora | Đứng yên | 1,31% | 1.633,5 | 3,17% |
-| Renzora | Zoom | 9,69% | 1.655,1 | 39,71% |
-
-NodeEngine chạy CubeTest trong Scene View với editor và tiến trình SDL. Renzora chạy bản sao scene cube có đèn hướng, tính cả editor và companion. Hai editor dùng viewport mặc định khác kích thước và thiết lập ánh sáng khác nhau. Số đo mô tả chi phí của hai phiên editor cụ thể.
-
 ## Kiểm chứng
 
 - G04: `tests/test_mesh_array.py` đo 2 draw cho 70 hộp cùng mesh, kiểm tra ảnh Vulkan. G06/G07: `tests/test_mesh_bake.py` đo hợp/trừ/giao lần lượt 1,4 / 0,4 / 0,6 đơn vị khối với hai hộp đơn vị lệch 0,4. Tham khảo mã nguồn [Manifold](https://github.com/elalish/manifold) cho CSG và [Fast Simplification](https://github.com/pyvista/fast-simplification) cho giảm tam giác. Python gọi thư viện native lúc dựng asset; game nạp glTF.
