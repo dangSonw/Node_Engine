@@ -1678,6 +1678,12 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 8040:
         if(args.size()!=2) throw std::runtime_error("Invalid argument count");
         rt::ApplyPrefabOverrides(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<bool>(args.at(1))); return 0.0;
+    case 8041:
+        if(args.size()!=4) throw std::runtime_error("Invalid argument count");
+        return rt::AcquirePooledPrefab(ctx, std::get<std::string>(args.at(0)), std::get<std::string>(args.at(1)), std::get<rt::Vec3>(args.at(2)), std::get<std::int64_t>(args.at(3)));
+    case 8042:
+        if(args.size()!=2) throw std::runtime_error("Invalid argument count");
+        rt::ReleasePooledPrefab(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<std::string>(args.at(1))); return 0.0;
     case 9001:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::GetPosition(ctx, std::get<rt::EntityRef>(args.at(0)));
@@ -1705,6 +1711,27 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 9010:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::GetWorldPosition(ctx, std::get<rt::EntityRef>(args.at(0)));
+    case 9011:
+        if(args.size()!=4) throw std::runtime_error("Invalid argument count");
+        rt::PlayMotionTimeline(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<std::string>(args.at(1)), std::get<double>(args.at(2)), std::get<bool>(args.at(3))); return 0.0;
+    case 9012:
+        if(args.size()!=2) throw std::runtime_error("Invalid argument count");
+        return rt::MotionProgress(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<std::string>(args.at(1)));
+    case 9013:
+        if(args.size()!=2) throw std::runtime_error("Invalid argument count");
+        rt::CancelMotionTimeline(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<std::string>(args.at(1))); return 0.0;
+    case 9014:
+        if(args.size()!=2) throw std::runtime_error("Invalid argument count");
+        return rt::MotionSpline(std::get<rt::Array<rt::Vec3>>(args.at(0)), std::get<double>(args.at(1)));
+    case 9015:
+        if(args.size()!=8) throw std::runtime_error("Invalid argument count");
+        rt::TweenTransform(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::Vec3>(args.at(1)), std::get<rt::Vec3>(args.at(2)), std::get<rt::Vec3>(args.at(3)), std::get<rt::Vec3>(args.at(4)), std::get<rt::Vec3>(args.at(5)), std::get<rt::Vec3>(args.at(6)), std::get<double>(args.at(7))); return 0.0;
+    case 9016:
+        if(args.size()!=3) throw std::runtime_error("Invalid argument count");
+        rt::FollowMotionSpline(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::Array<rt::Vec3>>(args.at(1)), std::get<double>(args.at(2))); return 0.0;
+    case 9017:
+        if(args.size()!=5) throw std::runtime_error("Invalid argument count");
+        rt::DriveMovingPlatform(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::Array<rt::Vec3>>(args.at(1)), std::get<double>(args.at(2)), std::get<rt::Vec3>(args.at(3)), std::get<double>(args.at(4))); return 0.0;
     case 10001:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::KeyHeld(ctx, std::get<std::string>(args.at(0)));
@@ -2047,6 +2074,15 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 15016:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::EvaluateCinematicCamera(ctx, std::get<double>(args.at(0)));
+    case 15017:
+        if(args.size()!=7) throw std::runtime_error("Invalid argument count");
+        rt::FirstPersonRig(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::EntityRef>(args.at(1)), std::get<rt::Vec3>(args.at(2)), std::get<double>(args.at(3)), std::get<double>(args.at(4)), std::get<double>(args.at(5)), std::get<double>(args.at(6))); return 0.0;
+    case 15018:
+        if(args.size()!=8) throw std::runtime_error("Invalid argument count");
+        rt::ThirdPersonRig(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::EntityRef>(args.at(1)), std::get<rt::Vec3>(args.at(2)), std::get<double>(args.at(3)), std::get<double>(args.at(4)), std::get<double>(args.at(5)), std::get<double>(args.at(6)), std::get<double>(args.at(7))); return 0.0;
+    case 15019:
+        if(args.size()!=8) throw std::runtime_error("Invalid argument count");
+        rt::OrbitCameraRig(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::EntityRef>(args.at(1)), std::get<rt::Vec3>(args.at(2)), std::get<double>(args.at(3)), std::get<double>(args.at(4)), std::get<double>(args.at(5)), std::get<double>(args.at(6)), std::get<double>(args.at(7))); return 0.0;
     case 17001:
         if(args.size()!=4) throw std::runtime_error("Invalid argument count");
         rt::PlaySound(ctx, std::get<std::string>(args.at(0)), std::get<std::string>(args.at(1)), std::get<bool>(args.at(2)), std::get<double>(args.at(3))); return 0.0;
@@ -2152,12 +2188,39 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 19005:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::UpdateWorldStreaming(ctx, std::get<rt::Vec2>(args.at(0)));
+    case 19006:
+        if(args.size()!=3) throw std::runtime_error("Invalid argument count");
+        return rt::AddNavAgent(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<double>(args.at(1)), std::get<double>(args.at(2)));
+    case 19007:
+        if(args.size()!=2) throw std::runtime_error("Invalid argument count");
+        return rt::NavMoveTo(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::Vec3>(args.at(1)));
+    case 19008:
+        if(args.size()!=2) throw std::runtime_error("Invalid argument count");
+        return rt::NavPatrol(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::Array<rt::Vec3>>(args.at(1)));
+    case 19009:
+        if(args.size()!=1) throw std::runtime_error("Invalid argument count");
+        rt::RemoveNavAgent(ctx, std::get<rt::EntityRef>(args.at(0))); return 0.0;
     case 20002:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::GetHealth(ctx, std::get<rt::EntityRef>(args.at(0)));
     case 20003:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::IsAlive(ctx, std::get<rt::EntityRef>(args.at(0)));
+    case 20004:
+        if(args.size()!=4) throw std::runtime_error("Invalid argument count");
+        return rt::NearestInteractable(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<std::string>(args.at(1)), std::get<double>(args.at(2)), std::get<bool>(args.at(3)));
+    case 20005:
+        if(args.size()!=4) throw std::runtime_error("Invalid argument count");
+        return rt::SensorOccupants(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<double>(args.at(1)), std::get<std::string>(args.at(2)), std::get<std::int64_t>(args.at(3)));
+    case 20006:
+        if(args.size()!=5) throw std::runtime_error("Invalid argument count");
+        return rt::CollectPickup(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::EntityRef>(args.at(1)), std::get<std::string>(args.at(2)), std::get<std::int64_t>(args.at(3)), std::get<double>(args.at(4)));
+    case 20007:
+        if(args.size()!=4) throw std::runtime_error("Invalid argument count");
+        rt::SetDoorOpen(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::Vec3>(args.at(1)), std::get<double>(args.at(2)), std::get<bool>(args.at(3))); return 0.0;
+    case 20008:
+        if(args.size()!=3) throw std::runtime_error("Invalid argument count");
+        return rt::TryCooldown(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<std::string>(args.at(1)), std::get<double>(args.at(2)));
     case 21001:
         if(args.size()!=3) throw std::runtime_error("Invalid argument count");
         return rt::InventoryAddItem(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<std::string>(args.at(1)), std::get<std::int64_t>(args.at(2)));
@@ -2251,6 +2314,12 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 23018:
         if(args.size()!=0) throw std::runtime_error("Invalid argument count");
         return rt::GameSavePending(ctx);
+    case 23019:
+        if(args.size()!=2) throw std::runtime_error("Invalid argument count");
+        rt::MarkCheckpoint(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::EntityRef>(args.at(1))); return 0.0;
+    case 23020:
+        if(args.size()!=1) throw std::runtime_error("Invalid argument count");
+        return rt::ReturnToCheckpoint(ctx, std::get<rt::EntityRef>(args.at(0)));
     case 26001:
         if(args.size()!=0) throw std::runtime_error("Invalid argument count");
         rt::QuitApplication(ctx); return 0.0;

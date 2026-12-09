@@ -1,0 +1,29 @@
+{
+  "assets": [
+    "assets/primitives/box-bf6bbe79b87ce900.gltf",
+    "assets/models/ground.gltf",
+    "assets/models/grid.png"
+  ],
+  "editor": {
+    "node_workflow": "3d"
+  },
+  "engine": {
+    "created_with": "0.1.0",
+    "last_saved_with": "0.1.0",
+    "minimum_version": "0.1.0"
+  },
+  "entry_scene": "main",
+  "format": "NodeEngine.Project",
+  "format_version": 1,
+  "name": "Physics Cube",
+  "project_id": "10e9807c-e86f-4da2-b722-0b3c9c13e1f1",
+  "scenes": [
+    {
+      "graph": "graphs/gameplay.json",
+      "id": "main",
+      "name": "Main",
+      "scene": "scenes/main.json"
+    }
+  ],
+  "version": 2
+}

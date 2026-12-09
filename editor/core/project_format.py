@@ -20,6 +20,9 @@ def _version(value):
 def validate_manifest(data, *, require_nen=False):
     if not isinstance(data, dict):
         raise ValueError('Project manifest must be an object')
+    if 'game_window' in data:
+        from .game_window import game_window
+        game_window(data)
     if 'type_definitions' in data or 'retired_type_ids' in data:
         from .project_types import project_type_library
         project_type_library(data)

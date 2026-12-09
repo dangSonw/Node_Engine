@@ -1,3 +1,4 @@
+#include "graph_trace.hpp"
 #include "runtime.hpp"
 #include <flecs.h>
 #include <exception>
@@ -275,7 +276,7 @@ void AdvanceTimers(Ctx& c) {
             if(!listener.filter.empty() && listener.filter!=delivery.name) continue;
             if(!OwnerActive(c,delivery.owner.id) || receiver->second.epoch!=epoch) break;
             EventScope scope(c); c.self=delivery.owner.id;
-            Tick(c,listener.node);
+            TraceTick(c,listener.node,"event");
             listener.callback(c,delivery.name,delivery.owner);
         }
     }
@@ -720,7 +721,7 @@ void NotifyEntityDestroyed(Ctx& c,EntityRef entity) {
         if(delivery.error) std::rethrow_exception(delivery.error);
         for(const auto& listener:delivery.listeners) {
             EventScope scope(c); c.self=receiver;
-            Tick(c,listener.node); listener.callback(c,{},EntityRef{receiver},*args);
+            TraceTick(c,listener.node,"event"); listener.callback(c,{},EntityRef{receiver},*args);
         }
     }
     c.current_node=origin; // Keep the originating operation on later commit failures.
@@ -765,7 +766,7 @@ void DrainEvents(Ctx& c) {
                 if((IsAnimationFinishedEvent(envelope.target.first) || IsAnimationNotifyEvent(envelope.target.first) || IsInputEvent(envelope.target.first)) && !listener.filter.empty() &&
                    listener.filter!=std::get<std::string>(envelope.args->at(IsInputEvent(envelope.target.first) ? 0 : 1))) continue;
                 EventScope scope(c); c.self=envelope.target.second;
-                Tick(c,listener.node);
+                TraceTick(c,listener.node,"event");
                 listener.callback(c,envelope.sender,EntityRef{c.self},*envelope.args);
             }
         }

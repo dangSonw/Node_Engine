@@ -1,12 +1,18 @@
 # Local toolchains, dependencies and Python caches
 /.venv/
-/deps/
+/deps/*
+!/deps/imgui-1.93.1/
+!/deps/ImGuizmo-5b473bc/
+!/deps/recastnavigation-1.6.0/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 *.egg-info/
+
+# User-authored projects opened by the development editor
+/projects/
 
 # Native builds and reproducible experiment/AI output
 /build/

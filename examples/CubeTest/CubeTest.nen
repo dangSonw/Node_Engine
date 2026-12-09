@@ -1,0 +1,24 @@
+{
+  "assets": [
+    "assets/models/cube.gltf"
+  ],
+  "engine": {
+    "created_with": "0.1.0",
+    "last_saved_with": "0.1.0",
+    "minimum_version": "0.1.0"
+  },
+  "entry_scene": "main",
+  "format": "NodeEngine.Project",
+  "format_version": 1,
+  "name": "CubeTest",
+  "project_id": "95b5e80d-667c-4e8a-872d-dafba7eda017",
+  "scenes": [
+    {
+      "graph": "graphs/gameplay.json",
+      "id": "main",
+      "name": "Main",
+      "scene": "scenes/main.json"
+    }
+  ],
+  "version": 2
+}

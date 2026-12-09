@@ -27,6 +27,38 @@ def legacy_project(tmp_path,version=1):
     return result
 
 
+def test_command_palette_routes_keyboard_choices(app,tmp_path):
+    from editor.ui.search import SearchDialog
+    path=create_project(tmp_path/'demo','Demo')
+    (path.parent/'assets/notes.txt').write_text('Notes')
+    window=MainWindow(path,QSettings(str(tmp_path/'editor.ini'),QSettings.IniFormat))
+    def choose(query):
+        def search():
+            dialog=QApplication.activeModalWidget()
+            if isinstance(dialog,SearchDialog):
+                dialog.search.setText(query)
+                if dialog.list.count()==1: QTest.keyClick(dialog.search,Qt.Key_Return)
+                else: dialog.reject()
+        QTimer.singleShot(0,search)
+        window.actions['Commands…'].trigger()
+    try:
+        window.show()
+        choose('entity player')
+        assert window.selected_entity_id()=='player'
+        choose('node start')
+        assert window.inspected_node.get_property('stable_id')=='start'
+        choose('asset notes.txt')
+        assert window.output_tabs.currentWidget() is window.asset_page
+        assert window.assets.currentItem().data(Qt.UserRole)=='assets/notes.txt'
+        choose('settings 2D')
+        assert window.node_workflow.currentData()=='2d'
+        choose('command create entity')
+        assert len(window.scene['entities'])==2
+    finally:
+        window.dirty=False
+        window.close()
+
+
 def test_nen_structure_unicode_identity_multiscene_and_relocation(tmp_path):
     path=create_project(tmp_path/'Trò chơi mới','Rắn 3D')
     assert path.name=='Trò chơi mới.nen' and not path.with_name('project.json').exists()

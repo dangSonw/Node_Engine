@@ -14,6 +14,8 @@
 #include "animation_scene.hpp"
 #include "random.hpp"
 #include "game_time.hpp"
+#include "gameplay_tools.hpp"
+#include "navigation.hpp"
 #include "flow.hpp"
 #include "continuations.hpp"
 #include "application.hpp"
@@ -50,6 +52,7 @@ struct Ctx {
     std::string scene_name="main";
     std::shared_ptr<Continuations> continuations;
     std::shared_ptr<PhysicsWorld> physics;
+    std::shared_ptr<NavigationCrowd> navigation;
     PhysicsScene physics_scene;
     AnimationScene animation;
     int64_t random_seed=0;
@@ -721,6 +724,7 @@ inline void LoadScene(Ctx& c, const Json& scene,const Json& identity_checkpoint=
     LoadInput(c,scene.value("input",Json()));
     c.events.reset();
     c.physics.reset();
+    c.navigation.reset();
     c.physics_scene={}; c.fixed_update={}; c.physics_advancing=false;
     c.animation={};
     c.random_seed=0; c.random_state=0;

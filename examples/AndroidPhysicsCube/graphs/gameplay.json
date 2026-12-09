@@ -1,0 +1,100 @@
+{
+  "links": [
+    {
+      "from": [
+        "tap",
+        "Out"
+      ],
+      "to": [
+        "press",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "tap",
+        "Down"
+      ],
+      "to": [
+        "press",
+        "Condition"
+      ]
+    },
+    {
+      "from": [
+        "press",
+        "True"
+      ],
+      "to": [
+        "raise",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "raise",
+        "Out"
+      ],
+      "to": [
+        "release",
+        "In"
+      ]
+    }
+  ],
+  "name": "Tap to drop cube",
+  "nodes": [
+    {
+      "id": "tap",
+      "position": [
+        0,
+        0
+      ],
+      "type": 10010,
+      "values": {
+        "Filter": "MouseLeft"
+      }
+    },
+    {
+      "id": "press",
+      "position": [
+        245,
+        0
+      ],
+      "type": 2001,
+      "values": {}
+    },
+    {
+      "id": "raise",
+      "position": [
+        480,
+        0
+      ],
+      "type": 9002,
+      "values": {
+        "Entity": "cube",
+        "Value": [
+          0,
+          3,
+          0
+        ]
+      }
+    },
+    {
+      "id": "release",
+      "position": [
+        715,
+        0
+      ],
+      "type": 11010,
+      "values": {
+        "Entity": "cube",
+        "Value": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  ],
+  "version": 1
+}

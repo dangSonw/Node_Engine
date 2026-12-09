@@ -193,6 +193,12 @@ def compile_graph(graph, scene=None, registry=None, *, global_types=None):
     if problems:
         raise GraphError(problems)
     scene = validate_scene(scene if scene is not None else {'entities':[], 'variables':{}})
+    surface = scene.get('features', {}).get('3d', {}).get('shader_graph', {})
+    if surface.get('version') == 1:
+        from copy import deepcopy
+        from .surface_graph import compile_surface
+        scene = deepcopy(scene)
+        scene['features']['3d']['surface_program'] = compile_surface(surface)
     scopes = scene.get('variable_scopes', {})
     variable_types = {(scopes.get(name, 'scene'), name): validate_variable(value, schema)[0] for name, value in scene['variables'].items()}
     variable_types.update({('global', name): kind for name, kind in (global_types or {}).items()})

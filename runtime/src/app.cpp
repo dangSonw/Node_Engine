@@ -1,6 +1,7 @@
 #define SDL_MAIN_USE_CALLBACKS 1
 #include "display.hpp"
 #include "channel.hpp"
+#include "graph_debugger.hpp"
 #include "input_devices.hpp"
 #include <SDL3/SDL_main.h>
 #include <fstream>
@@ -21,12 +22,56 @@ void BindEvents(rt::Ctx&);
 rt::Json CompiledScene();
 rt::Json CompiledProgram();
 #endif
+#ifdef NODE_ENGINE_GAME_CONFIG
+rt::Json GameWindowSettings();
+#endif
 struct App {
     rt::Ctx ctx;
     rt::Json ir;
     std::unique_ptr<rt::Display> display;
     std::unique_ptr<rt::GamepadDevices> gamepads;
     std::unique_ptr<rt::Channel> channel;
+    rt::GraphDebugger debugger;
+    void configure_debugger(const rt::Json& options) {
+        debugger.configure(options);
+        if(!debugger.enabled()) { rt::graph_trace={}; return; }
+        rt::graph_trace=[this](rt::Ctx& active,const char* kind) {
+            if(!debugger.enabled() || !debugger.visit(active,kind)) return;
+            release_cursor();
+            rt::PauseAudioOutput(active,true);
+            auto report=debugger.snapshot(active);
+            report["event"]="debug_break";
+            event(std::move(report));
+            for(;;) {
+                if(debugger.commands.empty()) debugger.receive(*channel);
+                if(debugger.commands.empty()) {
+                    SDL_PumpEvents();
+                    if(SDL_HasEvent(SDL_EVENT_QUIT)) throw rt::DebugInterrupt{{{"command","quit"}}};
+                    SDL_Delay(8);
+                    continue;
+                }
+                const auto message=debugger.pop();
+                const auto cmd=message.value("command",std::string{});
+                if(cmd=="quit" || cmd=="stop") throw rt::DebugInterrupt{message};
+                const bool resume=cmd=="debug_step" || cmd=="debug_continue";
+                if(cmd=="debug_config") debugger.configure(message);
+                else if(cmd=="debug_history") {
+                    auto current=debugger.snapshot(active); current["event"]="debug_history"; event(std::move(current));
+                } else if(!resume && cmd!="release_input") {
+                    event({{"event","debug_notice"},{"message","Continue or stop the graph before "+cmd},{"id",message.value("id",0)}});
+                    continue;
+                }
+                event({{"event","ack"},{"id",message.value("id",0)},{"command",cmd}});
+                if(resume) {
+                    debugger.resume(cmd=="debug_step");
+                    previous=SDL_GetTicksNS();
+                    rt::PauseAudioOutput(active,muted || !running);
+                    event({{"event","debug_resumed"}});
+                    return;
+                }
+            }
+        };
+    }
     std::filesystem::path root, save_root;
     bool running=false, started=false, quit=false;
     uint64_t previous=0, rendered=0, limit=0;
@@ -38,6 +83,46 @@ struct App {
     bool ui_replay_enabled=false;
     bool replay_enabled=false;
     bool cursor_released=false;
+    bool muted=false, editing=false;
+    bool game_menu=false;
+    std::optional<glm::dvec2> pending_pick;
+    void pick(double x,double y) {
+        if(!display->pick_camera_valid) return;
+        const auto [origin,ray]=display->screen_ray(x,y);
+        const auto hit=display->intersect(ctx,origin,ray);
+        event({{"event","entity_picked"},{"entity",hit?hit->id:""},{"x",x},{"y",y}});
+    }
+    void configure_window(const rt::Json& options) {
+        auto* window=display->window;
+        const auto title=options.at("title").get<std::string>();
+        if(!SDL_SetWindowTitle(window,title.c_str()) ||
+           !SDL_SetWindowSize(window,options.at("width").get<int>(),options.at("height").get<int>()))
+            throw std::runtime_error(SDL_GetError());
+        const auto mode=options.at("mode").get<std::string>();
+        if(mode=="Fullscreen" && !SDL_SetWindowFullscreen(window,true)) throw std::runtime_error(SDL_GetError());
+        if(mode=="Maximized" && !SDL_MaximizeWindow(window)) throw std::runtime_error(SDL_GetError());
+        game_menu=options.at("menu").get<bool>();
+    }
+    void show_game_menu() {
+        auto* window=display->window;
+        const bool full=(SDL_GetWindowFlags(window)&SDL_WINDOW_FULLSCREEN)!=0;
+        const SDL_MessageBoxButtonData buttons[]={
+            {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT|SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT,0,"Resume"},
+            {0,1,full?"Windowed":"Fullscreen"},{0,2,"Quit game"}};
+        SDL_MessageBoxData menu{};
+        menu.window=window; menu.title=SDL_GetWindowTitle(window); menu.message="Game paused";
+        menu.numbuttons=3; menu.buttons=buttons;
+        release_cursor();
+        rt::PauseAudioOutput(ctx,true);
+        int choice=-1;
+        if(!SDL_ShowMessageBox(&menu,&choice)) throw std::runtime_error(SDL_GetError());
+        if(choice==1 && !SDL_SetWindowFullscreen(window,!full)) throw std::runtime_error(SDL_GetError());
+        quit=choice==2;
+        rt::ClearInput(ctx); rt::ClearUiInput(ctx); pending_input.clear();
+        previous=SDL_GetTicksNS();
+        rt::PauseAudioOutput(ctx,muted || !running);
+        sync_cursor();
+    }
     ~App() { release_cursor(); ctx.ui.reset(); ctx.audio.reset(); }
     bool input_focus() const {
 #ifdef _WIN32
@@ -121,6 +206,10 @@ struct App {
         std::string feature_normal_map;
         if(features.contains("3d") && features.at("3d").is_object()) {
             const auto& three_d=features.at("3d");
+            if(three_d.contains("environment")) {
+                const auto atlas=three_d.at("environment").at("atlas").get<std::string>();
+                data.emplace("@environment:"+atlas,rt::LoadRuntimeTexture(root,atlas,"linear"));
+            }
             if(three_d.contains("pbr") && three_d.at("pbr").is_object() && three_d.at("pbr").contains("normal_map") && three_d.at("pbr").at("normal_map").is_string()) {
                 feature_normal_map=three_d.at("pbr").at("normal_map").get<std::string>();
                 runtime_textures.push_back(feature_normal_map);
@@ -134,6 +223,8 @@ struct App {
         return data;
     }
     void reset(const rt::Json* replacement=nullptr) {
+        pending_pick.reset();
+        if(display->gizmo) display->gizmo->cancel(ctx);
 #ifdef NODE_ENGINE_COMPILED
         const auto program=CompiledProgram();
 #else
@@ -182,7 +273,7 @@ struct App {
         if(rt::ProcessSceneChange(ctx,[&](const rt::Ctx& next) {prepared=display->prepare_upload(scene_meshes(next));},
             [&] {display->commit_upload(std::move(*prepared));},display->ui_renderer.get(),display->window)) {
             pending_input.clear(); if(!replay_enabled) neutral_input();
-            rt::PauseAudioOutput(ctx,!running);
+            rt::PauseAudioOutput(ctx,muted || !running);
             event({{"event","scene_changed"},{"scene",ctx.scene_name}});
             loaded(); display->update_ui(ctx); rt::DrainUiEvents(ctx);
         }
@@ -199,7 +290,7 @@ struct App {
             // Physical buttons belong to this session, not the saved keyboard state.
             // Replay keeps the checkpoint state for exact deterministic continuation.
             if(!replay_enabled) neutral_input();
-            rt::PauseAudioOutput(ctx,!running);
+            rt::PauseAudioOutput(ctx,muted || !running);
             event({{"event","scene_restored"},{"scene",ctx.scene_name}});
         }
         rt::DrainEvents(ctx);
@@ -222,7 +313,7 @@ struct App {
             process_scene_change();
             process_game_persistence();
         }
-        rt::PauseAudioOutput(ctx,false);
+        rt::PauseAudioOutput(ctx,muted);
         running=true; previous=SDL_GetTicksNS(); state();
         sync_cursor();
     }
@@ -264,6 +355,7 @@ struct App {
         sync_cursor();
     }
     SDL_AppResult finish() {
+        rt::graph_trace={};
         quit=true; running=false; release_cursor();
         bool okay=true;
         try {
@@ -296,7 +388,69 @@ struct App {
     void command(const rt::Json& m) {
         ctx.current_node.clear();
         auto cmd=m.at("command").get<std::string>();
-        if(cmd=="play") start();
+        if(cmd=="debug_config") configure_debugger(m);
+        else if(cmd=="debug_history") {
+            auto report=debugger.snapshot(ctx); report["event"]="debug_history"; event(std::move(report));
+        }
+        else if(cmd=="play") start();
+        else if(cmd=="step") {
+            if(!started || running) throw std::runtime_error("Pause playback before stepping");
+            update(1.0/60.0);
+            event({{"event","frame_stepped"},{"frame",ctx.frame}});
+        }
+        else if(cmd=="mute") {
+            muted=m.at("enabled").get<bool>();
+            rt::PauseAudioOutput(ctx,muted || !running);
+        }
+        else if(cmd=="edit_view") {
+            editing=m.at("enabled").get<bool>();
+            if(!editing && display->gizmo) {
+                display->gizmo->cancel(ctx);
+                display->gizmo.reset();
+                pending_pick.reset();
+            }
+        }
+        else if(cmd=="scene_gizmo") {
+            if(editing && !started) {
+                if(!display->gizmo && (m.value("grid",false) || m.value("tool",std::string("Select"))!="Select"))
+                    display->gizmo=std::make_unique<rt::SceneGizmo>(display->gpu,display->window);
+                if(display->gizmo) display->gizmo->configure(ctx,m);
+            }
+        }
+        else if(cmd=="trace_surface_ray") {
+            if(!editing) throw std::runtime_error("Surface ray queries require Scene view");
+            auto vector=[&](const char* key){
+                const auto& v=m.at(key);
+                if(!v.is_array() || v.size()!=3) throw std::runtime_error("Expected three ray coordinates");
+                return rt::finite(rt::Vec3(v[0].get<double>(),v[1].get<double>(),v[2].get<double>()));
+            };
+            auto origin=vector("origin"), dir=vector("direction");
+            if(glm::length(dir)<1e-10) throw std::runtime_error("Ray direction must be nonzero");
+            auto hit=display->intersect(ctx,origin,glm::normalize(dir),m.value("exclude",std::string{}));
+            const auto& q=*display->ray_query;
+            rt::Json answer={{"event","surface_ray"},{"request",m.at("id")},{"backend",q.backend},{"detail",q.detail},
+                {"blas_builds",q.blas_builds},{"tlas_builds",q.tlas_builds},{"tlas_updates",q.tlas_updates},{"entity",hit?hit->id:""}};
+            if(hit){answer["point"]=rt::vec_json(hit->point);answer["normal"]=rt::vec_json(hit->normal);}
+            event(answer);
+        }
+        else if(cmd=="place_entity") {
+            if(!editing || started) throw std::runtime_error("Surface placement requires Scene view");
+            std::optional<glm::dvec2> screen;
+            if(m.contains("x")) screen.emplace(m.at("x").get<double>(),m.at("y").get<double>());
+            auto result=display->placement(ctx,{m.at("entity").get<std::string>()},m.value("align",false),screen);
+            result["request"]=m.at("id");
+            event(result);
+        }
+        else if(cmd=="render_scale") display->render_scale=std::clamp(m.at("scale").get<double>(),.25,1.);
+        else if(cmd=="profile_gpu") {
+            if(m.at("enabled").get<bool>()) {
+                if(!display->gpu_timer) display->gpu_timer=std::make_unique<rt::GpuTimer>(display->gpu);
+            } else display->gpu_timer.reset();
+        }
+        else if(cmd=="focus_entity") {
+            display->game_camera=false;
+            display->frame_scene(ctx,m.at("entity").get<std::string>());
+        }
         else if(cmd=="pause") { rt::PauseAudioOutput(ctx,true); running=false; release_cursor(); rt::ClearInput(ctx); rt::ClearUiInput(ctx); pending_input.clear(); state(); }
         else if(cmd=="release_input") {
             cursor_released=true; release_cursor();
@@ -307,7 +461,7 @@ struct App {
                 rt::ClearUiInput(ctx);
             }
         }
-        else if(cmd=="stop") { reset(); state(); }
+        else if(cmd=="stop") { debugger.clear(); reset(); state(); }
         else if(cmd=="quit") { quit=true; release_cursor(); }
         else if(cmd=="load_ir") {
 #ifdef NODE_ENGINE_COMPILED
@@ -345,10 +499,24 @@ struct App {
             display->distance=std::max(.1,m.value("distance",display->distance));
             if(m.contains("distance")) display->auto_frame=false;
         } else if(cmd=="capture") display->screenshot(std::filesystem::u8path(m.at("path").get<std::string>()));
+        else if(cmd=="capture_passes") {
+            auto directory=std::filesystem::u8path(m.at("directory").get<std::string>());
+            if(!std::filesystem::is_directory(directory)) throw std::runtime_error("Frame capture directory is missing");
+            display->pass_capture_directory=directory;
+        }
         else throw std::runtime_error("Unknown runtime command: "+cmd);
         event({{"event","ack"},{"id",m.value("id",0)},{"command",cmd}});
     }
 };
+static SDL_AppResult report_app_failure(const std::exception& error) {
+#ifdef __ANDROID__
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,"%s",error.what());
+#else
+    std::cerr<<error.what()<<"\n";
+#endif
+    return SDL_APP_FAILURE;
+}
+
 SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
     auto* app=new App; *state=app;
     try {
@@ -389,7 +557,15 @@ SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
         if(app->ir.at("version")!=1) throw std::runtime_error("Unsupported IR");
 #endif
         if(!socket.empty()) { app->channel=std::make_unique<rt::Channel>(); app->channel->connect(socket); }
+#if defined(_WIN32) && defined(NODE_ENGINE_COMPILED)
+        SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON,"1");
+        SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL,"1");
+#endif
         app->display=std::make_unique<rt::Display>();
+        app->display->editor_geometry=bool(app->channel);
+#ifdef NODE_ENGINE_GAME_CONFIG
+        if(!app->channel) app->configure_window(GameWindowSettings());
+#endif
         if(!app->replay_enabled && !app->ui_replay_enabled) app->gamepads=std::make_unique<rt::GamepadDevices>();
         app->event({{"event","hello"},{"protocol_version",1},{"renderer",SDL_GetGPUDeviceDriver(app->display->gpu)}});
 #ifdef _WIN32
@@ -401,7 +577,7 @@ SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
         if(!app->channel) app->start(); else app->state();
         app->previous=SDL_GetTicksNS();
         return SDL_APP_CONTINUE;
-    } catch(const std::exception& e) { std::cerr<<e.what()<<"\n"; return SDL_APP_FAILURE; }
+    } catch(const std::exception& e) { return report_app_failure(e); }
 }
 SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
     auto& a=*static_cast<App*>(state);
@@ -411,9 +587,15 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
             a.quit=true; a.release_cursor(); return SDL_APP_CONTINUE;
         }
         if(a.quit || a.ctx.quit_requested) return SDL_APP_CONTINUE;
+        if(a.display->gizmo && a.display->gizmo->active()) a.display->gizmo->input(*event);
         if(a.gamepads) {
             a.gamepads->sync(a.running && !a.cursor_released && a.input_focus(),a.pending_input);
             a.gamepads->event(*event,a.running,a.pending_input);
+        }
+        if(a.game_menu && event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat &&
+           event->key.key==SDLK_F10 && !a.replay_enabled && !a.ui_replay_enabled) {
+            a.show_game_menu();
+            return SDL_APP_CONTINUE;
         }
         if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN && a.channel) {
 #ifdef _WIN32
@@ -425,7 +607,15 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
 #endif
         }
         if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN) { a.cursor_released=false; a.sync_cursor(); }
+        if(a.editing && !a.started && a.channel && event->type==SDL_EVENT_MOUSE_BUTTON_DOWN &&
+           event->button.button==SDL_BUTTON_LEFT) {
+            int w=1,h=1; SDL_GetWindowSize(a.display->window,&w,&h);
+            const double x=event->button.x/std::max(1,w),y=event->button.y/std::max(1,h);
+            if(a.display->gizmo && a.display->gizmo->active()) a.pending_pick=glm::dvec2(x,y);
+            else a.pick(x,y);
+        }
         if(event->type==SDL_EVENT_KEY_DOWN && event->key.key==SDLK_ESCAPE && a.channel) {
+            if(a.display->gizmo) a.display->gizmo->cancel(a.ctx);
             a.cursor_released=true; a.release_cursor();
             rt::ClearUiInput(a.ctx);
             a.pending_input.push_back({});
@@ -479,12 +669,14 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
             a.display->auto_frame=false;
         }
         return SDL_APP_CONTINUE;
-    } catch(const std::exception& e) { std::cerr<<e.what()<<"\n"; return SDL_APP_FAILURE; }
+    } catch(const std::exception& e) { return report_app_failure(e); }
 }
 SDL_AppResult SDL_AppIterate(void* state) {
     auto& a=*static_cast<App*>(state);
     try {
-        if(a.channel) for(auto& message:a.channel->receive()) {
+        if(a.channel) a.debugger.receive(*a.channel);
+        while(!a.debugger.commands.empty()) {
+            auto message=a.debugger.pop();
             try { a.command(message); }
             catch(const std::exception& e) { rt::CancelGamePersistence(a.ctx); rt::CancelSceneChange(a.ctx); a.event({{"event","node_error"},{"node",a.ctx.current_node},
                 {"message",e.what()},{"id",message.value("id",0)},{"command",message.value("command",std::string())}}); }
@@ -508,15 +700,39 @@ SDL_AppResult SDL_AppIterate(void* state) {
         if(a.ctx.quit_requested || (a.limit && a.rendered+1>=a.limit)) return a.finish();
         while(a.log_offset<a.ctx.logs.size()) a.event({{"event","log"},{"message",a.ctx.logs[a.log_offset++]}});
         a.display->render(a.ctx); ++a.rendered;
+        if(a.pending_pick) {
+            if(a.editing && (!a.display->gizmo || !a.display->gizmo->over))
+                a.pick(a.pending_pick->x,a.pending_pick->y);
+            a.pending_pick.reset();
+        }
+        if(a.display->gizmo && !a.display->gizmo->result.is_null()) {
+            a.event(a.display->gizmo->result);
+            a.display->gizmo->result=nullptr;
+        }
+        if(!a.display->completed_passes.is_null()) {
+            a.event(a.display->completed_passes);
+            a.display->completed_passes=nullptr;
+        }
         if(!a.display->completed_capture.empty()) {
             auto path=a.display->completed_capture.u8string();
             a.event({{"event","capture_done"},{"path",std::string(path.begin(),path.end())},
                      {"width",a.display->width},{"height",a.display->height}});
             a.display->completed_capture.clear();
         }
-        if(a.channel && a.rendered%15==0)
-            a.event({{"event","metrics"},{"frame",a.ctx.frame},{"frame_ms",elapsed*1000},{"entities",rt::EntityCount(a.ctx)}});
+        if(a.channel && a.rendered%15==0) {
+            rt::Json metrics={{"event","metrics"},{"frame",a.ctx.frame},{"frame_ms",elapsed*1000},{"entities",rt::EntityCount(a.ctx)},
+                     {"scene_draws",a.display->draws},{"scene_triangles",a.display->triangles},
+                     {"scene_width",a.display->scene_width},{"scene_height",a.display->scene_height}};
+            if(a.display->gpu_timer && a.display->gpu_timer->result) metrics["gpu_pass_ms"]=*a.display->gpu_timer->result;
+            a.event(std::move(metrics));
+        }
         return SDL_APP_CONTINUE;
-    } catch(const std::exception& e) { std::cerr<<e.what()<<"\n"; return SDL_APP_FAILURE; }
+    } catch(const std::exception& e) { return report_app_failure(e); }
+    catch(const rt::DebugInterrupt& interrupt) {
+        try {
+            a.command(interrupt.command);
+            return a.quit?a.finish():SDL_APP_CONTINUE;
+        } catch(const std::exception& error) { return report_app_failure(error); }
+    }
 }
 void SDL_AppQuit(void* state,SDL_AppResult) { delete static_cast<App*>(state); }

@@ -30,7 +30,7 @@ class BuildService(QObject):
         self.cancelled = False
         self._diagnostic_buffer = ''
 
-    def start(self, project_path, graph, scene, snapshot=None):
+    def start(self, project_path, graph, scene, snapshot=None, *, android=False):
         if self.busy:
             return
         request = Path(project_path).parent / "generated/build-request.json"
@@ -39,8 +39,9 @@ class BuildService(QObject):
         self._diagnostic_buffer = ''
         self.busy_changed.emit(True)
         self.process.setWorkingDirectory(str(ROOT))
-        self.process.start(sys.executable, ["-u", "-m", "editor.build_worker", "--request", str(request),
-                                            "--project", str(project_path)])
+        worker = (["editor.android_build",str(project_path),"--request",str(request)] if android else
+                  ["editor.build_worker","--request",str(request),"--project",str(project_path)])
+        self.process.start(sys.executable, ["-u","-m",*worker])
 
     def _read(self):
         text = bytes(self.process.readAllStandardOutput()).decode("utf-8", "replace")

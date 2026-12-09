@@ -20,10 +20,72 @@ from editor.core.functions import scoped_registry, ENTRY, RETURN, MIN_FUNCTION_I
 from editor.core.switches import node_spec, checked_cases, default_cases, case_port
 from .theme import PIN_COLORS
 from .search import SearchDialog
+from .graph_layout import GraphLayout, RoutedPipe, read_layout
 
 
 class GraphViewer(NodeViewer):
     port_dropped = Signal(str, str, str, QPointF)
+
+    def establish_connection(self, start_port, end_port):
+        pipe = RoutedPipe()
+        self.scene().addItem(pipe)
+        pipe.set_connections(start_port, end_port)
+        pipe.draw_path(pipe.input_port, pipe.output_port)
+        if start_port.node.selected or end_port.node.selected:
+            pipe.highlight()
+        pipe.setVisible(start_port.node.visible and end_port.node.visible)
+
+    def drawBackground(self, painter, rect):
+        super().drawBackground(painter, rect)
+        if hasattr(self, 'organization'):
+            self.organization.draw(painter)
+
+    def mouseDoubleClickEvent(self, event):
+        pos = event.position().toPoint()
+        pipe = next((p for p in self.items(pos) if isinstance(p, RoutedPipe)), None)
+        if pipe and event.button() == Qt.LeftButton:
+            self.organization.edit_bend(pipe, self.mapToScene(pos),
+                                        remove=bool(event.modifiers() & Qt.ShiftModifier))
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            pos = event.position().toPoint()
+            for pipe in self.items(pos):
+                if not isinstance(pipe, RoutedPipe):
+                    continue
+                route = self.organization.route(pipe)
+                for index, xy in enumerate(route['points'] if route else []):
+                    if (self.mapFromScene(QPointF(*xy))-pos).manhattanLength() <= 9:
+                        self.bend_drag = (pipe, route, index, xy)
+                        event.accept()
+                        return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if getattr(self, 'bend_drag', None):
+            pipe, route, index, _ = self.bend_drag
+            point = self.mapToScene(event.position().toPoint())
+            route['points'][index] = [point.x(), point.y()]
+            pipe.draw_path(pipe.input_port, pipe.output_port)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and getattr(self, 'bend_drag', None):
+            _, route, index, start = self.bend_drag
+            self.bend_drag = None
+            data = deepcopy(self.organization.data)
+            changed = route['points'][index] != start
+            route['points'][index] = start
+            if changed:
+                self.organization.change(data, 'Move wire bend')
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
     def cancel_connection(self):
         # NodeGraphQt detaches the visual wire before committing its undo command.
@@ -169,6 +231,7 @@ class GraphAdapter(QObject):
         stack = undo_stack if undo_stack is not None else QUndoStack(self)
         viewer = GraphViewer(undo_stack=stack)
         self.graph = NodeGraph(parent=self, viewer=viewer, undo_stack=stack)
+        self.organization = GraphLayout(self)
         viewer.port_dropped.connect(self.search_from_port, Qt.ConnectionType.QueuedConnection)
         self._search_usage = {}
         # NodeGraphQt installs window-wide undo accelerators even when embedded.
@@ -325,6 +388,9 @@ class GraphAdapter(QObject):
                                   "to": [target.node().get_property("stable_id"), target.name()]})
         result = {"version": 1, "name": self.name, "nodes": sorted(nodes, key=lambda n: n["id"]),
                   "links": sorted(links, key=lambda l: (l["from"], l["to"]))}
+        layout = self.organization.document(nodes, links)
+        if layout:
+            result['layout'] = layout
         if self.current_function is None and self.functions:
             result['functions'] = deepcopy(self.functions)
         if self.current_function is None and self.event_definitions:
@@ -409,6 +475,7 @@ class GraphAdapter(QObject):
                 self.configure_components(component_definitions)
             self.configure_functions(definitions, events)
             self.name = doc.get("name", "Gameplay")
+            self.organization.restore({})
             mapping = {}
             for i, data in enumerate(doc["nodes"]):
                 n = self.graph.create_node(f"obsidian.{class_name(self.registry[data['type']])}", name=data.get("label"),
@@ -427,6 +494,7 @@ class GraphAdapter(QObject):
                 src, out = link["from"]
                 dst, inp = link["to"]
                 mapping[str(src)].outputs()[out].connect_to(mapping[str(dst)].inputs()[inp], push_undo=False)
+            self.organization.restore(read_layout(doc.get('layout')))
             if clear_history: self.graph.undo_stack().clear()
             self.clear_selection()
             self.graph.fit_to_selection()

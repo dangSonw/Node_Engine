@@ -8,6 +8,7 @@ struct MaterialParameters {
     double opacity=1, alpha_cutoff=.5;
     std::string alpha_mode="opaque";
     bool unlit=false;
+    bool operator==(const MaterialParameters&) const = default;
 };
 struct MaterialBinding {
     std::string asset;

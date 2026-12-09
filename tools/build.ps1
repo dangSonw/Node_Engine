@@ -16,8 +16,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Cannot fingerprint native sources" }
     $toolchain = Get-ChildItem "$env:LOCALAPPDATA\Programs\llvm-mingw-*\bin\clang++.exe" | Sort-Object FullName | Select-Object -Last 1
     if (-not $toolchain) { throw "Install LLVM-MinGW or configure CMake manually with your compiler." }
-    $cmake = Join-Path $env:USERPROFILE ".local\bin\cmake.exe"
-    $ninja = Join-Path $env:USERPROFILE ".local\bin\ninja.exe"
+    $cmake = & "$root\.venv\Scripts\python.exe" -c "from editor.build_worker import find_tool; print(find_tool('cmake'))"
+    if ($LASTEXITCODE) { throw "CMake is unavailable" }
+    $ninja = & "$root\.venv\Scripts\python.exe" -c "from editor.build_worker import find_tool; print(find_tool('ninja'))"
+    if ($LASTEXITCODE) { throw "Ninja is unavailable" }
     $env:PATH = $toolchain.DirectoryName + ";" + $env:PATH
     $cCompiler = Join-Path $toolchain.DirectoryName 'clang.exe'
     $cOptions = @()

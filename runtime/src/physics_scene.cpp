@@ -1,5 +1,6 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "runtime.hpp"
+#include "water.hpp"
 #include <glm/gtx/euler_angles.hpp>
 
 namespace rt {
@@ -134,7 +135,10 @@ void AdvancePhysics(Ctx& c) {
         c.dt=FixedStep;
         if(c.fixed_update) { c.fixed_update(c); DrainEvents(c); }
         SyncPhysics(c);
-        if(c.physics) c.physics->step(FixedStep);
+        if(c.physics) {
+            ApplyWaterBuoyancy(c,c.physics_scene.ticks*FixedStep);
+            c.physics->step(FixedStep);
+        }
         std::vector<std::pair<int,std::string>> order;
         for(const auto& [id,binding]:c.physics_scene.bodies) {
             if(!binding.enabled||!IsEntityActive(c,{id})||c.physics->settings(id).motion=="static") continue;

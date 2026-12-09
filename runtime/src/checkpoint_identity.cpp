@@ -1,3 +1,4 @@
+#include "app_paths.hpp"
 #include "runtime.hpp"
 #include "../third_party/picosha2/picosha2.hpp"
 #include <SDL3/SDL.h>
@@ -125,7 +126,7 @@ Json GameProgramIdentity(const Json& program,const fs::path& root) {
     Json result={{"version",1},{"runtime",NODE_ENGINE_CHECKPOINT_ABI},{"program_sha256",picosha2::hash256_hex_string(encoded)},
         {"platform",SDL_GetPlatform()},{"pointer_bytes",sizeof(void*)},{"sdl",SDL_GetVersion()},{"mixer",MIX_Version()},{"assets",files}};
     if(uses_ui)
-        result["font"]=file_identity(fs::u8path(SDL_GetBasePath())/"fonts/RobotoMono-Regular.ttf");
+        result["font"]=file_identity(rt::RuntimeDataRoot()/"fonts/RobotoMono-Regular.ttf");
     return result;
 }
 }

@@ -1,0 +1,46 @@
+{
+  "entities": [
+    {
+      "id": "cube",
+      "mesh": "assets/models/cube.gltf",
+      "name": "Test Cube",
+      "position": [
+        0,
+        1,
+        0
+      ],
+      "rigid_body": {
+        "angular_damping": 0.05,
+        "continuous": false,
+        "enabled": true,
+        "friction": 0.5,
+        "gravity_scale": 1.0,
+        "half_extents": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "half_height": 0.5,
+        "linear_damping": 0.05,
+        "mask": 4294967295,
+        "mass": 1.0,
+        "motion": "static",
+        "radius": 0.5,
+        "restitution": 0.0,
+        "sensor": false,
+        "shape": "box"
+      },
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ],
+  "variables": {}
+}

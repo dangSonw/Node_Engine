@@ -1,3 +1,5 @@
+#include "app_paths.hpp"
+#include "graph_trace.hpp"
 #include "runtime.hpp"
 #include <RmlUi_Platform_SDL.h>
 #include <regex>
@@ -82,7 +84,7 @@ void PrepareUi(Ctx& c,const std::filesystem::path& root,Rml::RenderInterface* re
     auto& s=system(c); check(!s.prepared,"UI is already prepared");
     if(s.assets.empty()) { s.prepared=true; return; }
     const auto project=std::filesystem::canonical(root);
-    const auto font=std::filesystem::u8path(SDL_GetBasePath())/"fonts/RobotoMono-Regular.ttf";
+    const auto font=rt::RuntimeDataRoot()/"fonts/RobotoMono-Regular.ttf";
     s.source=utf8(project/"inline-ui.rml");
     // Preflight every template with the real parser, layout, image decoder and
     // font engine before committing the replacement scene or GPU resources.
@@ -116,7 +118,7 @@ void DrainUiEvents(Ctx& c) {
                     if(!s.session->alive(event)) break;
                     if(listener.kind!=event.type || (!listener.widget.empty() && listener.widget!=event.document) ||
                        (!listener.element.empty() && listener.element!=event.element)) continue;
-                    c.locals.clear(); Tick(c,listener.node); listener.callback(c,event); DrainEvents(c); layout(c);
+                    c.locals.clear(); TraceTick(c,listener.node,"event"); listener.callback(c,event); DrainEvents(c); layout(c);
                 }
             }
         }

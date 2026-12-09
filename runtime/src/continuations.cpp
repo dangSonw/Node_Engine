@@ -1,3 +1,4 @@
+#include "graph_trace.hpp"
 #include "node_code.hpp"
 #include "../third_party/picosha2/picosha2.hpp"
 
@@ -110,7 +111,7 @@ void run(Ctx& c,Continuations& system,Task task) {
             bool again=false;
             if(segment.kind=="while") again=std::get<bool>(evaluate(c,system,task,segment.ref,0));
             else again=segment.pc<segment.count;
-            Tick(c,node);
+            TraceTick(c,node);
             if(!again) { f.stack.pop_back(); continue; }
             if(segment.kind=="foreach") {
                 // Array contents are captured once, not re-read after a suspension.
@@ -145,7 +146,7 @@ void run(Ctx& c,Continuations& system,Task task) {
         capture_scope(f.locals,s.at("locals"));
         if(op=="latent") {
             const auto owner=std::get<EntityRef>(evaluate(c,system,task,iid,0));
-            Tick(c,node);
+            TraceTick(c,node);
             if(!owner.id.empty()) NativeEntity(c,owner.id);
             auto duplicate=std::find_if(system.pending.begin(),system.pending.end(),[&](const auto& pending){
                 return pending.second.owner==owner.id && instruction(system,pending.second.wait).at("node")==node;
@@ -174,7 +175,7 @@ void run(Ctx& c,Continuations& system,Task task) {
         if(op=="while") { ++segment.pc; push(f,{"while",iid}); continue; }
         std::vector<Value> args;
         for(std::size_t i=0;i<s.at("args").size();++i) args.push_back(evaluate(c,system,task,iid,i));
-        Tick(c,node); ++segment.pc;
+        TraceTick(c,node); ++segment.pc;
         if(op=="return") {
             const auto fid=f.function;
             check(fid!=0,"Unexpected continuation return");
@@ -273,7 +274,7 @@ void AdvanceContinuations(Ctx& c) {
         const auto& s=instruction(system,task.wait);
         bool ready=false;
         try {
-            Tick(c,s.at("node").get<std::string>());
+            TraceTick(c,s.at("node").get<std::string>());
             if(s.at("type")==2013) ready=std::get<bool>(evaluate(c,system,task,task.wait,1));
             else if(task.unscaled || !c.time_frozen) {
                 const double step=task.unscaled ? c.unscaled_dt : c.dt;

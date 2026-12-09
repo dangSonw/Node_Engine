@@ -18,7 +18,29 @@ from .core.scene import asset_path
 
 
 def find_tool(name):
+    bundled = {"cmake": "cmake-*/bin/cmake.exe", "ninja": "ninja.exe", "clang++": "llvm-mingw-*/bin/clang++.exe"}
+    if os.name == "nt" and name in bundled:
+        installed = sorted((ROOT / "toolchains").glob(bundled[name]))
+        if installed:
+            return installed[-1]
     path = shutil.which(name)
+    if name == 'cmake' and os.name == 'nt':
+        # A moved Python/uv installation can leave a discoverable launcher that
+        # can no longer start CMake. The shared runtime cache records its binary.
+        cache = ROOT/'build/CMakeCache.txt'
+        candidates = [path, Path.home()/'.local/bin/cmake.exe']
+        if cache.is_file():
+            candidates.extend(line.partition('=')[2] for line in cache.read_text('utf-8').splitlines()
+                              if line.startswith('CMAKE_COMMAND:INTERNAL='))
+        for candidate in dict.fromkeys(candidates):
+            if candidate and Path(candidate).is_file() and Path(candidate).name.lower()=='cmake.exe':
+                try:
+                    probe=subprocess.run([str(candidate),'--version'],capture_output=True,timeout=5)
+                    if probe.returncode==0 and probe.stdout.startswith(b'cmake version'):
+                        return Path(candidate)
+                except (OSError,subprocess.TimeoutExpired):
+                    continue
+        raise RuntimeError('Cannot launch CMake. Check the installed CMake executable and PATH.')
     if path:
         return Path(path)
     local = Path.home() / ".local/bin" / (name + (".exe" if os.name == "nt" else ""))
@@ -31,10 +53,15 @@ def find_tool(name):
     raise RuntimeError(f"Required build tool is missing: {name}")
 
 
-def stage_assets(project_root,destination,scene=None):
+def stage_assets(project_root,destination,scene=None,*,fresh=False):
     """Replace the generated asset copy, including files removed from the source."""
     project_root=Path(project_root).resolve(); destination=Path(destination)
-    if destination.resolve()!=project_root/'build' or destination.is_symlink():
+    if fresh:
+        # A separate packaging workspace is created exclusively for this export.
+        # Never run the replacement path over pre-existing files in that case.
+        if destination.is_symlink() or destination.absolute()!=destination.resolve() or not destination.is_dir() or any(destination.iterdir()):
+            raise RuntimeError('Fresh asset staging requires an empty local directory')
+    elif destination.resolve()!=project_root/'build' or destination.is_symlink():
         raise RuntimeError('Asset staging requires the project build directory')
     target=destination/'assets'
     if target.is_symlink() or target.resolve()!=destination.resolve()/'assets':
@@ -106,8 +133,15 @@ def build(project, request):
     project = Path(project).resolve()
     data = json.loads(Path(request).read_text("utf-8"))
     ir = compile_project(data)
+    from .core.game_window import game_window, build_icon
+    from .core.project_format import load_manifest
+    settings = game_window(data if 'game_window' in data else load_manifest(project))
     generated = project.parent / "generated"
     source = export(ir, generated)
+    from .core.codegen import quoted
+    config_source = generated/'game-window.generated.cpp'
+    encoded = quoted(json.dumps(settings,ensure_ascii=False,separators=(',',':')))
+    write_text_if_changed(config_source, '#include "values.hpp"\nrt::Json GameWindowSettings() { return rt::Json::parse('+encoded+'); }\n')
     hook_source = generated / 'node-code.generated.cpp'
     hook_hash = hashlib.sha256(hook_source.read_bytes()).hexdigest()
     write_text_if_changed(ROOT / "runtime/generated/adapters.generated.cpp", generate_adapters())
@@ -122,10 +156,12 @@ def build(project, request):
     has_c_compiler=cache.exists() and any(line.startswith('CMAKE_C_COMPILER:FILEPATH=')
                                         for line in cache.read_text('utf-8').splitlines())
     c_options=[] if has_c_compiler else [f"-DCMAKE_C_COMPILER={compiler.with_name('clang' + compiler.suffix)}"]
+    if os.name == 'nt':
+        c_options.append(f"-DNODE_ENGINE_GAME_ICON={build_icon(project.parent, settings, generated)}")
     commands = [
         [cmake, "-S", ROOT, "-B", destination, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}",
          f"-DCMAKE_CXX_COMPILER={compiler}", *c_options,
-         f"-DNODE_ENGINE_GENERATED={source}", "-DCMAKE_BUILD_TYPE=Release",
+         f"-DNODE_ENGINE_GENERATED={source}", f"-DNODE_ENGINE_GAME_CONFIG={config_source}", "-DCMAKE_BUILD_TYPE=Release",
          "-DNODE_ENGINE_SDL=ON"],
         [cmake, "--build", destination, "--parallel", "2"],
     ]

@@ -1,4 +1,7 @@
+#include "app_paths.hpp"
 #include "display.hpp"
+#include "water.hpp"
+#include "frame_capture.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <cstring>
@@ -7,8 +10,8 @@
 
 namespace rt {
 static void require(bool okay) { if(!okay) throw std::runtime_error(SDL_GetError()); }
-static SDL_GPUShader* shader(SDL_GPUDevice* gpu, const char* filename, SDL_GPUShaderStage stage, uint32_t uniforms, uint32_t samplers=0) {
-    std::filesystem::path path=std::filesystem::u8path(SDL_GetBasePath())/"shaders"/filename;
+SDL_GPUShader* LoadDisplayShader(SDL_GPUDevice* gpu, const char* filename, SDL_GPUShaderStage stage, uint32_t uniforms, uint32_t samplers) {
+    std::filesystem::path path=rt::RuntimeDataRoot()/"shaders"/filename;
     auto encoded=path.u8string();
     size_t length=0; void* bytes=SDL_LoadFile(reinterpret_cast<const char*>(encoded.c_str()),&length);
     if(!bytes) throw std::runtime_error("Cannot read shader: "+path.string());
@@ -25,8 +28,17 @@ Display::Display() {
     gpu=SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV,false,nullptr); require(gpu!=nullptr);
     require(SDL_ClaimWindowForGPUDevice(gpu,window));
     require(SDL_SetGPUSwapchainParameters(gpu,window,SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR,SDL_GPU_PRESENTMODE_VSYNC));
-    auto* vs=shader(gpu,"Mesh.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,1);
-    auto* fs=shader(gpu,"Mesh.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,2);
+    configure_scene_pipeline(SDL_GetGPUSwapchainTextureFormat(gpu,window));
+}
+void Display::configure_scene_pipeline(SDL_GPUTextureFormat format) {
+    if(scene_format==format) return;
+    for(auto slot:{&pipeline,&blend_pipeline,&sky_pipeline,&grid_pipeline}) {
+        if(*slot) SDL_ReleaseGPUGraphicsPipeline(gpu,*slot);
+        *slot=nullptr;
+    }
+    scene_format=format;
+    auto* vs=LoadDisplayShader(gpu,"Mesh.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,2);
+    auto* fs=LoadDisplayShader(gpu,"Mesh.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,3,4);
     SDL_GPUVertexBufferDescription vb{}; vb.slot=0; vb.pitch=sizeof(Vertex); vb.input_rate=SDL_GPU_VERTEXINPUTRATE_VERTEX;
     SDL_GPUVertexAttribute attrs[5]{};
     attrs[0].location=0; attrs[0].buffer_slot=0; attrs[0].format=SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3; attrs[0].offset=0;
@@ -34,7 +46,7 @@ Display::Display() {
     attrs[2].location=2; attrs[2].buffer_slot=0; attrs[2].format=SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2; attrs[2].offset=28;
     attrs[3].location=3; attrs[3].buffer_slot=0; attrs[3].format=SDL_GPU_VERTEXELEMENTFORMAT_FLOAT; attrs[3].offset=36;
     attrs[4].location=4; attrs[4].buffer_slot=0; attrs[4].format=SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3; attrs[4].offset=40;
-    SDL_GPUColorTargetDescription target_desc{}; target_desc.format=SDL_GetGPUSwapchainTextureFormat(gpu,window);
+    SDL_GPUColorTargetDescription target_desc{}; target_desc.format=scene_format;
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader=vs; info.fragment_shader=fs;
     info.vertex_input_state={&vb,1,attrs,5};
@@ -62,18 +74,29 @@ Display::Display() {
 Display::~Display() {
     if(gpu) {
         SDL_WaitForGPUIdle(gpu);
+        scene_effects.reset();
+        reflections.reset();
+        shadow_map.reset();
+        ray_query.reset();
+        gpu_timer.reset();
+        if(post_pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,post_pipeline);
+        if(post_sampler) SDL_ReleaseGPUSampler(gpu,post_sampler);
+        gizmo.reset();
         ui_renderer.reset();
         if(depth) SDL_ReleaseGPUTexture(gpu,depth);
+        if(scaled_color) SDL_ReleaseGPUTexture(gpu,scaled_color);
         deformations.clear(); meshes.clear();
         if(pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,pipeline);
         if(blend_pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,blend_pipeline);
+        if(grid_pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,grid_pipeline);
+        if(sky_pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,sky_pipeline);
         if(window) SDL_ReleaseWindowFromGPUDevice(gpu,window);
         SDL_DestroyGPUDevice(gpu);
     }
     if(window) SDL_DestroyWindow(window);
     SDL_Quit();
 }
-static std::shared_ptr<GpuMesh> upload_mesh(SDL_GPUDevice* gpu,const MeshData& mesh) {
+static std::shared_ptr<GpuMesh> upload_mesh(SDL_GPUDevice* gpu,const MeshData& mesh,bool editor_geometry) {
     auto result=std::make_shared<GpuMesh>(); result->gpu=gpu;
     const auto vbytes=static_cast<Uint32>(mesh.vertices.size()*sizeof(Vertex));
     const auto ibytes=static_cast<Uint32>(mesh.indices.size()*sizeof(uint32_t));
@@ -133,6 +156,11 @@ static std::shared_ptr<GpuMesh> upload_mesh(SDL_GPUDevice* gpu,const MeshData& m
     result->parts=mesh.parts; result->materials=mesh.materials;
     result->minimum=mesh.minimum; result->maximum=mesh.maximum;
     result->animation=mesh.animation;
+    if(editor_geometry) {
+        result->pick_positions.reserve(mesh.vertices.size());
+        for(const auto& v:mesh.vertices) result->pick_positions.emplace_back(v.x,v.y,v.z);
+        result->pick_indices=mesh.indices;
+    }
     if(mesh.animation) { result->vertices=mesh.vertices; result->deformation=mesh.deformation; }
     return result;
 }
@@ -141,21 +169,23 @@ void Display::upload(const std::map<std::string,MeshData>& data,const Ctx& ctx) 
 }
 std::map<std::string,std::shared_ptr<GpuMesh>> Display::prepare_upload(const std::map<std::string,MeshData>& data) {
     std::map<std::string,std::shared_ptr<GpuMesh>> prepared;
-    for(const auto& [key,mesh]:data) prepared.emplace(key,upload_mesh(gpu,mesh));
+    for(const auto& [key,mesh]:data) prepared.emplace(key,upload_mesh(gpu,mesh,editor_geometry));
     require(SDL_WaitForGPUIdle(gpu));
     return prepared;
 }
 void Display::commit_upload(std::map<std::string,std::shared_ptr<GpuMesh>>&& prepared) noexcept {
+    ray_query.reset(); scene_effects.reset(); reflections.reset();
     deformations.clear(); meshes.swap(prepared);
     needs_initial_frame=true; auto_frame=true;
 }
-void Display::frame_scene(const Ctx& ctx) {
-    auto_frame=true;
+void Display::frame_scene(const Ctx& ctx,const std::string& entity) {
+    auto_frame=entity.empty();
     const auto entities=RenderEntities(ctx);
     if(entities.empty()) return;
     Vec3 minimum(std::numeric_limits<double>::max()), maximum(std::numeric_limits<double>::lowest());
     bool any=false;
     for(const auto& instance:entities) {
+        if(!entity.empty() && instance.id!=entity) continue;
         const auto& mesh=*meshes.at(instance.mesh);
         auto matrix=instance.matrix;
         for(int corner=0;corner<8;++corner) {
@@ -164,6 +194,10 @@ void Display::frame_scene(const Ctx& ctx) {
             Vec3 world(glm::vec3(matrix*glm::vec4(local,1.f)));
             minimum=glm::min(minimum,world); maximum=glm::max(maximum,world); any=true;
         }
+    }
+    if(!any && !entity.empty() && EntityExists(ctx,{entity})) {
+        minimum=maximum=Vec3(GetWorldMatrix(ctx,{entity})[3]);
+        any=true;
     }
     if(any) {
         needs_initial_frame=false;
@@ -181,7 +215,7 @@ void Display::prepare_ui(Ctx& ctx,const std::filesystem::path& root) {
     update_ui(ctx);
 }
 void Display::ensure_ui_renderer() {
-    if(!ui_renderer) ui_renderer=std::make_unique<UiRenderer>(gpu,window,std::filesystem::u8path(SDL_GetBasePath())/"shaders");
+    if(!ui_renderer) ui_renderer=std::make_unique<UiRenderer>(gpu,window,rt::RuntimeDataRoot()/"shaders");
 }
 void Display::update_ui(Ctx& ctx) {
     int w=0,h=0; SDL_GetWindowSizeInPixels(window,&w,&h);
@@ -252,39 +286,116 @@ void Display::render(Ctx& ctx) {
         SDL_CancelGPUCommandBuffer(command); throw std::runtime_error(SDL_GetError());
     }
     if(!swap || !w || !h) { SDL_SubmitGPUCommandBuffer(command); return; }
-    if(w!=width || h!=height) {
+    const Uint32 sw=std::max(1u,Uint32(w*render_scale)),sh=std::max(1u,Uint32(h*render_scale));
+    const bool timed=gpu_timer && capture_path.empty() && pass_capture_directory.empty() && gpu_timer->begin(command);
+    const auto& features=FeatureMetadata(ctx);
+    const auto& three_d=features.value("3d",Json::object());
+    const auto post=three_d.value("post_process",Json::object());
+    const auto reflection=three_d.value("reflections",Json::object());
+    const bool reflect=!reflection.value("entity",std::string{}).empty();
+    const bool changed_reflection=reflect!=bool(reflections);
+    if(reflect && !reflections) reflections=std::make_unique<Reflections>(gpu);
+    if(!reflect) reflections.reset();
+    const bool hdr=post.value("enabled",false);
+    auto format=SDL_GetGPUSwapchainTextureFormat(gpu,window);
+    auto requested=hdr?SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT:format;
+    const bool changed=scene_format!=requested;
+    configure_scene_pipeline(requested);
+    const auto effects=three_d.value("effects",Json::array());
+    if(changed || effects.empty()) scene_effects.reset();
+    if(!scene_effects && !effects.empty()) scene_effects=std::make_unique<SceneEffects>(gpu,scene_format);
+    if(changed_reflection || changed || w!=width || h!=height || sw!=scene_width || sh!=scene_height) {
         if(depth) SDL_ReleaseGPUTexture(gpu,depth);
+        if(scaled_color) { SDL_ReleaseGPUTexture(gpu,scaled_color); scaled_color=nullptr; }
         SDL_GPUTextureCreateInfo info{};
         info.type=SDL_GPU_TEXTURETYPE_2D; info.format=SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-        info.usage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
-        info.width=w; info.height=h; info.layer_count_or_depth=1; info.num_levels=1; info.sample_count=SDL_GPU_SAMPLECOUNT_1;
+        info.usage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        info.width=sw; info.height=sh; info.layer_count_or_depth=1; info.num_levels=1; info.sample_count=SDL_GPU_SAMPLECOUNT_1;
         depth=SDL_CreateGPUTexture(gpu,&info); require(depth!=nullptr); width=w; height=h;
+        scene_width=sw; scene_height=sh;
+        if(reflect || hdr || w!=sw || h!=sh) {
+            info.format=scene_format;
+            info.usage=SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+            scaled_color=SDL_CreateGPUTexture(gpu,&info); require(scaled_color!=nullptr);
+        }
         if(auto_frame) frame_scene(ctx);
     }
-    SDL_GPUColorTargetInfo color{}; color.texture=swap;
+    draws=triangles=0; pick_camera_valid=false;
+    SDL_GPUColorTargetInfo color{}; color.texture=scaled_color ? scaled_color : swap;
     // Linear values preserve the existing dark background on the sRGB swapchain.
     color.clear_color={.003333f,.004809f,.007454f,1}; color.load_op=SDL_GPU_LOADOP_CLEAR; color.store_op=SDL_GPU_STOREOP_STORE;
     SDL_GPUDepthStencilTargetInfo depth_info{}; depth_info.texture=depth; depth_info.clear_depth=1.0f;
-    depth_info.load_op=SDL_GPU_LOADOP_CLEAR; depth_info.store_op=SDL_GPU_STOREOP_DONT_CARE;
+    depth_info.load_op=SDL_GPU_LOADOP_CLEAR;
+    depth_info.store_op=!reflect && !scene_effects && pass_capture_directory.empty()?SDL_GPU_STOREOP_DONT_CARE:SDL_GPU_STOREOP_STORE;
     depth_info.stencil_load_op=SDL_GPU_LOADOP_DONT_CARE; depth_info.stencil_store_op=SDL_GPU_STOREOP_DONT_CARE;
-    auto* pass=SDL_BeginGPURenderPass(command,&color,1,&depth_info); require(pass!=nullptr);
     const auto entities=RenderEntities(ctx);
     const bool selected=uses_game_camera(ctx);
     const auto camera=selected ? GameCameraMatrices(ctx,double(w)/h) : std::nullopt;
-    if(!entities.empty() && (!selected || camera)) {
-        float ry=glm::radians(float(yaw)), rp=glm::radians(float(pitch));
+    glm::mat4 editor_view(1.f),editor_projection(1.f);
+    const auto& environment=three_d.value("environment",Json::object());
+    float ry=glm::radians(float(yaw)), rp=glm::radians(float(pitch));
         glm::vec3 center(target);
         glm::vec3 eye=center+float(distance)*glm::vec3(std::sin(ry)*std::cos(rp),std::sin(rp),std::cos(ry)*std::cos(rp));
         auto view=glm::lookAtRH(eye,center,glm::vec3(0,1,0));
         auto projection=glm::perspectiveRH_ZO(glm::radians(45.f),float(w)/float(h),0.01f,float(distance*30+100));
-        if(camera) { view=camera->first; projection=camera->second; }
+        if(camera) { view=camera->first; projection=camera->second; eye=glm::vec3(glm::inverse(view)[3]); }
+    ShadowUniforms shadows;
+    const auto lighting=three_d.value("lights",Json::array());
+    const auto settings=three_d.value("shadows",Json::object());
+    for(size_t i=0;i<std::min<size_t>(4,lighting.size());++i) {
+        const auto& light=lighting[i];
+        const auto kind=light.value("kind",std::string("point"));
+        const auto v=light.value("direction",Json::array({.3,.8,.5}));
+        glm::vec3 dir{v[0].get<float>(),v[1].get<float>(),v[2].get<float>()};
+        if(glm::length(dir)<.0001f) continue;
+        dir=glm::normalize(dir);
+        if(kind=="spot") shadows.cones[i]=glm::vec4(dir,std::cos(glm::radians(light.value("angle",30.f))));
+        if(kind=="directional" && light.value("casts_shadow",false) && shadows.settings.x<0) {
+            if(!shadow_map) shadow_map=std::make_unique<ShadowMap>(gpu);
+            shadows.settings={float(i),0,settings.value("bias",.0006f),float(settings.value("debug",0))};
+            shadow_map->render(*this,command,entities,view,projection,dir,settings.value("distance",40.f),shadows);
+        }
+    }
+    auto* pass=SDL_BeginGPURenderPass(command,&color,1,&depth_info); require(pass!=nullptr);
+    if((!entities.empty() || !environment.empty() || (gizmo && gizmo->active())) && (!selected || camera)) {
+        inverse_view_projection=glm::inverse(projection*view); pick_camera_valid=true;
+        editor_view=view; editor_projection=projection;
         // Up to four directional/point lights are uploaded to the compact mesh
         // material UBO. Clustered-light authoring remains a later scale-up.
         glm::vec4 pbr(-1.f,1.f,0.f,0.f), scene_emission(0.f);
         glm::vec4 light_direction_intensity[4]={{.3f,.8f,.5f,1.f},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
         glm::vec4 light_color_kind[4]={{1.f,1.f,1.f,0.f},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
         std::string feature_normal_map;
-        const auto features=FeatureMetadata(ctx);
+        const GpuMesh* probe=nullptr;
+        glm::vec4 environment_settings(0.f);
+        if(auto it=meshes.find("@environment:"+environment.value("atlas",std::string{}));it!=meshes.end()) {
+            probe=it->second.get();
+            environment_settings={environment.at("scale").get<float>()*environment.value("intensity",1.f),
+                                  probe->texels[0].y*7.f,0,0};
+            pbr={0.f,.5f,1.f,0.f};
+            if(environment.value("visible",true)) {
+                if(!sky_pipeline) {
+                    auto* vs=LoadDisplayShader(gpu,"Sky.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,0);
+                    auto* fs=LoadDisplayShader(gpu,"Sky.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+                    SDL_GPUColorTargetDescription target_desc{};
+                    target_desc.format=scene_format;
+                    SDL_GPUGraphicsPipelineCreateInfo info{};
+                    info.vertex_shader=vs; info.fragment_shader=fs; info.primitive_type=SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+                    info.rasterizer_state.fill_mode=SDL_GPU_FILLMODE_FILL;
+                    info.rasterizer_state.cull_mode=SDL_GPU_CULLMODE_NONE;
+                    info.target_info.num_color_targets=1; info.target_info.color_target_descriptions=&target_desc;
+                    info.target_info.has_depth_stencil_target=true; info.target_info.depth_stencil_format=SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+                    sky_pipeline=SDL_CreateGPUGraphicsPipeline(gpu,&info);
+                    SDL_ReleaseGPUShader(gpu,vs); SDL_ReleaseGPUShader(gpu,fs); require(sky_pipeline!=nullptr);
+                }
+                struct Sky { glm::mat4 inverse; glm::vec4 settings; } sky{inverse_view_projection,environment_settings};
+                SDL_PushGPUFragmentUniformData(command,0,&sky,sizeof(sky));
+                SDL_GPUTextureSamplerBinding sky_texture{probe->textures[0],probe->samplers[0]};
+                SDL_BindGPUGraphicsPipeline(pass,sky_pipeline);
+                SDL_BindGPUFragmentSamplers(pass,0,&sky_texture,1);
+                SDL_DrawGPUPrimitives(pass,3,1,0,0);
+            }
+        }
         if(features.contains("3d") && features.at("3d").is_object()) {
             const auto& three_d=features.at("3d");
             if(three_d.contains("pbr") && three_d.at("pbr").is_object()) {
@@ -315,6 +426,8 @@ void Display::render(Ctx& ctx) {
                 }
             }
         }
+        if(!lighting.empty()) pbr.z=1.f;
+        SDL_PushGPUFragmentUniformData(command,2,&shadows,sizeof(shadows));
         const GpuMesh* feature_normal=nullptr;
         if(!feature_normal_map.empty()) {
             if(auto found=meshes.find("@pbr_normal:"+feature_normal_map); found!=meshes.end()) feature_normal=found->second.get();
@@ -340,15 +453,56 @@ void Display::render(Ctx& ctx) {
         };
         std::stable_sort(opaque.begin(),opaque.end(),order);
         std::stable_sort(transparent.begin(),transparent.end(),order);
-        auto draw=[&](const Draw& item) {
+        struct SurfaceUniforms { glm::ivec4 header{0}; glm::vec4 data[48]{}; } surface;
+        if(auto p=three_d.find("surface_program");p!=three_d.end()) {
+            const auto& ops=p->at("instructions");
+            if(!ops.is_array() || ops.empty() || ops.size()>24) throw std::runtime_error("Invalid surface program length");
+            surface.header={int(ops.size()),p->at("output").get<int>(),0,0};
+            if(surface.header.y<0 || surface.header.y>=surface.header.x) throw std::runtime_error("Invalid surface output");
+            for(size_t i=0;i<ops.size();++i) {
+                const auto& op=ops[i].at(0);
+                const int code=op.at(0).get<int>();
+                if(code<0 || code>8) throw std::runtime_error("Unknown surface operation");
+                for(int j=1;j<=2;++j) {
+                    int r=op.at(j).get<int>();
+                    if(r<0 || r>=int(std::max<size_t>(1,i))) throw std::runtime_error("Invalid surface register");
+                }
+                for(int j=0;j<4;++j) {
+                    surface.data[2*i][j]=op.at(j).get<float>();
+                    surface.data[2*i+1][j]=ops[i].at(1).at(j).get<float>();
+                }
+            }
+        }
+        SDL_PushGPUFragmentUniformData(command,1,&surface,sizeof(glm::ivec4)+surface.header.x*2*sizeof(glm::vec4));
+        const auto water=three_d.value("water",Json::object());
+        std::string water_id=water.value("entity",std::string{});
+        struct WaterUniforms { glm::vec4 parameters{1,0,0,0}; std::array<glm::vec4,256> cells{}; } water_gpu;
+        if(!water_id.empty()) {
+            WaterField field(water,ctx.time);
+            water_gpu.parameters.x=field.period;
+            water_gpu.cells=field.displacement;
+        }
+        SDL_PushGPUVertexUniformData(command,1,&water_gpu,water_id.empty()?sizeof(glm::vec4):sizeof(water_gpu));
+        constexpr size_t batch_limit=64; // Matches the model array in Mesh.vert.hlsl.
+        auto draw=[&](const Draw* batch,size_t count) {
+            const auto& item=batch[0];
             const auto& instance=*item.instance; const auto& mesh=*item.mesh; const auto& part=*item.part;
-            auto matrix=projection*view*instance.matrix;
-            struct { glm::mat4 matrix; glm::vec4 uv; glm::mat4 model; } transform{matrix,instance.uv,instance.matrix};
-            SDL_PushGPUVertexUniformData(command,0,&transform,sizeof(transform));
+            struct Transforms { glm::mat4 vp; glm::vec4 uv, waves; glm::mat4 models[batch_limit]; };
+            Transforms transform;
+            transform.vp=projection*view;
+            const bool is_water=instance.id==water_id;
+            transform.uv=instance.uv;
+            transform.waves=glm::vec4(is_water?1.f:0.f,0,0,0);
+            for(size_t i=0;i<count;++i) transform.models[i]=batch[i].instance->matrix;
+            SDL_PushGPUVertexUniformData(command,0,&transform,Uint32(offsetof(Transforms,models)+count*sizeof(glm::mat4)));
             const auto& material=mesh.materials[part.material];
-            glm::vec4 parameters[14]={{float(material.alpha_mode),material.alpha_cutoff,material.unlit ? 1.f : 0.f,0},material.base_color,{},pbr,
+            glm::vec4 parameters[16]={{float(material.alpha_mode),material.alpha_cutoff,material.unlit ? 1.f : 0.f,0},material.base_color,{},pbr,
                 scene_emission+glm::vec4(material.emission,0.f),light_direction_intensity[0],light_direction_intensity[1],light_direction_intensity[2],light_direction_intensity[3],
                 light_color_kind[0],light_color_kind[1],light_color_kind[2],light_color_kind[3],glm::vec4(eye,1.f)};
+            if(pbr.z!=0 && pbr.x<0) {
+                parameters[3].x=material.metallic;
+                parameters[3].y=material.roughness;
+            }
             if(pbr.z!=0 && (material.normal_image!=std::numeric_limits<std::size_t>::max() || feature_normal)) parameters[3].w=material.normal_image==std::numeric_limits<std::size_t>::max() ? 1.f : material.normal_scale;
             if(instance.material) {
                 const auto& value=*instance.material;
@@ -363,44 +517,139 @@ void Display::render(Ctx& ctx) {
                 const auto half=mesh.texels[material.image]*.5f;
                 parameters[2]=glm::vec4(glm::min(start,end)+half,glm::max(start,end)-half);
             }
+            parameters[14]=environment_settings;
+            parameters[15]={is_water?1.f:0.f,water.value("foam",.7f),0,0};
             SDL_PushGPUFragmentUniformData(command,0,parameters,sizeof(parameters));
             const auto normal_image=material.normal_image==std::numeric_limits<std::size_t>::max() ? material.image : material.normal_image;
-            SDL_GPUTextureSamplerBinding textures[2]={{mesh.textures[material.image],mesh.samplers[part.material]},
+            SDL_GPUTextureSamplerBinding textures[4]={{mesh.textures[material.image],mesh.samplers[part.material]},
                 {feature_normal ? feature_normal->textures[0] : mesh.textures[normal_image],
-                 feature_normal ? feature_normal->samplers[0] : mesh.normal_samplers[part.material]}};
-            SDL_BindGPUFragmentSamplers(pass,0,textures,2);
+                 feature_normal ? feature_normal->samplers[0] : mesh.normal_samplers[part.material]},
+                {probe ? probe->textures[0] : mesh.textures[material.image],probe ? probe->samplers[0] : mesh.samplers[part.material]},
+                {shadows.settings.x>=0?shadow_map->atlas:mesh.textures[material.image],
+                 shadows.settings.x>=0?shadow_map->sampler:mesh.samplers[part.material]}};
+            SDL_BindGPUFragmentSamplers(pass,0,textures,4);
             SDL_GPUBufferBinding vb{item.vertex,0}, ib{mesh.index,0};
             SDL_BindGPUVertexBuffers(pass,0,&vb,1); SDL_BindGPUIndexBuffer(pass,&ib,SDL_GPU_INDEXELEMENTSIZE_32BIT);
-            SDL_DrawGPUIndexedPrimitives(pass,part.count,1,part.first,0,0);
+            SDL_DrawGPUIndexedPrimitives(pass,part.count,Uint32(count),part.first,0,0);
+            ++draws; triangles+=count*(part.count/3);
         };
-        SDL_BindGPUGraphicsPipeline(pass,pipeline); for(const auto& item:opaque) draw(item);
-        SDL_BindGPUGraphicsPipeline(pass,blend_pipeline); for(const auto& item:transparent) draw(item);
+        // Only coalesce adjacent opaque draws. Layer order and alpha blending retain
+        // their established semantics, including coplanar meshes and sorted sprites.
+        auto compatible=[&](const Draw& a,const Draw& b) {
+            const auto &x=*a.instance, &y=*b.instance;
+            return x.id!=water_id && y.id!=water_id && a.part==b.part && a.vertex==b.vertex && x.material==y.material &&
+                   x.sprite==y.sprite && x.uv==y.uv && x.sorting_layer==y.sorting_layer &&
+                   x.sorting_order==y.sorting_order;
+        };
+        SDL_BindGPUGraphicsPipeline(pass,pipeline);
+        for(size_t i=0;i<opaque.size();) {
+            size_t count=1;
+            while(count<batch_limit && i+count<opaque.size() && compatible(opaque[i],opaque[i+count])) ++count;
+            draw(&opaque[i],count);
+            i+=count;
+        }
+        if(gizmo && gizmo->shows_grid()) {
+            if(!grid_pipeline) {
+                auto* vert=LoadDisplayShader(gpu,"EditorGrid.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,1);
+                auto* frag=LoadDisplayShader(gpu,"EditorGrid.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,0);
+                SDL_GPUColorTargetDescription target_desc{};
+                target_desc.format=scene_format;
+                auto& blend=target_desc.blend_state;
+                blend.enable_blend=true;
+                blend.src_color_blendfactor=SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+                blend.dst_color_blendfactor=SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                blend.src_alpha_blendfactor=SDL_GPU_BLENDFACTOR_ONE;
+                blend.dst_alpha_blendfactor=SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                blend.color_blend_op=blend.alpha_blend_op=SDL_GPU_BLENDOP_ADD;
+                SDL_GPUGraphicsPipelineCreateInfo info{};
+                info.vertex_shader=vert; info.fragment_shader=frag;
+                info.primitive_type=SDL_GPU_PRIMITIVETYPE_LINELIST;
+                info.depth_stencil_state.enable_depth_test=true;
+                info.depth_stencil_state.compare_op=SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
+                info.target_info.has_depth_stencil_target=true;
+                info.target_info.depth_stencil_format=SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+                info.target_info.color_target_descriptions=&target_desc; info.target_info.num_color_targets=1;
+                grid_pipeline=SDL_CreateGPUGraphicsPipeline(gpu,&info);
+                SDL_ReleaseGPUShader(gpu,vert); SDL_ReleaseGPUShader(gpu,frag); require(grid_pipeline!=nullptr);
+            }
+            const float step=gizmo->spacing();
+            struct {glm::mat4 vp; glm::vec4 settings;} grid{projection*view,
+                {float(std::floor(target.x/step)*step),float(std::floor(target.z/step)*step),step,40.f}};
+            SDL_BindGPUGraphicsPipeline(pass,grid_pipeline);
+            SDL_PushGPUVertexUniformData(command,0,&grid,sizeof(grid));
+            SDL_DrawGPUPrimitives(pass,324,1,0,0);
+        }
+        SDL_BindGPUGraphicsPipeline(pass,blend_pipeline);
+        for(const auto& item:transparent) draw(&item,1);
     }
     SDL_EndGPURenderPass(pass);
-    if(ui_renderer && !UiAssets(ctx).empty()) {
+    if(scene_effects) scene_effects->render(*this,command,color.texture,effects,ctx,view,projection);
+    if(timed) gpu_timer->mark(command,1);
+    FrameCapture readback(gpu);
+    auto pixel_format=(format==SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || format==SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB)
+                      ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32;
+    if(!pass_capture_directory.empty()) {
+        readback.read(command,color.texture,sw,sh,hdr ? SDL_PIXELFORMAT_RGBA64_FLOAT : pixel_format,pass_capture_directory/"scene.bmp");
+        readback.read(command,depth,sw,sh,SDL_PIXELFORMAT_UNKNOWN,pass_capture_directory/"depth.f32");
+    }
+    auto* scene_result=color.texture;
+    if(reflections) scene_result=reflections->render(*this,command,color.texture,reflection,environment,entities,view,projection);
+    if(hdr) {
+        if(!post_pipeline) {
+            auto* vert=LoadDisplayShader(gpu,"UiComposite.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,0);
+            auto* frag=LoadDisplayShader(gpu,"Post.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+            SDL_GPUColorTargetDescription target_info{}; target_info.format=format;
+            SDL_GPUGraphicsPipelineCreateInfo info{};
+            info.vertex_shader=vert; info.fragment_shader=frag;
+            info.primitive_type=SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            info.target_info.num_color_targets=1; info.target_info.color_target_descriptions=&target_info;
+            post_pipeline=SDL_CreateGPUGraphicsPipeline(gpu,&info);
+            SDL_ReleaseGPUShader(gpu,vert); SDL_ReleaseGPUShader(gpu,frag);
+            require(post_pipeline!=nullptr);
+            SDL_GPUSamplerCreateInfo sampling{};
+            sampling.min_filter=sampling.mag_filter=SDL_GPU_FILTER_LINEAR;
+            sampling.address_mode_u=sampling.address_mode_v=sampling.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+            post_sampler=SDL_CreateGPUSampler(gpu,&sampling); require(post_sampler!=nullptr);
+        }
+        SDL_GPUColorTargetInfo destination{}; destination.texture=swap;
+        destination.load_op=SDL_GPU_LOADOP_DONT_CARE; destination.store_op=SDL_GPU_STOREOP_STORE;
+        auto* composite=SDL_BeginGPURenderPass(command,&destination,1,nullptr); require(composite!=nullptr);
+        const glm::vec4 uniforms[]={{std::exp2(post.value("exposure",0.f)),post.value("bloom",.2f),
+            post.value("threshold",1.f),post.value("saturation",1.f)},
+            {1.f/sw,1.f/sh,post.value("fxaa",true)?1.f:0.f,post.value("contrast",1.f)}};
+        SDL_GPUTextureSamplerBinding input{scene_result,post_sampler};
+        SDL_BindGPUGraphicsPipeline(composite,post_pipeline);
+        SDL_BindGPUFragmentSamplers(composite,0,&input,1);
+        SDL_PushGPUFragmentUniformData(command,0,uniforms,sizeof(uniforms));
+        SDL_DrawGPUPrimitives(composite,3,1,0,0);
+        SDL_EndGPURenderPass(composite);
+    } else if(scaled_color) {
+        SDL_GPUBlitInfo blit{};
+        blit.source.texture=scene_result; blit.source.w=sw; blit.source.h=sh;
+        blit.destination.texture=swap; blit.destination.w=w; blit.destination.h=h;
+        blit.load_op=SDL_GPU_LOADOP_DONT_CARE; blit.filter=SDL_GPU_FILTER_LINEAR;
+        SDL_BlitGPUTexture(command,&blit);
+    }
+    const bool has_ui=ui_renderer && !UiAssets(ctx).empty();
+    if(timed) gpu_timer->mark(command,2);
+    if(has_ui) {
         UpdateUi(ctx,w,h,SDL_GetWindowDisplayScale(window));
         ui_renderer->begin(command,swap,w,h);
         RenderUi(ctx);
         ui_renderer->end();
     }
-    if(!capture_path.empty()) {
-        SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,w*h*4,0};
-        auto* transfer=SDL_CreateGPUTransferBuffer(gpu,&ti); require(transfer!=nullptr);
-        auto* copy=SDL_BeginGPUCopyPass(command);
-        SDL_GPUTextureRegion region{}; region.texture=swap; region.w=w; region.h=h; region.d=1;
-        SDL_GPUTextureTransferInfo dest{}; dest.transfer_buffer=transfer; dest.pixels_per_row=w; dest.rows_per_layer=h;
-        SDL_DownloadFromGPUTexture(copy,&region,&dest); SDL_EndGPUCopyPass(copy);
-        auto* fence=SDL_SubmitGPUCommandBufferAndAcquireFence(command); require(fence!=nullptr);
-        require(SDL_WaitForGPUFences(gpu,true,&fence,1));
-        auto* pixels=SDL_MapGPUTransferBuffer(gpu,transfer,false); require(pixels!=nullptr);
-        auto format=SDL_GetGPUSwapchainTextureFormat(gpu,window);
-        SDL_PixelFormat pixel_format=(format==SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || format==SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB) ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32;
-        auto* surface=SDL_CreateSurfaceFrom(w,h,pixel_format,pixels,w*4); require(surface!=nullptr);
-        const auto filename=capture_path.u8string();
-        require(SDL_SaveBMP(surface,reinterpret_cast<const char*>(filename.c_str())));
-        SDL_DestroySurface(surface); SDL_UnmapGPUTransferBuffer(gpu,transfer);
-        SDL_ReleaseGPUFence(gpu,fence); SDL_ReleaseGPUTransferBuffer(gpu,transfer);
-        completed_capture=capture_path; capture_path.clear();
-    } else require(SDL_SubmitGPUCommandBuffer(command));
+    if(gizmo && gizmo->active() && pick_camera_valid)
+        gizmo->render(ctx,command,swap,editor_view,editor_projection);
+    if(!pass_capture_directory.empty())
+        readback.read(command,swap,w,h,pixel_format,pass_capture_directory/"output.bmp");
+    if(!capture_path.empty()) readback.read(command,swap,w,h,pixel_format,capture_path);
+    if(timed) { gpu_timer->mark(command,3); gpu_timer->submit(command); }
+    else readback.submit(command);
+    if(!capture_path.empty()) { completed_capture=capture_path; capture_path.clear(); }
+    if(!pass_capture_directory.empty()) {
+        completed_passes={{"event","frame_passes"},{"frame",ctx.frame},{"scaled",sw!=w || sh!=h},{"hdr",hdr},{"ui",has_ui},
+                          {"draws",draws},{"triangles",triangles},{"scene_width",sw},{"scene_height",sh}};
+        pass_capture_directory.clear();
+    }
 }
 }

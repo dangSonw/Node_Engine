@@ -2,7 +2,7 @@ COLORS = {
     "canvas": "#0B0F15", "app": "#10141B", "panel": "#171C25",
     "raised": "#232B38", "hover": "#2A3443", "border": "#303947",
     "text": "#F0F3F9", "secondary": "#ADB8C9", "muted": "#8492A6",
-    "accent": "#A78BFA", "cyan": "#5DD6E8", "error": "#F37C91",
+    "accent": "#65D7C5", "cyan": "#5DD6E8", "error": "#F37C91",
 }
 class PinColors(dict):
     def __missing__(self, key):
@@ -40,7 +40,7 @@ def stylesheet():
     QLineEdit:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border: 1px solid {c['accent']}; }}
     QTreeWidget, QListWidget, QPlainTextEdit {{ background: {c['canvas']}; border: 0; }}
     QTreeWidget::item, QListWidget::item {{ padding: 5px 3px; }}
-    QTreeWidget::item:selected, QListWidget::item:selected {{ background: #3C3554; }}
+    QTreeWidget::item:selected, QListWidget::item:selected {{ background: #243F45; }}
     QTabBar::tab {{ background: {c['app']}; padding: 8px 14px; border-bottom: 2px solid transparent; }}
     QTabBar::tab:selected {{ color: {c['accent']}; border-bottom: 2px solid {c['accent']}; }}
     QTabWidget::pane {{ border: 1px solid {c['border']}; }}

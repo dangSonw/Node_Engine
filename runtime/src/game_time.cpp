@@ -57,6 +57,7 @@ void BeginGameFrame(Ctx& c,double elapsed,double step) {
     c.real_dt=elapsed; c.unscaled_dt=step; c.dt=scaled; c.time_frozen=c.world_paused || c.time_scale==0;
 }
 void EndGameFrame(Ctx& c) {
+    AdvanceNavCrowd(c);
     c.time=finite(c.time+c.dt); c.real_time=finite(c.real_time+c.real_dt); ++c.frame;
     if(c.autosave_interval>0) {
         c.autosave_elapsed=finite(c.autosave_elapsed+c.real_dt);

@@ -80,7 +80,12 @@ def project_art(name,kind='3d',size=QSize(640,320)):
     for x in range(-400,1000,70): painter.drawLine(x,320,320+(x-320)//4,120)
     for y in (140,165,200,250,315): painter.drawLine(0,y,640,y)
     painter.setPen(QPen(accent.lighter(140),3)); painter.setBrush(accent.darker(155))
-    if kind=='2d':
+    if kind=='app2d':
+        painter.drawRoundedRect(QRectF(168,58,300,210),12,12)
+        painter.setBrush(accent.lighter(125))
+        for y,width in [(91,116),(135,228),(175,228),(215,80)]:
+            painter.drawRoundedRect(QRectF(192,y,width,16),4,4)
+    elif kind=='2d':
         for x,y in [(160,170),(230,135),(300,170),(370,135)]: painter.drawRoundedRect(QRectF(x,y,64,64),5,5)
         painter.setBrush(accent.lighter(140)); painter.drawEllipse(QRectF(294,66,45,45))
     elif kind=='folder':
@@ -111,7 +116,7 @@ def thumbnail(data):
             from PySide6.QtGui import QImageReader
             reader=QImageReader(str(candidate)); dimensions=reader.size()
             if dimensions.isValid() and dimensions.width()*dimensions.height()<=16_000_000:
-                reader.setScaledSize(QSize(640,320)); picture=reader.read()
+                reader.setScaledSize(dimensions.scaled(640,640,Qt.KeepAspectRatio)); picture=reader.read()
                 if not picture.isNull(): return QPixmap.fromImage(picture)
     name=data.get('name','Project')
     kind='2d' if any(word in name.casefold() for word in ('2d','sprite','flappy','tile')) else '3d'
@@ -125,9 +130,20 @@ class ProjectCardDelegate(QStyledItemDelegate):
         painter.save(); painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect=option.rect.adjusted(2,2,-2,-2)
         selected=bool(option.state&QStyle.StateFlag.State_Selected)
-        painter.setPen(QPen(QColor('#1689e7') if selected else QColor('#393c42'),2 if selected else 1))
-        painter.setBrush(QColor('#126db3') if selected else QColor('#303237'))
-        painter.drawRoundedRect(rect,3,3)
+        painter.setPen(QPen(QColor('#65d7c5') if selected else QColor('#344251'),2 if selected else 1))
+        painter.setBrush(QColor('#243f45') if selected else QColor('#202b37'))
+        painter.drawRoundedRect(rect,6,6)
+        if self.parent().viewMode()==QListView.ViewMode.ListMode:
+            image_rect=QRectF(rect.left()+4,rect.top()+4,76,rect.height()-8)
+            draw_cover(painter,image_rect,data['image'])
+            painter.setPen(QColor('#eef4f5'))
+            painter.drawText(rect.adjusted(90,4,-8,-22),Qt.AlignVCenter,
+                             painter.fontMetrics().elidedText(data['name'],Qt.ElideRight,max(20,rect.width()-100)))
+            painter.setPen(QColor('#a6b9c6'))
+            painter.drawText(rect.adjusted(90,24,-8,-2),Qt.AlignVCenter,
+                             painter.fontMetrics().elidedText(data['path'],Qt.ElideMiddle,max(20,rect.width()-100)))
+            painter.restore()
+            return
         picture=data['image']
         image_rect=rect.adjusted(2,2,-2,-62)
         draw_cover(painter,image_rect,picture)
@@ -158,10 +174,10 @@ class PreviewLabel(QLabel):
 
 
 BROWSER_STYLE='''
-QDialog#ProjectLauncher, QDialog#NewProjectDialog { background:#202124; }
+QDialog#ProjectLauncher, QDialog#NewProjectDialog { background:#111923; }
 QWidget { color:#dedfe2; font-family:"Segoe UI"; font-size:12px; background:transparent; }
-QFrame#sidebar { background:#17181b; border-right:1px solid #383a40; }
-QFrame#details { background:#25262a; border-left:1px solid #383a40; }
+QFrame#sidebar { background:#131c24; border-right:1px solid #383a40; }
+QFrame#details { background:#1b2732; border-left:1px solid #383a40; }
 QFrame#footer { background:#191a1d; border-top:1px solid #383a40; }
 QLabel#brand { font-size:18px; font-weight:600; color:white; }
 QLabel#heading { font-size:17px; font-weight:600; color:white; }
@@ -170,18 +186,18 @@ QLabel#subtle { color:#9298a2; }
 QLabel#status { color:#b9c0ca; }
 QLabel#status[error="true"] { color:#ff8a81; }
 QLineEdit,QComboBox { background:#131417; border:1px solid #42454b; border-radius:3px; padding:7px; }
-QLineEdit:focus,QComboBox:focus { border:1px solid #1689e7; }
+QLineEdit:focus,QComboBox:focus { border:1px solid #65d7c5; }
 QPushButton { background:#35373c; border:1px solid #474a51; border-radius:3px; padding:7px 14px; }
 QPushButton:hover { background:#44474d; }
 QPushButton:focus { border:1px solid #279af3; }
 QPushButton:disabled { color:#6f737d; background:#292b30; }
-QPushButton#primary { background:#087bc7; border:1px solid #1599ec; color:white; font-weight:600; min-width:110px; }
-QPushButton#primary:hover { background:#1694e3; }
+QPushButton#primary { background:#235e63; border:1px solid #488a8d; color:white; font-weight:600; min-width:110px; }
+QPushButton#primary:hover { background:#33767a; }
 QPushButton#primary:disabled { background:#30343a; border-color:#43464e; color:#818896; }
 QPushButton#category { background:#272a30; border:1px solid #42454c; text-align:left; font-weight:600; padding:15px; }
-QPushButton#category:checked { border:2px solid #1689e7; background:#183d5a; }
-QListWidget { background:#202124; border:0; outline:0; }
-QScrollBar:vertical { background:#202124; width:9px; }
+QPushButton#category:checked { border:2px solid #65d7c5; background:#193d41; }
+QListWidget { background:#111923; border:0; outline:0; }
+QScrollBar:vertical { background:#111923; width:9px; }
 QScrollBar::handle:vertical { background:#4b4e55; border-radius:4px; min-height:28px; }
 QMenu { background:#2b2d32; border:1px solid #474a51; padding:4px; }
 QMenu::item { padding:7px 20px; }
@@ -193,7 +209,11 @@ class ProjectLauncher(QDialog):
     def __init__(self,settings,parent=None,initial_project=None,error='',*,start_new=False,project_roots=None):
         super().__init__(parent)
         self.settings=settings; self.project_path=None; self.mode='recent'; self.catalog=[]
-        self.project_roots=list(project_roots) if project_roots is not None else [ROOT/'projects',ROOT/'examples',ROOT/'templates/games']
+        self.projects_directory = ROOT/'projects'
+        if (ROOT/'NodeEngine.exe').is_file():
+            documents = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+            self.projects_directory = Path(documents)/'NodeEngine Projects'
+        self.project_roots=list(project_roots) if project_roots is not None else [self.projects_directory,ROOT/'examples',ROOT/'templates/games']
         self.setObjectName('ProjectLauncher'); self.setWindowTitle('Node_Engine Project Browser')
         self.setStyleSheet(BROWSER_STYLE); self.setMinimumSize(920,540)
         self.resize(min(1180,QApplication.primaryScreen().availableGeometry().width()-40),
@@ -203,21 +223,28 @@ class ProjectLauncher(QDialog):
         body=QHBoxLayout(); body.setSpacing(0); layout.addLayout(body,1)
         sidebar=QFrame(); sidebar.setObjectName('sidebar'); sidebar.setFixedWidth(195)
         side=QVBoxLayout(sidebar); side.setContentsMargins(14,22,14,18); side.setSpacing(12)
-        brand=QLabel('N / NODE_ENGINE'); brand.setObjectName('brand'); side.addWidget(brand)
-        version=QLabel('OBSIDIAN STUDIO  '+__version__); version.setObjectName('subtle'); side.addWidget(version)
+        brand=QLabel('NodeEngine'); brand.setObjectName('brand'); side.addWidget(brand)
+        version=QLabel('VERSION  '+__version__); version.setObjectName('subtle'); side.addWidget(version)
         side.addSpacing(20)
         self.recent_button=self.category('RECENT PROJECTS','recent',side)
-        self.new_button=self.category('GAMES\nNew project','new',side)
+        self.pinned_button=self.category('Pinned','pinned',side)
+        self.new_button=self.category('New project','new',side)
         self.examples_button=self.category('EXAMPLES\nExplore the engine','examples',side)
         side.addStretch()
         add_folder=QPushButton('Add project folder…'); add_folder.clicked.connect(self.add_folder); side.addWidget(add_folder)
-        side.addWidget(QLabel('Node graphs · Native runtime'))
         body.addWidget(sidebar)
         center=QWidget(); main=QVBoxLayout(center); main.setContentsMargins(22,22,22,16); main.setSpacing(14)
         self.heading=QLabel(); self.heading.setObjectName('heading'); main.addWidget(self.heading)
         search_row=QHBoxLayout(); self.search=QLineEdit(); self.search.setPlaceholderText('Search projects…')
         self.search.setAccessibleName('Search projects'); self.search.setClearButtonEnabled(True)
         search_row.addWidget(self.search,1); self.sort=QComboBox(); self.sort.addItems(['Recently opened','Name','Engine version'])
+        self.list_toggle=QPushButton('List'); self.list_toggle.setCheckable(True)
+        self.list_toggle.setChecked(settings.value('browser/list',False,type=bool))
+        self.list_toggle.setToolTip('Compact project list')
+        search_row.addWidget(self.list_toggle)
+        self.detail_toggle=QPushButton('Details'); self.detail_toggle.setCheckable(True)
+        self.detail_toggle.setChecked(settings.value('browser/details',True,type=bool))
+        search_row.addWidget(self.detail_toggle)
         self.sort.setAccessibleName('Sort projects'); search_row.addWidget(self.sort); main.addLayout(search_row)
         self.count_label=QLabel(); self.count_label.setObjectName('subtle'); main.addWidget(self.count_label)
         self.recent=QListWidget(); self.recent.setAccessibleName('Recent projects')
@@ -232,6 +259,9 @@ class ProjectLauncher(QDialog):
         self.empty=QLabel('No projects found. Browse for a .nen file or add a project folder.')
         self.empty.setWordWrap(True); main.addWidget(self.empty); body.addWidget(center,1)
         details=QFrame(); details.setObjectName('details'); details.setFixedWidth(270)
+        details.setVisible(self.detail_toggle.isChecked())
+        self.detail_toggle.toggled.connect(details.setVisible)
+        self.detail_toggle.toggled.connect(lambda visible:settings.setValue('browser/details',visible))
         info=QVBoxLayout(details); info.setContentsMargins(17,22,17,20); info.setSpacing(12)
         self.preview=PreviewLabel(); self.preview.setFixedHeight(134); info.addWidget(self.preview)
         self.detail_name=QLabel('Select a project'); self.detail_name.setObjectName('heading'); self.detail_name.setWordWrap(True); info.addWidget(self.detail_name)
@@ -251,7 +281,7 @@ class ProjectLauncher(QDialog):
         self.browse_button=QPushButton('Browse…'); self.browse_button.clicked.connect(self.browse); open_row.addWidget(self.browse_button)
         self.fields.addWidget(open_page)
         new_page=QWidget(); new_row=QHBoxLayout(new_page); new_row.setContentsMargins(0,0,0,0)
-        new_row.addWidget(QLabel('Project folder')); self.directory=QLineEdit(str(ROOT/'projects/MyGame'))
+        new_row.addWidget(QLabel('Project folder')); self.directory=QLineEdit(str(self.projects_directory/'MyGame'))
         self.directory.setAccessibleName('New project folder'); new_row.addWidget(self.directory,1)
         folder=QPushButton('…'); folder.setAccessibleName('Browse project parent folder'); folder.clicked.connect(self.browse_parent); new_row.addWidget(folder)
         new_row.addWidget(QLabel('Project name')); self.name=QLineEdit('MyGame'); self.name.setMinimumWidth(180); self.name.setMaximumWidth(240)
@@ -265,6 +295,7 @@ class ProjectLauncher(QDialog):
         self.buttons.accepted.connect(self.open_project); self.buttons.rejected.connect(self.reject); row.addWidget(self.buttons)
         bottom.addLayout(row); layout.addWidget(footer)
         self.search.textChanged.connect(self.populate); self.sort.currentIndexChanged.connect(self.populate)
+        self.list_toggle.toggled.connect(self.change_list_view)
         self.path.returnPressed.connect(self.open_project); self.path.textChanged.connect(self.path_changed)
         self.reload_catalog(); self.change_mode('new' if start_new else 'recent',keep_path=True)
         if initial_project: self.path.setText(str(initial_project)); self.path_changed()
@@ -277,9 +308,17 @@ class ProjectLauncher(QDialog):
         return button
 
     def reload_catalog(self):
-        self.catalog=[dict(describe_project(entry['path'],entry.get('opened_at',''),'recent'),rank=index)
-                      for index,entry in enumerate(history_entries(self.settings))]
-        seen={path_key(data['path']) for data in self.catalog}
+        relocated=self.settings.value('browser/relocated',{}) or {}
+        self.catalog=[]; seen=set()
+        for index,entry in enumerate(history_entries(self.settings)):
+            path=relocated.get(path_key(entry['path']),entry['path'])
+            if path_key(path) not in seen:
+                self.catalog.append(dict(describe_project(path,entry.get('opened_at',''),'recent'),rank=index))
+                seen.add(path_key(path))
+        self.pinned=_paths(self.settings.value('browser/pinned',[]))
+        for path in self.pinned:
+            if path_key(path) not in seen:
+                self.catalog.append(describe_project(path)); seen.add(path_key(path))
         roots=self.project_roots+_paths(self.settings.value('projects/search_roots',[]))
         for path in discover_projects(roots):
             if path_key(path) not in seen:
@@ -287,8 +326,8 @@ class ProjectLauncher(QDialog):
 
     def change_mode(self,mode,keep_path=False):
         self.mode=mode
-        for button,key in [(self.recent_button,'recent'),(self.new_button,'new'),(self.examples_button,'examples')]: button.setChecked(key==mode)
-        self.heading.setText({'recent':'RECENT PROJECTS','new':'GAMES','examples':'EXAMPLE PROJECTS'}[mode])
+        for button,key in [(self.recent_button,'recent'),(self.pinned_button,'pinned'),(self.new_button,'new'),(self.examples_button,'examples')]: button.setChecked(key==mode)
+        self.heading.setText({'recent':'Project library','pinned':'Pinned projects','new':'Choose a starting point','examples':'Example projects'}[mode])
         self.fields.setCurrentIndex(1 if mode=='new' else 0)
         self.defaults.setVisible(mode=='new'); self.defaults_label.setVisible(mode=='new')
         self.open_button.setEnabled(mode=='new' or bool(self.path.text().strip()))
@@ -301,8 +340,17 @@ class ProjectLauncher(QDialog):
         if self.mode=='new':
             entries=[dict(name='Blank 3D',path='template:3d',kind='3d',caption='3D node suggestions',version=__version__,source='template',description='Start with 3D and shared node suggestions. Sprites and tilemaps can also be added; choose All compatible nodes in the Node Library to combine workflows.'),
                      dict(name='Blank 2D',path='template:2d',kind='2d',caption='Orthographic camera',version=__version__,source='template',description='Start with an orthographic camera and 2D + shared node suggestions. Models can also be added; choose All compatible nodes in the Node Library to combine workflows.')]
+            for kind,name,caption,description in (
+                ('sandbox','Cube Sandbox','Mesh, ground and camera','Explore a lit cube on a one-unit grid. Edit its transform in the Inspector or add more shapes from Scene.'),
+                ('app2d','2D Application','Forms and controls','Start with a working settings form. Add controls in UI Templates.'),
+                ('viewer','3D Viewer App','Model and controls','Inspect a cube with a 2D control panel. Export the layout for a touch-enabled model viewer.')):
+                entries.append(dict(name=name,path='template:'+kind,kind=kind,caption=caption,
+                                    version=__version__,source='template',description=description))
         else:
             entries=list(self.catalog)
+            if self.mode=='pinned':
+                keys={path_key(path) for path in self.pinned}
+                entries=[entry for entry in entries if path_key(entry['path']) in keys]
             if self.mode=='examples': entries=[data for data in entries if Path(data['path']).is_relative_to(ROOT/'examples') or Path(data['path']).is_relative_to(ROOT/'templates')]
             entries.sort(key=lambda data:data['name'].casefold())
             if self.sort.currentIndex()==0: entries.sort(key=lambda data:(data['source']!='recent',data.get('rank',MAX_RECENT)))
@@ -313,13 +361,17 @@ class ProjectLauncher(QDialog):
                 entries.sort(key=version,reverse=True)
         query=self.search.text().casefold(); entries=[data for data in entries if query in (data['name']+' '+data['path']).casefold()]
         self.recent.blockSignals(True); self.recent.clear()
+        compact=self.list_toggle.isChecked()
+        self.recent.setViewMode(QListView.ListMode if compact else QListView.IconMode)
+        self.recent.setGridSize(QSize() if compact else QSize(174,163))
+        self.recent.setSpacing(2 if compact else 10)
         for data in entries:
             data=dict(data)
             if data['source']!='template':
                 data['caption']=('Not found' if not data['exists'] else 'Opened '+data['opened_at'][:10] if data['opened_at'] else 'Previously opened' if data['source']=='recent' else 'Existing project')+' · '+data['version']
             data['image']=project_art(data['name'],data.get('kind','3d')) if data['source']=='template' else thumbnail(data)
             data['image']=data['image'].scaled(320,160,Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation)
-            item=QListWidgetItem(data['name']); item.setSizeHint(QSize(174,163))
+            item=QListWidgetItem(data['name']); item.setSizeHint(QSize(174,50 if compact else 163))
             item.setData(Qt.ItemDataRole.UserRole,data['path']); item.setData(Qt.ItemDataRole.UserRole+1,data)
             item.setData(Qt.ItemDataRole.AccessibleDescriptionRole,data.get('caption','')+' '+data['path'])
             item.setToolTip(data['name']+'\n'+data['path']+'\n'+data.get('caption','')); self.recent.addItem(item)
@@ -368,7 +420,8 @@ class ProjectLauncher(QDialog):
         self.preview.setFixedHeight(96 if compact else 134)
         self.details_layout.setSpacing(6 if compact else 12)
         self.sidebar_layout.setSpacing(6 if compact else 12)
-        for button in (self.recent_button,self.new_button,self.examples_button): button.setMaximumHeight(70 if compact else 87)
+        for button in (self.recent_button,self.pinned_button,self.new_button,self.examples_button):
+            button.setMaximumHeight(70 if compact else 87)
 
     def show_error(self,text):
         self.message.setProperty('error',True); self.message.setText(text)
@@ -394,9 +447,41 @@ class ProjectLauncher(QDialog):
         item=self.recent.itemAt(position)
         if not item or self.mode=='new': return
         self.recent.setCurrentItem(item)
-        menu=QMenu(self); action=menu.addAction('Show in Folder')
-        if menu.exec(self.recent.viewport().mapToGlobal(position))==action:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(item.data(Qt.ItemDataRole.UserRole)).parent)))
+        path=item.data(Qt.UserRole); key=path_key(path)
+        menu=QMenu(self); folder=menu.addAction('Show in Folder')
+        pinned=key in {path_key(p) for p in self.pinned}
+        pin=menu.addAction('Unpin project' if pinned else 'Pin project')
+        locate=menu.addAction('Locate moved project…') if not Path(path).is_file() else None
+        selected=menu.exec(self.recent.viewport().mapToGlobal(position))
+        if selected is None: return
+        if selected==folder: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+        elif selected==pin: self.set_pin(path,not pinned)
+        elif selected==locate:
+            replacement,_=QFileDialog.getOpenFileName(self,'Locate moved project','',PROJECT_FILTER)
+            if replacement: self.relocate_project(path,replacement)
+
+    def change_list_view(self,checked):
+        self.settings.setValue('browser/list',checked); self.populate()
+
+    def set_pin(self,path,enabled):
+        pins=[p for p in self.pinned if path_key(p)!=path_key(path)]
+        if enabled: pins.append(path)
+        self.settings.setValue('browser/pinned',pins)
+        self.reload_catalog(); self.populate()
+
+    def relocate_project(self,old,new):
+        new=str(Path(new).expanduser().resolve())
+        try: project_snapshot(new)
+        except (OSError,ValueError,TypeError,KeyError) as error:
+            self.show_error(str(error)); return
+        mapping=self.settings.value('browser/relocated',{}) or {}
+        for source,target in list(mapping.items()):
+            if path_key(target)==path_key(old): mapping[source]=new
+        mapping[path_key(old)]=new
+        self.settings.setValue('browser/relocated',mapping)
+        self.settings.setValue('browser/pinned',[new if path_key(p)==path_key(old) else p for p in self.pinned])
+        remember_project(self.settings,new)
+        self.reload_catalog(); self.path.setText(new); self.populate()
 
     def open_project(self):
         if self.mode=='new': return self.create()
@@ -413,12 +498,17 @@ class ProjectLauncher(QDialog):
     def create(self):
         try:
             if not self.directory.text().strip(): raise ValueError('Choose a new project folder')
-            path=create_project(self.directory.text(),self.name.text())
-            from editor.core.project_format import load_manifest
-            manifest=load_manifest(path)
-            manifest['editor']={'node_workflow':getattr(self,'template_kind','3d')}
-            save_json(path,manifest)
-            if getattr(self,'template_kind','3d')=='2d':
+            kind=getattr(self,'template_kind','3d')
+            if kind in ('app2d','viewer','sandbox'):
+                from editor.core.app_starters import create_starter_project
+                path=create_starter_project(self.directory.text(),self.name.text(),kind)
+            else:
+                from editor.core.project_format import load_manifest
+                path=create_project(self.directory.text(),self.name.text())
+                manifest=load_manifest(path)
+                manifest['editor']={'node_workflow':kind}
+                save_json(path,manifest)
+            if kind=='2d':
                 from editor.core.camera import default_camera
                 scene=default_scene(); camera=default_camera(); camera['projection']='orthographic'
                 scene['entities'].append(dict(id='camera',name='Camera',position=[0,0,10],rotation=[0,0,0],scale=[1,1,1],camera=camera))

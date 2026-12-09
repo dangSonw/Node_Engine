@@ -1544,7 +1544,7 @@ void AdvanceSpriteStates(Ctx& c) {
     }
 }
 Json TilemapAssets(const Ctx& c) { return World(c).tilemaps; }
-Json FeatureMetadata(const Ctx& c) { return World(c).features; }
+const Json& FeatureMetadata(const Ctx& c) { return World(c).features; }
 std::set<std::string> SceneMeshes(const Ctx& c) {
     auto result=World(c).assets;
     for(const auto& tilemap:World(c).tilemaps) result.insert("@tilemap:"+tilemap.at("id").get<std::string>());

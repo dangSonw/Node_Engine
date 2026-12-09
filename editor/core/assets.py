@@ -8,7 +8,7 @@ import struct
 from urllib.parse import unquote, urlsplit
 
 
-def model_dependencies(source):
+def model_document(source):
     source = Path(source).resolve()
     if source.stat().st_size > 64*1024*1024:
         raise ValueError('Model document exceeds 64 MiB')
@@ -28,11 +28,17 @@ def model_dependencies(source):
         doc = json.loads(source.read_text('utf-8'))
     else:
         raise ValueError('Choose a glTF or GLB model')
-    if not isinstance(doc,dict) or doc.get('asset',{}).get('version') != '2.0':
+    if not isinstance(doc,dict) or not isinstance(doc.get('asset'),dict) or doc['asset'].get('version') != '2.0':
         raise ValueError('Expected a glTF 2.0 document')
-    dependencies = [source]
+    return doc
+
+
+def model_resource_paths(source,doc):
+    source=Path(source).resolve()
     for item in doc.get('buffers',[]) + doc.get('images',[]):
+        if not isinstance(item,dict): raise ValueError('Invalid glTF resource descriptor')
         uri = item.get('uri','')
+        if not isinstance(uri,str): raise ValueError('Invalid glTF resource URI')
         if not uri or uri.startswith('data:'):
             continue
         parsed = urlsplit(uri)
@@ -46,8 +52,15 @@ def model_dependencies(source):
         path = Path(os.path.abspath(source.parent / relative))
         if not path.is_relative_to(source.parent) or not path.resolve().is_relative_to(source.parent):
             raise ValueError(f'Asset dependency escapes its source directory: {uri}')
+        yield path
+
+
+def model_dependencies(source):
+    source=Path(source).resolve()
+    dependencies=[source]
+    for path in model_resource_paths(source,model_document(source)):
         if not path.is_file():
-            raise ValueError(f'Missing model dependency: {uri}')
+            raise ValueError(f'Missing model dependency: {path.relative_to(source.parent)}')
         if path not in dependencies:
             dependencies.append(path)
     return dependencies

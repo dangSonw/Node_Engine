@@ -1,6 +1,12 @@
 #pragma once
 #include "runtime.hpp"
 #include "ui_renderer.hpp"
+#include "scene_gizmo.hpp"
+#include "gpu_timer.hpp"
+#include "shadow_map.hpp"
+#include "reflections.hpp"
+#include "vk_ray_query.hpp"
+#include "scene_effects.hpp"
 #include <SDL3/SDL.h>
 #include <filesystem>
 #include <memory>
@@ -59,6 +65,8 @@ struct GpuMesh {
     std::shared_ptr<const AnimationAsset> animation;
     std::vector<Vertex> vertices;
     std::vector<DeformVertex> deformation;
+    std::vector<glm::vec3> pick_positions;
+    std::vector<uint32_t> pick_indices;
     ~GpuMesh() {
         if(vertex) SDL_ReleaseGPUBuffer(gpu,vertex);
         if(index) SDL_ReleaseGPUBuffer(gpu,index);
@@ -84,30 +92,54 @@ public:
     SDL_GPUDevice* gpu=nullptr;
     SDL_GPUGraphicsPipeline* pipeline=nullptr;
     SDL_GPUGraphicsPipeline* blend_pipeline=nullptr;
+    SDL_GPUGraphicsPipeline* grid_pipeline=nullptr;
+    SDL_GPUGraphicsPipeline* sky_pipeline=nullptr;
     SDL_GPUTexture* depth=nullptr;
+    SDL_GPUTexture* scaled_color=nullptr;
     std::unique_ptr<UiRenderer> ui_renderer;
     std::map<std::string,std::shared_ptr<GpuMesh>> meshes;
     std::map<std::pair<std::string,std::string>,std::unique_ptr<GpuDeformation>> deformations;
     uint32_t width=0,height=0;
+    uint32_t scene_width=0,scene_height=0;
+    uint64_t draws=0,triangles=0;
+    double render_scale=1;
+    glm::mat4 inverse_view_projection{1};
+    bool pick_camera_valid=false, editor_geometry=false;
+    std::unique_ptr<SceneGizmo> gizmo;
+    std::unique_ptr<SceneEffects> scene_effects;
+    mutable std::unique_ptr<VulkanRayQuery> ray_query;
+    std::unique_ptr<Reflections> reflections;
+    std::unique_ptr<ShadowMap> shadow_map;
+    std::unique_ptr<GpuTimer> gpu_timer;
     double yaw=35, pitch=20, distance=5;
     bool auto_frame=true, needs_initial_frame=true;
     bool game_camera=true;
     bool uses_game_camera(const Ctx& c) const { return game_camera && !GetActiveCamera(c).id.empty(); }
     std::filesystem::path completed_capture;
+    std::filesystem::path pass_capture_directory;
+    Json completed_passes;
     Vec3 target{0};
+    SDL_GPUTextureFormat scene_format=SDL_GPU_TEXTUREFORMAT_INVALID;
+    SDL_GPUGraphicsPipeline* post_pipeline=nullptr;
+    SDL_GPUSampler* post_sampler=nullptr;
     Display();
     ~Display();
     void upload(const std::map<std::string,MeshData>&,const Ctx&);
     std::map<std::string,std::shared_ptr<GpuMesh>> prepare_upload(const std::map<std::string,MeshData>&);
     void commit_upload(std::map<std::string,std::shared_ptr<GpuMesh>>&&) noexcept;
     void ensure_ui_renderer();
-    void frame_scene(const Ctx&);
+    void frame_scene(const Ctx&,const std::string& entity={});
+    struct Hit { std::string id; Vec3 point, normal; };
+    std::pair<Vec3,Vec3> screen_ray(double x,double y) const;
+    std::optional<Hit> intersect(Ctx&, Vec3 origin, Vec3 direction, const std::string& exclude={}) const;
+    Json placement(Ctx&, EntityRef, bool align, std::optional<glm::dvec2> screen) const;
     void render(Ctx&);
     void prepare_ui(Ctx&,const std::filesystem::path& root);
     void update_ui(Ctx&);
     void validate_checkpoint_resources(const Ctx&) const;
     void screenshot(const std::filesystem::path&);
 private:
+    void configure_scene_pipeline(SDL_GPUTextureFormat);
     void update_animations(const Ctx&);
     std::filesystem::path capture_path;
 };

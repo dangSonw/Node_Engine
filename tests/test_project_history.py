@@ -5,6 +5,7 @@ import sys
 from PySide6.QtCore import QSettings,Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QFileDialog,QDialog
+from editor import __version__
 from editor.core.document import create_project,save_json,load_project
 from editor.core.project_history import discover_projects,read_history,merge_history
 from editor.ui.project_launcher import (ProjectLauncher,history_path,recent_projects,remember_project,history_entries)
@@ -12,6 +13,38 @@ from editor.ui.project_launcher import (ProjectLauncher,history_path,recent_proj
 
 def settings(path):
     return QSettings(str(path),QSettings.Format.IniFormat)
+
+
+def test_pins_list_and_relocation_survive_restart(app,tmp_path):
+    config=settings(tmp_path/'browser.ini')
+    path=create_project(tmp_path/'original','Pinned game')
+    remember_project(config,path)
+    browser=ProjectLauncher(config,project_roots=[])
+    browser.set_pin(str(path),True)
+    browser.pinned_button.click()
+    browser.list_toggle.click()
+    browser.detail_toggle.click()
+    renamed=tmp_path/'renamed'
+    path.parent.rename(renamed)
+    replacement=renamed/path.name
+    browser.relocate_project(str(path),str(replacement))
+    assert browser.recent.count()==1 and browser.path.text()==str(replacement)
+    browser.close()
+    config.sync()
+    restored=ProjectLauncher(settings(tmp_path/'browser.ini'),project_roots=[])
+    restored.resize(920,540)
+    restored.show()
+    app.processEvents()
+    restored.pinned_button.click()
+    assert restored.recent.count()==1 and restored.recent.viewMode()==restored.recent.ViewMode.ListMode
+    assert not restored.preview.isVisible()
+    restored.search.setText('no match')
+    assert restored.recent.count()==0 and not restored.open_button.isEnabled()
+    restored.search.clear()
+    assert restored.path.text()==str(replacement)
+    restored.set_pin(str(replacement),False)
+    assert restored.recent.count()==0
+    restored.close()
 
 
 def test_history_persists_across_processes_and_migrates_single_string(tmp_path):
@@ -92,7 +125,7 @@ def test_browser_legacy_recent_order_version_preview_and_search(app,tmp_path):
     assert browser.recent.item(0).data(Qt.ItemDataRole.UserRole)==str(second)
     assert browser.recent.currentItem().data(Qt.ItemDataRole.UserRole)==str(first)
     browser.recent.setCurrentRow(0)
-    assert '0.1.0' in browser.detail_fields.text() and str(second.parent) in browser.detail_fields.text()
+    assert __version__ in browser.detail_fields.text() and str(second.parent) in browser.detail_fields.text()
     browser.search.setText('Zed'); assert browser.recent.count()==1 and browser.path.text()==str(first)
     browser.reject(); browser.deleteLater()
 

@@ -1,0 +1,25 @@
+{
+  "links": [],
+  "name": "Gameplay",
+  "nodes": [
+    {
+      "id": "start",
+      "position": [
+        0,
+        0
+      ],
+      "type": 1001,
+      "values": {}
+    },
+    {
+      "id": "update",
+      "position": [
+        0,
+        180
+      ],
+      "type": 1002,
+      "values": {}
+    }
+  ],
+  "version": 1
+}

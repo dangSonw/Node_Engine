@@ -1,0 +1,107 @@
+[
+  {
+    "name": "fast-simplification",
+    "filename": "fast_simplification-0.2.0-cp313-cp313-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/9b/bb/93f22f95086c6a74072420aa6220912f124699a78c682e54e35cf0b7a66b/fast_simplification-0.2.0-cp313-cp313-win_amd64.whl",
+    "sha256": "fe735bd246d54cb7818695b0df68ce9abb1f7fabe8edd651559bda86466d8b3f",
+    "size": 343483
+  },
+  {
+    "name": "jinja2",
+    "filename": "jinja2-3.1.6-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
+    "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+    "size": 134899
+  },
+  {
+    "name": "manifold3d",
+    "filename": "manifold3d-4.0.0-cp313-cp313-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/53/45/40aa35698e47ebef0711200922ec58fbe54e578e70fa2f50fbd42d890e74/manifold3d-4.0.0-cp313-cp313-win_amd64.whl",
+    "sha256": "44908eea96f3e1ee6e59892c2f5e8e530ea59c7e05f6f590376cb68199f9efd7",
+    "size": 1167166
+  },
+  {
+    "name": "markupsafe",
+    "filename": "markupsafe-3.0.4-cp313-cp313-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/6f/36/163da64de88a13db79214ef75fa041be7fa13bdb42261cf5b7484de14bfb/markupsafe-3.0.4-cp313-cp313-win_amd64.whl",
+    "sha256": "1f1f9477e174582b0a1b583d60b66e1f2cf5d3fe12cee985e4aedf44766600e5",
+    "size": 14313
+  },
+  {
+    "name": "nodegraphqt",
+    "filename": "nodegraphqt-0.6.44-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/c5/d7/deb8ddfbe1df5710407acb4f4d4e679845841c78924cd67ee3a4e428b418/nodegraphqt-0.6.44-py3-none-any.whl",
+    "sha256": "2ea4bcef7ac73827bd52d7c1bd9120e886cfb8395b187f3dd471244790dd8cb3",
+    "size": 141312
+  },
+  {
+    "name": "numpy",
+    "filename": "numpy-2.5.5-cp313-cp313-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/45/74/bb9161943fb65caf24e4bb04c788f5c7815e6cb78ac595e7f46781033c82/numpy-2.5.5-cp313-cp313-win_amd64.whl",
+    "sha256": "e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68",
+    "size": 12573354
+  },
+  {
+    "name": "packaging",
+    "filename": "packaging-26.3-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl",
+    "sha256": "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
+    "size": 129956
+  },
+  {
+    "name": "pyside6-essentials",
+    "filename": "pyside6_essentials-6.12.0-cp310-abi3-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/03/61/9a7e32a37b224f68506785bfb0f288d516098ec71681782d72b695a6c95d/pyside6_essentials-6.12.0-cp310-abi3-win_amd64.whl",
+    "sha256": "c9a95102aa23c1f86516a30d5a9be37552d324eee7e567eb7508973f1218cb42",
+    "size": 82153795
+  },
+  {
+    "name": "pyyaml",
+    "filename": "pyyaml-6.0.3-cp313-cp313-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/97/c9/39d5b874e8b28845e4ec2202b5da735d0199dbe5b8fb85f91398814a9a46/pyyaml-6.0.3-cp313-cp313-win_amd64.whl",
+    "sha256": "79005a0d97d5ddabfeeea4cf676af11e647e41d81c9a7722a193022accdb6b7c",
+    "size": 154090
+  },
+  {
+    "name": "qt-py",
+    "filename": "qt_py-2.0.7-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/f7/bc/23f3dff80819f495ad5c783ff55ff5d71f57b8c7294b37cb535190e3c602/qt_py-2.0.7-py3-none-any.whl",
+    "sha256": "a17896d06dd00dfabe37706360a3f4ce06fa1759c1b3132f87e2f34d22471b85",
+    "size": 46963
+  },
+  {
+    "name": "rtree",
+    "filename": "rtree-1.4.1-py3-none-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/74/25/5282c8270bfcd620d3e73beb35b40ac4ab00f0a898d98ebeb41ef0989ec8/rtree-1.4.1-py3-none-win_amd64.whl",
+    "sha256": "efe125f416fd27150197ab8521158662943a40f87acab8028a1aac4ad667a489",
+    "size": 389358
+  },
+  {
+    "name": "setuptools",
+    "filename": "setuptools-80.10.2-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/94/b8/f1f62a5e3c0ad2ff1d189590bfa4c46b4f3b6e49cef6f26c6ee4e575394d/setuptools-80.10.2-py3-none-any.whl",
+    "sha256": "95b30ddfb717250edb492926c92b5221f7ef3fbcc2b07579bcd4a27da21d0173",
+    "size": 1064234
+  },
+  {
+    "name": "shiboken6",
+    "filename": "shiboken6-6.12.0-cp310-abi3-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/2a/b6/bee97e7a2edeab72aafabb46ee5adc939790a638d107860b4cad7a20e407/shiboken6-6.12.0-cp310-abi3-win_amd64.whl",
+    "sha256": "a1906cb8116869178c64b6bab52623bbc8b4ceed7b30bfc3c9aa0f6e67f6438e",
+    "size": 1265476
+  },
+  {
+    "name": "trimesh",
+    "filename": "trimesh-5.2.3-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/a2/cc/a979e394376962d5e9185235b33501f2ab0602f741ab47b7d16e2be3f505/trimesh-5.2.3-py3-none-any.whl",
+    "sha256": "363a1a7d51f4d1ba264c2b867c2316e06251031864832dd25781abbd6ffd984d",
+    "size": 757631
+  },
+  {
+    "name": "types-pyside6",
+    "filename": "types_pyside6-6.10.3.0-py2.py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/49/a2/d4df95667ad290249bfb45f8082c7e4d5b46b8f3f01aa94a7420b9974116/types_pyside6-6.10.3.0-py2.py3-none-any.whl",
+    "sha256": "abb3360637b1980c0d8b456c9b3f3031e0d0dd146df03b677e17a577e9892b8e",
+    "size": 609993
+  }
+]

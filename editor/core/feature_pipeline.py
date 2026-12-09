@@ -11,6 +11,15 @@ import math
 import time
 
 
+POST_CONTROLS = {
+    'exposure': ('Exposure (EV)', -10, 10, 0),
+    'bloom': ('Bloom strength', 0, 4, .2),
+    'threshold': ('Bloom threshold', 0, 32, 1),
+    'saturation': ('Saturation', 0, 2, 1),
+    'contrast': ('Contrast', 0, 2, 1),
+}
+
+
 def _finite(value, label):
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
         raise ValueError(f"{label} must be finite")
@@ -535,6 +544,25 @@ def validate_feature_document(document):
             _relative_path(path, "Runtime texture path")
 
     three_d = sections.get("3d", {})
+    if "post_process" in three_d:
+        post = three_d["post_process"]
+        if not isinstance(post, dict):
+            raise ValueError("Post processing must be an object")
+        for key in ("enabled", "fxaa"):
+            if key in post and type(post[key]) is not bool:
+                raise ValueError(f"Post processing {key} must be boolean")
+        for key, (label, low, high, default) in POST_CONTROLS.items():
+            if not low <= _finite(post.get(key, default), label) <= high:
+                raise ValueError(f"{label} must be between {low} and {high}")
+    if "environment" in three_d:
+        environment=three_d["environment"]
+        if not isinstance(environment,dict):
+            raise ValueError("Sky environment must be an object")
+        _relative_path(environment.get("atlas"),"Reflection probe atlas")
+        _finite_vector(environment.get("position"),3,"Reflection probe position")
+        for key in ("scale","intensity"):
+            if _finite(environment.get(key),key)<0: raise ValueError("Negative lighting intensity")
+        if type(environment.get("visible")) is not bool: raise ValueError("Sky visibility must be boolean")
     pbr = three_d.get("pbr")
     if pbr is not None:
         if not isinstance(pbr, dict):
@@ -547,6 +575,51 @@ def validate_feature_document(document):
                 raise ValueError(f"PBR {key} must be between 0 and 1")
         if pbr.get("normal_map"):
             _relative_path(pbr["normal_map"], "PBR normal map")
+    effects=three_d.get("effects",[])
+    if not isinstance(effects,list) or len(effects)>32:
+        raise ValueError("A scene supports up to 32 effects")
+    effect_ids=set()
+    for effect in effects:
+        if not isinstance(effect,dict) or effect.get("kind") not in ("emitter","trail","decal","fog"):
+            raise ValueError("Invalid scene effect")
+        name=_text(effect.get("id"),"Effect ID")
+        if name in effect_ids: raise ValueError("Duplicate effect ID")
+        effect_ids.add(name)
+        _text(effect.get("entity"),"Effect anchor")
+        _finite_vector(effect.get("color",[1,.48,.12]),3,"Effect RGB",0,10)
+        for key,lo,hi,default in (("radius",.01,100,.3),("opacity",0,1,.75),("rate",0,256,24),("lifetime",.05,20,1.5),
+                                  ("speed",0,100,2),("gravity",-100,100,1),("softness",0,10,.3),("density",0,10,1)):
+            if not lo<=_finite(effect.get(key,default),key)<=hi:
+                raise ValueError(f"Effect {name}: invalid {key}")
+    if "reflections" in three_d:
+        reflection=three_d["reflections"]
+        if not isinstance(reflection,dict):
+            raise ValueError("Reflection settings must be an object")
+        _text(reflection.get("entity"),"Reflective entity")
+        for key in ("planar","ssr"):
+            if type(reflection.get(key,True)) is not bool:
+                raise ValueError(f"Reflection {key} must be boolean")
+        for key,lo,hi,default in (("strength",0,1,.85),("temporal",0,.95,.75),("thickness",.005,.5,.08)):
+            if not lo<=_finite(reflection.get(key,default),key)<=hi:
+                raise ValueError(f"Invalid reflection {key}")
+    if "water" in three_d:
+        water=three_d["water"]
+        if not isinstance(water,dict) or water.get("mode") not in ("Gerstner","FFT"):
+            raise ValueError("Invalid water wave model")
+        _text(water.get("entity"),"Water surface entity")
+        for key,minimum,maximum in (("period",.3,100),("extent",.5,250),("amplitude",0,10),("speed",0,8),("foam",0,2),("draft",.01,5)):
+            if not minimum <= _finite(water.get(key),key) <= maximum:
+                raise ValueError(f"Water {key} outside its supported range")
+        if type(water.get("seed")) is not int or not 0 <= water["seed"] <= 1000000:
+            raise ValueError("Invalid water spectrum seed")
+        if not isinstance(water.get("bodies"),list) or not all(isinstance(i,str) for i in water["bodies"]):
+            raise ValueError("Invalid floating body IDs")
+    if "shadows" in three_d:
+        settings = three_d["shadows"]
+        if not isinstance(settings,dict) or type(settings.get("debug",0)) is not int or settings.get("debug",0) not in range(3):
+            raise ValueError("Invalid shadow debugger mode")
+        if not .5 <= _finite(settings.get("distance",40),"Shadow distance") <= 2000 or not 0 <= _finite(settings.get("bias",.0006),"Shadow bias") <= .1:
+            raise ValueError("Shadow distance or bias out of range")
     lights = three_d.get("lights", [])
     if not isinstance(lights, list) or len(lights) > 1024:
         raise ValueError("features.3d.lights must be an array")
@@ -559,12 +632,17 @@ def validate_feature_document(document):
         for key in ("position", "direction"):
             if key in light:
                 _finite_vector(light[key], 3, f"Light {key}")
+        if light.get("kind")=="spot" and not 1 <= _finite(light.get("angle",30),"Spot half-angle") <= 89:
+            raise ValueError("Spot half-angle must be between 1 and 89 degrees")
         if "casts_shadow" in light and type(light["casts_shadow"]) is not bool:
             raise ValueError("Light casts_shadow must be boolean")
     shader = three_d.get("shader_graph")
     if shader is not None:
         if not isinstance(shader, dict):
             raise ValueError("features.3d.shader_graph must be an object")
+        if shader.get("version") == 1:
+            from .surface_graph import compile_surface
+            compile_surface(shader)
         ShaderGraph(shader.get("nodes", []), shader.get("edges", [])).validate()
     animation = three_d.get("animation")
     if animation is not None:

@@ -1,4 +1,5 @@
 #include "node_code.hpp"
+#include "graph_trace.hpp"
 namespace rt {
 std::vector<Value> Invoke(Ctx& c, int function, std::vector<Value> args) {
     CallDepthScope depth(c);
@@ -37,12 +38,12 @@ Value Evaluate(Ctx& c, const Json& expr) {
         const auto& args=expr.at("args");
         if(!args.is_array() || args.size()!=3) throw std::runtime_error("Select requires three arguments");
         const auto condition=std::get<bool>(Evaluate(c,args.at(0)));
-        Tick(c,expr.at("node").get<std::string>());
+        TraceTick(c,expr.at("node").get<std::string>());
         return SelectValue(condition,[&]{return Evaluate(c,args.at(1));},[&]{return Evaluate(c,args.at(2));});
     }
     std::vector<Value> values;
     for(const auto& arg:expr.at("args")) values.push_back(Evaluate(c,arg));
-    Tick(c,expr.at("node").get<std::string>());
+    TraceTick(c,expr.at("node").get<std::string>());
     if(expr.at("op")=="invoke") return Invoke(c,expr.at("type").get<int>(),std::move(values)).at(expr.at("index").get<std::size_t>());
     const auto op=expr.at("op").get<std::string>();
     if(op=="struct_make") {
@@ -96,7 +97,7 @@ ExecutionResult ExecuteBlock(Ctx& c,const Json& statements,int loop_depth) {
         if(op=="while") {
             while(true) {
                 const bool condition=std::get<bool>(Evaluate(c,s.at("args").at(0)));
-                Tick(c,node);
+                TraceTick(c,node);
                 if(!condition) break;
                 auto result=ExecuteBlock(c,s.at("body"),loop_depth+1);
                 if(result.control==Control::Return) return result;
@@ -106,7 +107,7 @@ ExecutionResult ExecuteBlock(Ctx& c,const Json& statements,int loop_depth) {
         }
         std::vector<Value> args;
         for(const auto& arg:s.at("args")) args.push_back(Evaluate(c,arg));
-        Tick(c,node);
+        TraceTick(c,node);
         if(op=="return") return {Control::Return,std::move(args)};
         if(op=="break" || op=="continue") {
             if(loop_depth==0 || !args.empty()) throw std::runtime_error("Loop control requires a loop Body in this graph and no arguments");
@@ -155,7 +156,7 @@ ExecutionResult ExecuteBlock(Ctx& c,const Json& statements,int loop_depth) {
         else if(op=="for") {
             const int count=LoopCount(std::get<double>(args.at(0)));
             for(int i=0;i<count;++i) {
-                Tick(c,node);
+                TraceTick(c,node);
                 auto result=ExecuteBlock(c,s.at("body"),loop_depth+1);
                 if(result.control==Control::Return) return result;
                 if(result.control==Control::Break) break;
@@ -168,7 +169,7 @@ ExecutionResult ExecuteBlock(Ctx& c,const Json& statements,int loop_depth) {
                 ~Scope() { c.locals.erase({node,"Key"}); c.locals.erase({node,"Item"}); c.locals.erase({node,"Index"}); }
             } scope{c,node};
             for(std::size_t i=0;i<values.size();++i) {
-                Tick(c,node);
+                TraceTick(c,node);
                 if(!keys.empty()) c.locals[{node,"Key"}]=keys.at(i);
                 c.locals[{node,"Item"}]=values[i];
                 c.locals[{node,"Index"}]=static_cast<std::int64_t>(i);

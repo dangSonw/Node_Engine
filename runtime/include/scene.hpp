@@ -82,7 +82,7 @@ Json TransformSnapshot(const Ctx&);
 Json ComponentDefinitions(const Ctx&);
 std::set<std::string> SceneMeshes(const Ctx&);
 Json TilemapAssets(const Ctx&);
-Json FeatureMetadata(const Ctx&);
+const Json& FeatureMetadata(const Ctx&);
 Json SpriteStateAssets(const Ctx&);
 void SetSpriteState(Ctx&,EntityRef,std::string);
 std::string GetSpriteState(Ctx&,EntityRef);
