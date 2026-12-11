@@ -6,7 +6,6 @@ import json
 import math
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import uuid
@@ -14,6 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.animation_fixture import rig,write,replace_values,identity,add_accessor
 from tools.create_animated_robot import create as create_robot
+from editor.core.toolchain import find_tool
 from editor.core.runtime_build import fingerprint
 from editor.core.document import save_json
 
@@ -43,7 +43,7 @@ def verify(build=ROOT/'build'):
         check(name+': rejects invalid asset',result['error']=='Invalid animation glTF structure' or
               any(f.casefold() in result['error'].casefold() for f in expected))
     try:
-        cmake=shutil.which('cmake') or str(Path.home()/'.local/bin/cmake.exe')
+        cmake=str(find_tool('cmake'))
         built=subprocess.run([cmake,'--build',str(build),'--target','node_animation_probe','--parallel','2'],
                              cwd=ROOT,capture_output=True,text=True,encoding='utf-8',timeout=600)
         output.with_suffix('.build.log').write_text(built.stdout+built.stderr,'utf-8')

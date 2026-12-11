@@ -2,16 +2,15 @@
 import json
 import os
 from pathlib import Path
-import subprocess
 import pytest
 
 from editor.core.projects import compile_project,project_snapshot
 from editor.core.runtime_build import current
 from tools.verify_template_games import assert_state
+from tests.test_native import native, template_state
 
 ROOT=Path(__file__).resolve().parents[1]
 PROJECT=ROOT/'templates/games/flappy_bird/flappy_bird.nen'
-BUILD=Path(os.environ.get('NODE_ENGINE_TEMPLATE_FLAPPY_BUILD',str(ROOT/'.work/build-template-flappy')))
 
 
 def test_game_is_editable_native_graph_and_saved_export_matches():
@@ -22,19 +21,11 @@ def test_game_is_editable_native_graph_and_saved_export_matches():
 
 
 @pytest.mark.parametrize('scenario',['ready','score','death','pipe_death','restart','pause','recycle'])
-def test_native_gameplay_scenario_and_backend_parity(scenario,tmp_path):
-    if not current(BUILD/'node_view.exe'):
-        pytest.skip('Build the Flappy .nen in .work/build-template-flappy before native acceptance')
+def test_native_gameplay_scenario_and_backend_parity(scenario,request):
     contract=json.loads((PROJECT.parent/'acceptance.json').read_text('utf-8'))
     case=next(c for c in contract['scenarios'] if c['id']==scenario)
-    states=[]
-    for mode in ('node_preview','node_game'):
-        output=tmp_path/(mode+'.json')
-        args=[str(BUILD/(mode+'.exe')),'--frames',str(case['frames']),'--project-root',str(PROJECT.parent),
-              '--input-replay',str(PROJECT.parent/case['replay']),'--output',str(output)]
-        if mode=='node_preview':args+=['--ir',str(PROJECT.parent/'generated/game.ir.json')]
-        result=subprocess.run(args,cwd=PROJECT.parent,capture_output=True,text=True,encoding='utf-8',timeout=30)
-        assert result.returncode==0,result.stdout+result.stderr
-        state=json.loads(output.read_text('utf-8'));states.append(state)
-        for assertion in case['assertions']:assert_state(state,assertion)
-    assert states[0]==states[1]
+    if directory := os.environ.get('NODE_ENGINE_TEMPLATE_FLAPPY_BUILD'):
+        assert current(Path(directory)/'node_view.exe'), 'Rebuild the configured Flappy export'
+    state=template_state(request,PROJECT,case['frames'],PROJECT.parent/case['replay'],'NODE_ENGINE_TEMPLATE_FLAPPY_BUILD')
+    for assertion in case['assertions']:
+        assert_state(state,assertion)

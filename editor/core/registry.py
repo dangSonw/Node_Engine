@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from copy import deepcopy
 import yaml
@@ -46,10 +47,16 @@ class NodeSpec:
         return self.event in ('timer', 'custom', 'persistence', 'scene_failure', 'physics', 'animation_finished', 'animation_notify', 'entity_lifecycle', 'input') or self.event.startswith('ui_')
 
 
+@lru_cache(maxsize=1)
+def _registry_document(source):
+    # Cache by contents so edits to project registries take effect on the next load.
+    return yaml.load(source, Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
+
+
 class Registry:
     def __init__(self, path=None):
-        data = yaml.safe_load(Path(path or ROOT / "nodes/registry.yaml").read_text("utf-8"))
-        self.categories = data["categories"]
+        data = _registry_document(Path(path or ROOT / "nodes/registry.yaml").read_text("utf-8"))
+        self.categories = deepcopy(data["categories"])
         self.nodes = {}
         self.event_definitions = []
         self.component_definitions = []
@@ -72,7 +79,7 @@ class Registry:
         for n in definitions:
             n = dict(n)
             for side in ("inputs", "outputs"):
-                n[side] = tuple(Port(**p) for p in n.get(side, []))
+                n[side] = tuple(Port(**deepcopy(p)) for p in n.get(side, []))
             spec = NodeSpec(**n)
             if spec.workflow not in ('shared', '2d', '3d'):
                 raise ValueError(f'Unknown node workflow: {spec.workflow}')

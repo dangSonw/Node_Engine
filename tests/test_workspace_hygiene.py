@@ -23,6 +23,14 @@ def test_cleanup_is_preview_first_preserves_sources_and_kept_evidence(tmp_path):
     with pytest.raises(ValueError):checked_target(tmp_path,tmp_path/'../outside')
 
 
+def test_default_cleanup_keeps_android_toolchain_and_avds(tmp_path):
+    device = tmp_path/'.work/mobile-tools/avd/phone.avd/config.ini'
+    device.parent.mkdir(parents=True)
+    device.write_text('AVD')
+    clean(tmp_path, apply=True)
+    assert device.read_text() == 'AVD'
+
+
 def test_gitignore_ignores_outputs_and_retains_all_source_types(tmp_path):
     if not shutil.which('git'):pytest.skip('Git is not installed')
     subprocess.run(['git','-c','init.templateDir=','init','--quiet',str(tmp_path)],check=True,capture_output=True)

@@ -57,6 +57,9 @@ class SceneHierarchy(QTreeWidget):
         event.accept()
 
 
+ASSET_BUDGETS = [('Triangles / mesh','mesh',1,100000000,250000), ('Texture edge (px)','texture',1,65536,4096)]
+
+
 class AssetInspector(QDialog):
     def __init__(self,root,manifest,documents,selected,settings,parent):
         super().__init__(parent)
@@ -75,7 +78,7 @@ class AssetInspector(QDialog):
         side=QWidget(); info=QVBoxLayout(side); info.addWidget(self.image); info.addWidget(self.details); info.addStretch(); info.addWidget(self.preview)
         panes=QSplitter(); panes.addWidget(self.table); panes.addWidget(side); panes.setSizes([610,300]); layout.addWidget(panes,1)
         budgets=QHBoxLayout(); layout.addLayout(budgets)
-        for label,key,minimum,maximum,default in [('Triangles / mesh','mesh',1,100000000,250000),('Texture edge (px)','texture',1,65536,4096)]:
+        for label,key,minimum,maximum,default in ASSET_BUDGETS:
             field=QSpinBox(); field.setRange(minimum,maximum)
             field.setValue(settings.value('budget/'+key,default,type=int)); field.setKeyboardTracking(False)
             field.setAccessibleName(label); budgets.addWidget(QLabel(label)); budgets.addWidget(field)

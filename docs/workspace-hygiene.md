@@ -33,8 +33,6 @@ Root `.gitignore` giữ JSON nguồn và ảnh hướng dẫn; không ignore to�
 
 Lệnh đầu chỉ liệt kê. Lệnh thứ hai xóa các đầu ra cũ được xác định trong tool: cache, thử nghiệm `.work`, báo cáo validation cũ, Python cache và các bản mô phỏng/manifest/replay legacy đã được `.nen`/acceptance/replays hiện tại thay thế. Tool kiểm tra đường dẫn nằm trong workspace và từ chối symlink/junction ở đích xóa.
 
-Mặc định giữ build Flappy hiện tại trong `.work/build-template-flappy` và bằng chứng lần bàn giao ở `artifacts/validation/template-help`. Dùng `--keep đường/dẫn` để giữ thêm đầu ra. Giữ root `build`, dependency, môi trường, package demo và `dist` hai game để tiếp tục chạy được.
+Mặc định giữ build Flappy ở `.work/build-template-flappy`, SDK, JDK và AVD Android trong `.work/mobile-tools`, cùng bằng chứng ở `artifacts/validation/template-help`. Thêm `--keep đường/dẫn` cho mỗi thư mục kiểm thử hoặc staging cần giữ trước khi dùng `--apply`. Thư mục `build` ở gốc, dependency, môi trường Python và bản phân phối hai game cũng được giữ.
 
 Save runtime mặc định dùng `SDL_GetPrefPath("NodeEngine", game)` ở vùng dữ liệu người dùng Windows; `--save-root` dùng để đặt thư mục khác khi test. Tool dọn workspace không chạm dữ liệu save bên ngoài workspace và không thay đổi lịch sử project/QSettings.
-
-Thư mục làm việc lần này chưa có `.git`; các quy tắc đã được chuẩn bị và kiểm tra bằng Git trong repository tạm. Tool không tự khởi tạo repository, push hay deploy.

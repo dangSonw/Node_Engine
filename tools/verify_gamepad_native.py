@@ -1,7 +1,8 @@
 """Build and record the native gamepad/checkpoint/SDL virtual-device probe."""
-import hashlib,json,os,shutil,subprocess,sys
+import hashlib,json,os,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]; sys.path.insert(0,str(ROOT))
+from editor.core.toolchain import find_tool
 from editor.core.document import save_json
 from editor.core.runtime_build import fingerprint
 
@@ -9,7 +10,7 @@ def verify():
     out=ROOT/'artifacts/validation'; source=ROOT/'tools/gamepad_probe/main.cpp'
     report=dict(passed=False,native_fingerprint=fingerprint(),probe_source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),checks=[])
     try:
-        cmake=shutil.which('cmake') or str(Path.home()/'.local/bin/cmake.exe')
+        cmake=str(find_tool('cmake'))
         result=subprocess.run([cmake,'--build',str(ROOT/'build'),'--target','node_gamepad_probe','--parallel','2'],cwd=ROOT,
             capture_output=True,text=True,encoding='utf-8',timeout=600)
         (out/'gamepad-probe-build.log').write_text(result.stdout+result.stderr,encoding='utf-8')

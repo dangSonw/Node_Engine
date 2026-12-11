@@ -5,12 +5,12 @@
 [Setup]
 AppId=dangSonw.NodeEngine
 AppName=NodeEngine
-AppVersion=1.0.0
+AppVersion=1.5.0
 AppPublisher=Đặng Ngọc Sơn
 AppPublisherURL=https://github.com/dangSonw/Node_Engine
 AppSupportURL=https://github.com/dangSonw/Node_Engine/issues
 AppUpdatesURL=https://github.com/dangSonw/Node_Engine/releases
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=1.5.0.0
 DefaultDirName={localappdata}\Programs\NodeEngine
 DefaultGroupName=NodeEngine
 PrivilegesRequired=lowest
@@ -24,7 +24,7 @@ UninstallDisplayIcon={app}\NodeEngine.exe
 SetupIconFile={#Stage}\editor\assets\NodeEngine.ico
 LicenseFile={#Stage}\LICENSE
 OutputDir={#Output}
-OutputBaseFilename=NodeEngine-1.0.0-Windows-x64-Setup
+OutputBaseFilename=NodeEngine-1.5.0-Windows-x64-Setup
 Compression=lzma2/fast
 SolidCompression=yes
 ArchiveExtraction=full
@@ -33,6 +33,7 @@ WizardStyle=modern
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 
+Name: designer; Description: "Install Live App Designer (164 MiB download)"
 Name: nativebuild; Description: "Install Windows C++ build tools (230 MiB download)"
 
 [Files]

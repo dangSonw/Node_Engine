@@ -99,16 +99,20 @@ def test_native_component_lifecycle_clone_query_and_snapshot(native):
     assert reloaded==state
 
 
-def test_all_component_value_types_and_copy_independence(native):
+@pytest.mark.parametrize('collections',[('scalar','array'),('map','set')])
+def test_all_component_value_types_and_copy_independence(native,collections):
     scalar={'float':2.5,'int':2**60+3,'bool':True,'string':'Xin chào\0Z',
             'vec3':[1.5,-2.,3.],'vec2':[4.5,-6.],'vec4':[1.,2.,3.,4.],
             'quat':[0.,0.,.5,.5],
             'mat4':[1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,2.,3.,4.,1.],
             'entity':'player'}
-    samples=dict(scalar)
-    samples.update({f'array<{t}>':[v] for t,v in scalar.items()})
-    samples.update({f'map<{t}>':{'khóa':v} for t,v in scalar.items()})
-    samples.update({f'set<{t}>':[v] for t,v in scalar.items()})
+    samples={}
+    for shape in collections:
+        for t,v in scalar.items():
+            if shape=='scalar':
+                samples[t]=v
+            else:
+                samples[f'{shape}<{t}>']={'khóa':v} if shape=='map' else [v]
     properties=[{'id':i+1,'name':f'P{i}','type':t,'default':v} for i,(t,v) in enumerate(samples.items())]
     d={'id':3999,'name':'Data','properties':properties}; s=scene_with([d]); s=edit_instance(s,'player',3999,'add')
     b=GraphBuilder(component_definitions=[d]); b.add('start','On Game Start'); b.add('clone','Clone Entity')
@@ -121,7 +125,7 @@ def test_all_component_value_types_and_copy_independence(native):
     state=run_pair(native,b,s)
     entities=state['scene']['entities']
     assert entities[0]['components']==entities[1]['components']
-    assert len(entities[0]['components']['3999']['properties'])==40
+    assert len(entities[0]['components']['3999']['properties'])==len(samples)
 
 
 def test_component_missing_access_reports_graph_node(native):

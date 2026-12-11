@@ -78,7 +78,12 @@ Json Capture(const Ctx& c) {
 }
 Ctx Restore(const Json& state,const std::filesystem::path& root) {
     Ctx program; LoadScene(program,Scene()); Bind(program);
-    Ctx c; LoadScene(c,state.at("snapshot").at("scene"),state.at("identity"));
+    const auto& snapshot=state.at("snapshot");
+    Ctx c; LoadScene(c,snapshot.at("scene"),state.at("identity"));
+    const auto& clock=snapshot.at("clock");
+    c.frame=snapshot.at("frame"); c.time=snapshot.at("time");
+    c.dt=clock.at("dt"); c.real_time=clock.at("real_time"); c.unscaled_dt=clock.at("unscaled_dt");
+    c.time_scale=clock.at("scale"); c.world_paused=clock.at("paused");
     RestoreInputCheckpoint(c,state.at("input")); RestoreEventCheckpoint(c,program,state.at("events"));
     RestoreAudioCheckpoint(c,state.at("audio"),root);
     return c;

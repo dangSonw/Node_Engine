@@ -6,7 +6,7 @@ import struct
 import subprocess
 import sys
 import uuid
-from PySide6.QtCore import QObject, QProcess, Signal, QTimer
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Signal, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from .core.registry import ROOT
 from .core.document import save_json
@@ -35,12 +35,21 @@ class BuildService(QObject):
             return
         request = Path(project_path).parent / "generated/build-request.json"
         save_json(request, snapshot if snapshot is not None else {"graph": graph, "scene": scene})
-        self.busy, self.cancelled = True, False
-        self._diagnostic_buffer = ''
-        self.busy_changed.emit(True)
-        self.process.setWorkingDirectory(str(ROOT))
         worker = (["editor.android_build",str(project_path),"--request",str(request)] if android else
                   ["editor.build_worker","--request",str(request),"--project",str(project_path)])
+        self.start_worker(worker)
+
+    def start_worker(self,worker,signing_password=None):
+        if self.busy:
+            raise ValueError('Another build is running')
+        self.busy,self.cancelled=True,False
+        self._diagnostic_buffer=''
+        self.busy_changed.emit(True)
+        self.process.setWorkingDirectory(str(ROOT))
+        env=QProcessEnvironment.systemEnvironment()
+        if signing_password:
+            env.insert('NODEENGINE_SIGN_PASS',signing_password)
+        self.process.setProcessEnvironment(env)
         self.process.start(sys.executable, ["-u","-m",*worker])
 
     def _read(self):
@@ -67,6 +76,7 @@ class BuildService(QObject):
 
     def _finished(self, code, status):
         self._read()
+        self.process.setProcessEnvironment(QProcessEnvironment.systemEnvironment())
         self._parse_output('', final=True)
         self.busy = False
         self.busy_changed.emit(False)

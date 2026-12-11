@@ -19,6 +19,8 @@ public class MainActivity extends Activity {
     private static final int PICK_DOCUMENT = 1;
     private ValueCallback<Uri[]> pendingFile;
 
+    protected void configureApp(WebView view) {}
+
     @Override public void onCreate(Bundle savedState) {
         super.onCreate(savedState);
         view = new WebView(this);
@@ -31,6 +33,7 @@ public class MainActivity extends Activity {
             });
         }
         view.getSettings().setJavaScriptEnabled(true);
+        view.getSettings().setDomStorageEnabled(true);
         view.getSettings().setAllowFileAccess(false);
         view.getSettings().setAllowContentAccess(false);
         view.setWebChromeClient(new WebChromeClient() {
@@ -55,6 +58,7 @@ public class MainActivity extends Activity {
                 return true;
             }
         });
+        configureApp(view);
         setContentView(view);
         try (InputStream stream = getAssets().open("index.html");
              ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {

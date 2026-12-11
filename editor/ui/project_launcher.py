@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QWidget, QFrame, QVBoxLayo
     QListView, QStyledItemDelegate, QStyle, QComboBox, QStackedWidget, QMenu)
 from editor import __version__
 from editor.core.registry import ROOT
-from editor.core.document import create_project, save_json, default_scene
+from editor.core.app_starters import create_starter_project
 from editor.core.projects import project_snapshot, project_child
 from editor.core.project_format import PROJECT_FILTER
 from editor.core.project_history import (read_history, merge_history, remember, discover_projects,
@@ -80,7 +80,7 @@ def project_art(name,kind='3d',size=QSize(640,320)):
     for x in range(-400,1000,70): painter.drawLine(x,320,320+(x-320)//4,120)
     for y in (140,165,200,250,315): painter.drawLine(0,y,640,y)
     painter.setPen(QPen(accent.lighter(140),3)); painter.setBrush(accent.darker(155))
-    if kind=='app2d':
+    if kind in ('app2d','portable'):
         painter.drawRoundedRect(QRectF(168,58,300,210),12,12)
         painter.setBrush(accent.lighter(125))
         for y,width in [(91,116),(135,228),(175,228),(215,80)]:
@@ -343,6 +343,7 @@ class ProjectLauncher(QDialog):
             for kind,name,caption,description in (
                 ('sandbox','Cube Sandbox','Mesh, ground and camera','Explore a lit cube on a one-unit grid. Edit its transform in the Inspector or add more shapes from Scene.'),
                 ('app2d','2D Application','Forms and controls','Start with a working settings form. Add controls in UI Templates.'),
+                ('portable','Portable App','HTML and Android','Press F5 to edit the running form. Export HTML or a signed Android APK.'),
                 ('viewer','3D Viewer App','Model and controls','Inspect a cube with a 2D control panel. Export the layout for a touch-enabled model viewer.')):
                 entries.append(dict(name=name,path='template:'+kind,kind=kind,caption=caption,
                                     version=__version__,source='template',description=description))
@@ -499,20 +500,7 @@ class ProjectLauncher(QDialog):
         try:
             if not self.directory.text().strip(): raise ValueError('Choose a new project folder')
             kind=getattr(self,'template_kind','3d')
-            if kind in ('app2d','viewer','sandbox'):
-                from editor.core.app_starters import create_starter_project
-                path=create_starter_project(self.directory.text(),self.name.text(),kind)
-            else:
-                from editor.core.project_format import load_manifest
-                path=create_project(self.directory.text(),self.name.text())
-                manifest=load_manifest(path)
-                manifest['editor']={'node_workflow':kind}
-                save_json(path,manifest)
-            if kind=='2d':
-                from editor.core.camera import default_camera
-                scene=default_scene(); camera=default_camera(); camera['projection']='orthographic'
-                scene['entities'].append(dict(id='camera',name='Camera',position=[0,0,10],rotation=[0,0,0],scale=[1,1,1],camera=camera))
-                scene['active_camera']='camera'; save_json(path.parent/'scenes/main.json',scene)
+            path=create_starter_project(self.directory.text(),self.name.text(),kind)
             project_snapshot(path)
         except (OSError,ValueError) as error:
             self.show_error(str(error)); return

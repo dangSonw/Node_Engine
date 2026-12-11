@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QPushButton, QDialog, QDialogButtonBox, QTabBar, QApplication, QSizePolicy,
     QInputDialog, QMenu, QComboBox, QCheckBox, QSpinBox,
 )
+from editor import __version__
 from editor.core.registry import ROOT
 from editor.core.primitives import SHAPES, primitive_asset
 from editor.core.document import empty_graph, load_project, save_json
@@ -69,6 +70,17 @@ class MainWindow(QMainWindow):
         self.adapter = GraphAdapter(self)
         self.builder = BuildService(self)
         self.runtime = RuntimeClient(self)
+        self.live_app = None
+        self.hud_editor = None
+        self.device_panel = None
+        self.inspect_play=False
+        self.play_selection={}
+        self.scene_notes=[]
+        self.play_transforms={}
+        self.live_graph_timer=QTimer(self)
+        self.live_graph_timer.setSingleShot(True)
+        self.live_graph_timer.setInterval(200)
+        self.live_graph_timer.timeout.connect(self.patch_live_graph)
         self.project_path = None
         self.project = {}
         self.project_documents = {}
@@ -108,6 +120,7 @@ class MainWindow(QMainWindow):
         self._shell()
         self._actions()
         self.adapter.changed.connect(self.document_changed)
+        self.adapter.changed.connect(self.schedule_live_graph)
         self.adapter.selected.connect(self.inspect_node)
         self.adapter.graph.property_changed.connect(self.node_property_changed)
         self.adapter.graph.node_double_clicked.connect(lambda node:self.edit_function(node.get_property('type_id')))
@@ -121,7 +134,16 @@ class MainWindow(QMainWindow):
         self.runtime.log.connect(self.console.appendPlainText)
         self.runtime.stopped.connect(self.runtime_stopped)
         self.runtime.connected.connect(self.runtime_connected)
-        self.restore_layout()
+        if self.settings.value('general/restoreLayout', True, type=bool):
+            self.restore_layout()
+        else:
+            self.workspace.setCurrentIndex(1)
+        from .settings import SCALES
+        scale = self.settings.value('preview/scale', 1., type=float)
+        self.apply_preview_preferences(scale if scale in SCALES else 1.,
+                                      self.settings.value('preview/mute', False, type=bool))
+        from editor.plugins import PluginManager
+        self.plugins = PluginManager(self)
         if project_path:
             self.open_project(project_path)
         self.refresh_actions()
@@ -318,6 +340,7 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.action("Close", self.close))
         edit = self.menuBar().addMenu("Edit")
+        edit.addAction(self.action("Settings…", self.open_settings, "Ctrl+,"))
         viewer = self.adapter.graph.viewer()
         edit.addAction(self.action("Undo", self.adapter.graph.undo_stack().undo, "Ctrl+Z"))
         edit.addAction(self.action("Redo", self.adapter.graph.undo_stack().redo, "Ctrl+Shift+Z"))
@@ -401,6 +424,13 @@ class MainWindow(QMainWindow):
         scene_menu.addAction(self.action('Define Component…', self.new_component))
         scene_menu.addAction(self.action('Add Component…', self.add_component))
         build_menu = self.menuBar().addMenu("Build")
+        build_menu.addAction(self.action("Live App Designer", self.open_live_app, "Ctrl+F5"))
+        self.device_targets=build_menu.addMenu("Build and run on device")
+        self.device_targets.addAction(self.action("Android device and emulator…",self.open_android_device))
+        self.device_targets.addAction(self.action("Build Android App APK",lambda:self.build_app()))
+        self.device_targets.addAction(self.action("Run App on Android Device…",lambda:self.build_app(choose_device=True)))
+        self.device_targets.addAction(self.action("Export Signed App APK…",lambda:self.build_app(signed=True)))
+        self.device_targets.addAction(self.action("Export App for Browser Device…",self.export_web_app))
         build_menu.addAction(self.action("Build Game", self.build_game, "Ctrl+B", True))
         build_menu.addAction(self.action("Build Android Game APK", lambda: self.build_game(android=True)))
         build_menu.addAction(self.action("Cancel Build", self.builder.cancel))
@@ -420,6 +450,11 @@ class MainWindow(QMainWindow):
         self.action("Play", self.play, "F5", True)
         self.action("Pause", self.pause, "F6", True)
         self.preview_options.addAction(self.action('Step One Frame',lambda:self.runtime.send('step'),'F7'))
+        inspect=self.action('Inspect running scene',self.inspect_running_scene)
+        inspect.setCheckable(True)
+        self.preview_options.addAction(inspect)
+        self.preview_options.addAction(self.action('Apply inspected transforms to scene',self.apply_inspected_transforms))
+        self.preview_options.addAction(self.action('Pin note on picked entity…',self.pin_scene_note))
         graph_menu.addAction(self.action('Toggle Node Breakpoint', self.graph_debugger.toggle, 'Ctrl+F9'))
         graph_menu.addAction(self.action('Graph Debugger', self.graph_debugger.open))
         self.preview_options.addAction(self.action('Focus Game View',self.focus_game_view))
@@ -428,6 +463,7 @@ class MainWindow(QMainWindow):
         mute=self.action('Mute Preview Audio',self.mute_preview)
         mute.setCheckable(True); self.preview_options.addAction(mute)
         from PySide6.QtGui import QActionGroup
+        self.scale_actions = {}
         for title,entries,callback in [
                 ('Aspect ratio',[('Fit',None),('16∶9',16/9),('4∶3',4/3),('9∶16',9/16),('1∶1',1)],self.surface.set_aspect),
                 ('3D render scale',[('100%',1.),('75%',.75),('50%',.5),('25%',.25)],self.set_preview_scale)]:
@@ -436,6 +472,8 @@ class MainWindow(QMainWindow):
             for index,(label,value) in enumerate(entries):
                 action=menu.addAction(label); action.setCheckable(True); group.addAction(action)
                 action.setChecked(index==0)
+                if title == '3D render scale':
+                    self.scale_actions[value] = action
                 action.triggered.connect(lambda checked=False,fn=callback,v=value:fn(v))
         self.action("Stop", self.stop, "Shift+F5", True)
         edit.addAction(self.action("Commands…", self.commands, "Ctrl+P"))
@@ -444,7 +482,7 @@ class MainWindow(QMainWindow):
         help_menu.addAction(self.action("Game Template Guides…", lambda: self.show_node_help(guide='start')))
         help_menu.addSeparator()
         help_menu.addAction(self.action("About", lambda: QMessageBox.information(
-            self, "NodeEngine", "NodeEngine 1.0.0\nPython editor · shared C++ / SDL3 GPU runtime\nSee docs/roadmap.md for supported and pending systems.")))
+            self, "NodeEngine", f"NodeEngine {__version__}\nPython editor · shared C++ / SDL3 GPU runtime\nSee docs/README.md for features and platform support.")))
 
     def show_node_help(self, node=None, *, guide=None):
         from .node_help import open_help
@@ -462,6 +500,8 @@ class MainWindow(QMainWindow):
         return json.dumps([self.project, self.adapter.document(), self.scene, inactive], sort_keys=True, ensure_ascii=False)
 
     def document_changed(self):
+        if self.live_app is not None:
+            self.live_app.schedule()
         if self.inspected_node is not None and self.inspected_node not in self.adapter.graph.all_nodes():
             self.inspector_tools.reset_lock()
             self.inspected_node = None
@@ -529,6 +569,10 @@ class MainWindow(QMainWindow):
             self.adapter.load(graph, component_definitions=scene.get('component_definitions', []),
                               struct_definitions=scene.get('struct_definitions', []),
                               enum_definitions=scene.get('enum_definitions', []))
+            if self.live_app is not None:
+                self.live_app.close()
+            self.play_selection={}
+            self.scene_notes.clear()
             self.project_path = Path(path).resolve()
             self.project, self.scene = project, scene
             self.project_documents=deepcopy(documents)
@@ -554,7 +598,7 @@ class MainWindow(QMainWindow):
             self.refresh_actions()
             if not remember_project(self.settings,self.project_path):
                 self.console.appendPlainText('Project opened, but its recent-project history could not be saved.')
-            if self.auto_scene_view:
+            if self.auto_scene_view and not self.project.get('portable_app'):
                 QTimer.singleShot(0,self,self.open_scene_view)
             return True
         except Exception as error:
@@ -618,10 +662,10 @@ class MainWindow(QMainWindow):
         finally:
             source.unlink(missing_ok=True)
 
-    def snapshot_project(self, preview=False, scene=None):
+    def snapshot_project(self, preview=False, scene=None, graph=None):
         pending={key:value for key,value in self.project_documents.items()
                  if value!=self.saved_project_documents.get(key)}
-        return project_snapshot(self.project_path,self.project,self.scene_id,self.adapter.document(),
+        return project_snapshot(self.project_path,self.project,self.scene_id,self.adapter.document() if graph is None else graph,
                                 self.scene if scene is None else scene,preview=preview,documents=pending)
 
     def switch_scene(self, scene_id):
@@ -845,15 +889,23 @@ class MainWindow(QMainWindow):
         self.adapter.configure_functions(self.adapter.functions, definitions)
         self.definitions_changed()
 
+    def schedule_live_graph(self,*_):
+        if self.runtime.ready and not self.editing_scene:
+            self.live_graph_timer.start()
+
+    def patch_live_graph(self):
+        if self.runtime.ready and not self.editing_scene and not self.reload_request:
+            try:
+                ir=compile_project(self.snapshot_project(preview=True))
+                self.runtime.send('patch_ir',ir=ir)
+            except (ValueError,RuntimeError) as error:
+                self.console.appendPlainText(f'Live graph: {error}')
+
     def definitions_changed(self):
         self.refresh_library()
         self.document_changed()
         self.refresh_actions()
-        if self.runtime.ready and not self.editing_scene:
-            try:
-                self.reload_preview(compile_project(self.snapshot_project(preview=True)),self.runtime.state=='running')
-            except ValueError as e:
-                self.console.appendPlainText(str(e))
+        self.schedule_live_graph()
 
     def activate_problem(self, item):
         data = item.data(Qt.ItemDataRole.UserRole)
@@ -1339,6 +1391,13 @@ class MainWindow(QMainWindow):
         if not self.runtime.ready:
             if self.editing_scene: self.sync_scene_on_connect=True
             return
+        if (not self.editing_scene and self.runtime_scene in (None,self.scene_id)
+                and before.get('ui_assets') != scene.get('ui_assets')
+                and all(before.get(k)==scene.get(k) for k in before.keys() | scene.keys() if k!='ui_assets')):
+            self.patch_live_graph()
+            if self.hud_editor and self.hud_editor.isVisible():
+                self.hud_editor.refresh()
+            return
         old = {e['id']:e for e in before['entities']}
         new = {e['id']:e for e in scene['entities']}
         try:
@@ -1569,6 +1628,24 @@ class MainWindow(QMainWindow):
             self.push_scene('Edit UI templates', dialog.result_scene, self.selected_entity_id())
         dialog.deleteLater()
 
+    def open_live_app(self):
+        if not self.project_path:
+            return
+        if self.live_app is not None:
+            self.live_app.show()
+            self.live_app.raise_()
+            return
+        try:
+            from .live_app import LiveApp
+            view=LiveApp(self)
+            self.live_app=view
+            view.finished.connect(lambda: setattr(self,'live_app',None))
+            view.show()
+        except ImportError as e:
+            self.console.appendPlainText(f'Install the designer extra in the editor environment: pip install ".[designer]" ({e})')
+        except (OSError,ValueError) as e:
+            self.console.appendPlainText(str(e))
+
     def edit_sound_library(self):
         if not self.project_path: return
         dialog = SoundLibraryDialog(self.scene, self.project_path.parent, self)
@@ -1670,12 +1747,26 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as error:
             self.console.appendPlainText(str(error))
 
+    def open_settings(self):
+        from .settings import EditorSettings
+        dialog = EditorSettings(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def apply_preview_preferences(self, scale, mute):
+        self.scale_actions[scale].setChecked(True)
+        self.set_preview_scale(scale)
+        self.actions['Mute Preview Audio'].setChecked(mute)
+        self.mute_preview(mute)
+
     def mute_preview(self,checked):
         self.preview_muted=checked
+        self.settings.setValue('preview/mute', checked)
         if self.runtime.ready: self.runtime.send('mute',enabled=checked)
 
     def set_preview_scale(self,value):
         self.preview_scale=value
+        self.settings.setValue('preview/scale', value)
         if self.runtime.ready: self.runtime.send('render_scale',scale=value)
 
     def focus_game_view(self):
@@ -1937,6 +2028,79 @@ class MainWindow(QMainWindow):
             self.document_changed()
         dialog.deleteLater()
 
+    def register_device_target(self,label,callback):
+        """Local plugins receive the current project path; dispose the returned QAction in stop()."""
+        if not isinstance(label,str) or not label.strip() or not callable(callback):
+            raise ValueError('A target needs a label and a callable')
+        action=QAction(label,self.device_targets)
+        def invoke():
+            if self.project_path and (not self.dirty or self.save_project()):
+                callback(self.project_path)
+        action.triggered.connect(invoke)
+        self.device_targets.addAction(action)
+        return action
+
+    def export_web_app(self):
+        if not self.project_path:
+            return
+        from editor.app_build import app_html
+        path,_=QFileDialog.getSaveFileName(self,'Export app for a browser device',
+                                           str(self.project_path.parent/(self.project_path.stem+'.html')),'HTML (*.html)')
+        if path and (not self.dirty or self.save_project()):
+            try:
+                from editor.core.document import write_text_if_changed
+                html,_,_=app_html(self.project_path)
+                write_text_if_changed(path,html)
+                self.statusBar().showMessage(f'Exported {path}',8000)
+            except (OSError,ValueError) as error:
+                self.console.appendPlainText(str(error))
+
+    def open_android_device(self):
+        from .android_device import AndroidDevice
+        if self.device_panel is None:
+            self.device_panel=AndroidDevice(self)
+        self.device_panel.show()
+        self.device_panel.raise_()
+
+    def build_app(self, *, device=None, choose_device=False, signed=False):
+        if not self.project_path or self.builder.busy:
+            return False
+        import subprocess
+        from editor.app_build import devices
+        try:
+            args=['editor.app_build',str(self.project_path)]
+            password=None
+            if choose_device:
+                connected=devices()
+                if not connected:
+                    raise ValueError('Start an Android emulator or connect an authorized USB device.')
+                device,ok=QInputDialog.getItem(self,'Run app','Android device',connected,0,False)
+                if not ok:
+                    return False
+            if device:
+                args.extend(['--device',device])
+            if signed:
+                key,_=QFileDialog.getOpenFileName(self,'Release keystore','','Android keystore (*.jks *.p12 *.keystore);;All files (*)')
+                if not key:
+                    return False
+                alias,ok=QInputDialog.getText(self,'Signing','Key alias')
+                if not ok or not alias:
+                    return False
+                password,ok=QInputDialog.getText(self,'Signing','Keystore password',QLineEdit.Password)
+                if not ok or not password:
+                    return False
+                args.extend(['--release','--keystore',key,'--alias',alias])
+            if self.dirty and not self.save_project():
+                return False
+            self.build_output.clear()
+            self.output_tabs.setCurrentWidget(self.build_output)
+            self.builder.start_worker(args,password)
+            return True
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            self.console.appendPlainText(str(error))
+            self.statusBar().showMessage(str(error),8000)
+            return False
+
     def build_game(self, *, android=False):
         if not self.project_path or not self.validate_graph() or self.builder.busy:
             return
@@ -2004,7 +2168,43 @@ class MainWindow(QMainWindow):
             self.editing_scene=False
             self.console.appendPlainText(f'Scene view: {error}')
 
+    def inspect_running_scene(self,enabled):
+        self.inspect_play=bool(enabled and self.runtime.ready and not self.editing_scene and self.runtime_scene in (None,self.scene_id))
+        self.actions['Inspect running scene'].setChecked(self.inspect_play)
+        if self.runtime.ready and not self.editing_scene:
+            if self.inspect_play:
+                self.runtime.send('pause')
+            self.runtime.send('edit_view',enabled=self.inspect_play,hud=self.inspect_play)
+            if not self.inspect_play and self.hud_editor:
+                self.hud_editor.hide()
+            self.transform_tools.sync()
+        self.refresh_actions()
+
+    def pin_scene_note(self):
+        if not self.play_selection:
+            self.statusBar().showMessage('Select a point or entity in Scene view first',5000)
+            return
+        text,ok=QInputDialog.getText(self,'Note for AI','Describe the change at this point')
+        if ok and text.strip():
+            self.scene_notes.append({**self.play_selection,'scene':self.scene_id,'note':text.strip()[:500]})
+            self.scene_notes=self.scene_notes[-32:]
+
+    def apply_inspected_transforms(self):
+        if not self.inspect_play:
+            return
+        after=self.scene
+        for (eid,prop),value in self.play_transforms.items():
+            after=scene_api.set_entity_property(after,eid,prop,value)
+        self.push_scene('Apply inspected transforms',after,self.selected_entity_id())
+        self.play_transforms.clear()
+        self.refresh_actions()
+
     def play(self):
+        if self.inspect_play:
+            self.inspect_running_scene(False)
+        if self.project.get('portable_app'):
+            self.open_live_app()
+            return
         if not self.project_path or not self.validate_graph():
             return
         try:
@@ -2085,6 +2285,10 @@ class MainWindow(QMainWindow):
 
     def runtime_message(self, message):
         event = message.get("event")
+        if event=='preview_patched':
+            self.statusBar().showMessage('Graph updated · state retained' if message.get('applied') else
+                                         'Graph structure changed · restart Preview to apply',6000)
+            return
         if self.graph_debugger.handle(message):
             return
         if self.placement.handle(message):
@@ -2109,7 +2313,16 @@ class MainWindow(QMainWindow):
             self.finish_project_thumbnail(message.get('path',''))
         elif event == 'frame_passes':
             self.show_frame_passes(message)
-        elif event == 'entity_picked' and self.editing_scene:
+        elif event=='widget_picked' and self.inspect_play:
+            from .hud_inspector import HudInspector
+            self.play_selection={k:message[k] for k in ('widget','layout','element','tag','x','y')}
+            if self.hud_editor is None:
+                self.hud_editor=HudInspector(self)
+            self.hud_editor.select(self.play_selection)
+        elif event=='entity_picked' and (self.editing_scene or self.inspect_play):
+            if self.hud_editor:
+                self.hud_editor.hide()
+            self.play_selection={k:message.get(k) for k in ('entity','x','y')}
             self.refresh_hierarchy(message.get('entity'))
         elif event == 'gizmo_changed':
             self.transform_tools.commit(message)
@@ -2145,6 +2358,12 @@ class MainWindow(QMainWindow):
         self.refresh_actions()
 
     def runtime_stopped(self, code):
+        if self.hud_editor:
+            self.hud_editor.hide()
+        self.inspect_play=False
+        self.play_selection={}
+        self.play_transforms.clear()
+        self.actions['Inspect running scene'].setChecked(False)
         self.frame_capture_dir = None
         self.editing_scene=False
         self.play_on_connect=False
@@ -2209,6 +2428,8 @@ class MainWindow(QMainWindow):
         self.actions["Cancel Build"].setEnabled(self.builder.busy)
         self.actions["Play"].setEnabled(not self.builder.busy)
         self.actions["Pause"].setEnabled(self.runtime.ready and self.runtime.state == "running")
+        self.actions['Inspect running scene'].setEnabled(self.runtime.ready and not self.editing_scene and self.runtime_scene in (None,self.scene_id))
+        self.actions['Apply inspected transforms to scene'].setEnabled(self.inspect_play and bool(self.play_transforms))
         self.actions["Step One Frame"].setEnabled(self.runtime.ready and self.runtime.state=='paused')
         self.actions['Capture Frame Passes'].setEnabled(self.runtime.ready and self.frame_capture_dir is None)
         self.actions["Frame Selected Entity"].setEnabled(self.runtime.ready and self.editing_scene and bool(self.selected_entity_id()))
@@ -2311,9 +2532,14 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.save_layout()
+        if self.live_app is not None:
+            self.live_app.close()
         if self.runtime.active:
             self.closing = True
             self.runtime.shutdown()
             event.ignore()
             return
+        if self.device_panel:
+            self.device_panel.shutdown()
+        self.plugins.close()
         event.accept()

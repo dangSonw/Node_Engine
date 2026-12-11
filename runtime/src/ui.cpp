@@ -98,6 +98,23 @@ void UpdateUi(Ctx& c,int width,int height,float density) {
     if(c.ui && c.ui->session) { c.ui->width=width; c.ui->height=height; c.ui->density=density; c.ui->session->update(c.time,width,height,density); }
 }
 static void layout(Ctx& c) { auto& s=system(c); if(s.session) s.session->update(c.time,s.width,s.height,s.density); }
+Json PickWidget(const Ctx& c,double x,double y) {
+    if(!c.ui || !c.ui->session) return nullptr;
+    auto hit=c.ui->session->pick(float(x*c.ui->width),float(y*c.ui->height));
+    if(!hit.is_null()) hit["layout"]=c.ui->instances.at(hit.at("widget").get<std::string>());
+    return hit;
+}
+void ReplacePreviewLayouts(Ctx& c,const Json& assets,const std::filesystem::path& root,Rml::RenderInterface* renderer,SDL_Window* window) {
+    auto& old=system(c);
+    Ctx staging; staging.time=c.time; staging.ui=CreateUiSystem(assets);
+    staging.ui->listeners=old.listeners;
+    PrepareUi(staging,root,renderer,window,false);
+    UpdateUi(staging,old.width,old.height,old.density);
+    for(const auto& [widget,asset]:old.instances)
+        if(staging.ui->templates.contains(asset)) CreateWidget(staging,asset,widget);
+    if(old.session && staging.ui->session) staging.ui->session->preserve_controls(*old.session);
+    SuspendUiPlatform(c); c.ui=std::move(staging.ui); ActivateUiPlatform(c);
+}
 void RenderUi(Ctx& c) { if(c.ui && c.ui->session) c.ui->session->render(); }
 bool ProcessUiInput(Ctx& c,SDL_Event& event) { return !c.ui || !c.ui->session || c.ui->session->process(event); }
 void ClearUiInput(Ctx& c) { if(c.ui && c.ui->session) c.ui->session->clear_input(); }

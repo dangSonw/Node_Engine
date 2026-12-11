@@ -9,7 +9,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-DEFAULT_KEEP = ('.work/build-template-flappy', 'artifacts/validation/template-help')
+DEFAULT_KEEP = ('.work/build-template-flappy', '.work/mobile-tools', 'artifacts/validation/template-help')
 OBSOLETE = ('game.generated.cpp', 'templates/games/flappy_bird/game.py',
             'templates/games/flappy_bird/contract.json', 'templates/games/flappy_bird/scenarios.json',
             'templates/games/flappy_bird/replays/restart.json',

@@ -459,6 +459,44 @@ void UiSession::clear_input() {
     i.events.clear(); i.overflow=false; i.check();
     i.mouse_buttons=0; i.mouse_active=false; i.mouse_modifiers=0;
 }
+nlohmann::json UiSession::pick(float x,float y) const {
+    auto& i=*impl_; i.select();
+    auto* element=i.context->GetElementAtPoint({x,y});
+    while(element && element->GetId().empty()) element=element->GetParentNode();
+    if(!element) return nullptr;
+    for(const auto& [name,doc]:i.documents) if(doc.elements.contains(element->GetId()) && doc.elements.at(element->GetId())==element)
+        return {{"widget",name},{"element",element->GetId()},{"tag",element->GetTagName()},{"text",plain_text(element)}};
+    return nullptr;
+}
+void UiSession::preserve_controls(const UiSession& running) {
+    auto& before=*running.impl_; auto& after=*impl_;
+    before.select(); auto* focused=before.context->GetFocusElement();
+    after.select();
+    for(auto& [name,doc]:after.documents) {
+        auto saved=before.documents.find(name);
+        if(saved==before.documents.end()) continue;
+        if(!saved->second.root->IsVisible()) doc.root->Hide();
+        for(const auto& [id,value]:saved->second.texts.items())
+            if(doc.elements.contains(id) && doc.elements.at(id)->GetTagName()==saved->second.elements.at(id)->GetTagName()) set_text(name,id,value);
+        for(const auto& rule:saved->second.styles)
+            if(doc.elements.contains(rule[0].get<std::string>())) set_style(name,rule[0],rule[1],rule[2]);
+        for(auto& [id,element]:doc.elements) {
+            auto found=saved->second.elements.find(id);
+            if(found==saved->second.elements.end()) continue;
+            auto* old=found->second;
+            if(old->GetTagName()!=element->GetTagName() || input_type(old)!=input_type(element)) continue;
+            if(auto* control=rmlui_dynamic_cast<Rml::ElementFormControl*>(element);control && input_type(element)!="button")
+                control->SetValue(form(old)->GetValue());
+            if(input_type(element)=="checkbox" || input_type(element)=="radio") {
+                if(old->HasAttribute("checked")) element->SetAttribute("checked",true);
+                else element->RemoveAttribute("checked");
+            }
+            if(old==focused) element->Focus();
+            element->SetScrollTop(old->GetScrollTop()); element->SetScrollLeft(old->GetScrollLeft());
+        }
+    }
+    after.events.clear();
+}
 nlohmann::json UiSession::snapshot() const {
     impl_->select(); auto result=nlohmann::json::object();
     for(const auto& [name,doc]:impl_->documents) {

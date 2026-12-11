@@ -3,13 +3,13 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from editor.core.toolchain import find_tool
 from editor.core.runtime_build import fingerprint
 
 
@@ -20,7 +20,7 @@ def verify(build=ROOT / 'build', output=ROOT / 'artifacts/validation/event-check
     probe_source = ROOT / 'tools/event_probe/main.cpp'
     report['probe_source_sha256'] = hashlib.sha256(probe_source.read_bytes()).hexdigest()
     try:
-        cmake = shutil.which('cmake') or str(Path.home() / '.local/bin/cmake.exe')
+        cmake = str(find_tool('cmake'))
         build_result = subprocess.run([cmake, '--build', str(build), '--target', 'node_event_probe', '--parallel', '2'],
                                       cwd=ROOT, capture_output=True, text=True, encoding='utf-8', timeout=300)
         output.with_suffix('.build.log').write_text(build_result.stdout + build_result.stderr, encoding='utf-8')

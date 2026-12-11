@@ -1,6 +1,6 @@
 # NodeEngine development notes
 
-Earlier development milestones and source-workflow notes follow. For Windows installation, availability by platform and the current release, see the [NodeEngine 1.0.0 README](README.md).
+Earlier development milestones and source-workflow notes follow. See the [installation and platform guide](docs/getting-started.md) for the current release.
 
 The working milestone is a **desktop graph editor with a native scene preview**.
 Python authors/validates graphs and generates C++; interpretation and compiled

@@ -12,8 +12,24 @@ from .layout_designer import (
     LayoutTree, WidgetPalette, THEMES, VARIANTS, tree_document, place_element, apply_theme, apply_variant,
 )
 from editor.core.portable_layout import layout_html, export_android
+from editor.core.app_sources import app_sources
 from editor.core.document import write_text_if_changed
 from pathlib import Path
+
+
+def widget_asset(parent, label, root):
+    if label not in ('Project image','3D model (portable)','Annotated 3D model'):
+        return ''
+    if root is None:
+        raise ValueError('Open a project to select an asset.')
+    pattern='Images (*.png *.jpg *.jpeg)' if label=='Project image' else 'Models (*.glb *.gltf)'
+    file,_=QFileDialog.getOpenFileName(parent,'Select project asset',str(root/'assets'),pattern)
+    if not file:
+        return None
+    path=Path(file).resolve()
+    if not path.is_relative_to((root/'assets').resolve()):
+        raise ValueError('Select a file inside the project assets folder.')
+    return path.relative_to(root.resolve()).as_posix()
 
 
 class TemplateDialog(QDialog):
@@ -139,16 +155,9 @@ class TemplateDialog(QDialog):
 
     def insert_control(self,label,path=None,where='inside'):
         try:
-            resource=''
-            if label in ('Project image','3D model (portable)','Annotated 3D model'):
-                if self.root is None: raise ValueError('Open a project to select an asset.')
-                pattern='Images (*.png *.jpg *.jpeg)' if label=='Project image' else 'Models (*.glb *.gltf)'
-                file,_=QFileDialog.getOpenFileName(self,'Select project asset',str(self.root/'assets'),pattern)
-                if not file: return
-                asset_path=Path(file).resolve()
-                if not asset_path.is_relative_to((self.root/'assets').resolve()):
-                    raise ValueError('Select a file inside the project assets folder.')
-                resource=asset_path.relative_to(self.root.resolve()).as_posix()
+            resource=widget_asset(self,label,self.root)
+            if resource is None:
+                return
             markup=self.markup.toPlainText()
             if path is None:
                 markup,key=insert_widget(markup,label,resource)
@@ -170,17 +179,26 @@ class TemplateDialog(QDialog):
         dest,_=QFileDialog.getSaveFileName(self,'Export current layout',str(self.root/f'layout.{extension}'),f'Layout (*.{extension})')
         if not dest: return
         try:
-            content=layout_html(self.markup.toPlainText(),title,self.root)
-            if android: export_android(dest,content,title,self.asset['id'])
+            content=self.portable_document(title)
+            if android: export_android(dest,content,title,self.asset['id'],project=self.owning_project(),root=self.root)
             else: write_text_if_changed(dest,content)
             self.error.setText(f'Exported {dest}')
         except (ValueError,OSError) as error:
             self.error.setText(str(error))
 
+    def owning_project(self):
+        window=self.parentWidget()
+        while window is not None and not getattr(window,'project_path',None):
+            window=window.parentWidget()
+        return window.project if window is not None else None
+
+    def portable_document(self,title):
+        return layout_html(self.markup.toPlainText(),title,self.root,sources=app_sources(self.root,self.owning_project() or {},self.asset['id']))
+
     def preview_layout(self):
         try:
             path=self.root/'generated'/'layout-preview'/(self.asset['id']+'.html')
-            write_text_if_changed(path,layout_html(self.markup.toPlainText(),self.name.text(),self.root))
+            write_text_if_changed(path,self.portable_document(self.name.text()))
             if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
                 raise ValueError('Windows could not open the layout preview.')
         except (ValueError,OSError) as error:

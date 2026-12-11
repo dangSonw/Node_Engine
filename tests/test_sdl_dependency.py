@@ -1,10 +1,11 @@
 """The pinned SDL child-window focus adapter must reproduce and reject drift."""
-import hashlib,shutil,subprocess
+import hashlib,subprocess
 from pathlib import Path
+from editor.core.toolchain import find_tool
 from editor.core.registry import ROOT
 
 def test_sdl_embedded_focus_adapter_is_exact_idempotent_and_rejects_unknown_source(tmp_path):
-    cmake=shutil.which('cmake') or str(Path.home()/'.local/bin/cmake.exe')
+    cmake=str(find_tool('cmake'))
     relative=Path('src/video/windows/SDL_windowsevents.c'); path=tmp_path/relative; path.parent.mkdir(parents=True)
     data=(ROOT/'deps/SDL3-source-3.4.18/SDL3-3.4.18'/relative).read_bytes()
     if hashlib.sha256(data).hexdigest()=='e68e1280186fe436be89ffcf69ac01b8d9cb8ca738caae48d320f9c3cfd69ae4':

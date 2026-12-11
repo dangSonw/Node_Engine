@@ -2,6 +2,9 @@
 #include "display.hpp"
 #include "channel.hpp"
 #include "graph_debugger.hpp"
+#ifndef NODE_ENGINE_COMPILED
+#include "preview_patch.hpp"
+#endif
 #include "input_devices.hpp"
 #include <SDL3/SDL_main.h>
 #include <fstream>
@@ -83,10 +86,14 @@ struct App {
     bool ui_replay_enabled=false;
     bool replay_enabled=false;
     bool cursor_released=false;
-    bool muted=false, editing=false;
+    bool muted=false, editing=false, inspect_hud=false;
     bool game_menu=false;
     std::optional<glm::dvec2> pending_pick;
     void pick(double x,double y) {
+        if(inspect_hud) {
+            auto hit=rt::PickWidget(ctx,x,y);
+            if(!hit.is_null()) { hit.update({{"event","widget_picked"},{"x",x},{"y",y}}); event(hit); return; }
+        }
         if(!display->pick_camera_valid) return;
         const auto [origin,ray]=display->screen_ray(x,y);
         const auto hit=display->intersect(ctx,origin,ray);
@@ -404,14 +411,21 @@ struct App {
         }
         else if(cmd=="edit_view") {
             editing=m.at("enabled").get<bool>();
+            inspect_hud=editing && m.value("hud",false);
             if(!editing && display->gizmo) {
                 display->gizmo->cancel(ctx);
                 display->gizmo.reset();
                 pending_pick.reset();
             }
         }
+        else if(cmd=="inspect_point") {
+            const auto x=m.at("x").get<double>(),y=m.at("y").get<double>();
+            if(!inspect_hud || running || !(x>=0 && x<=1 && y>=0 && y<=1))
+                throw std::runtime_error("Point inspection requires a paused inspector and normalized coordinates");
+            pick(x,y);
+        }
         else if(cmd=="scene_gizmo") {
-            if(editing && !started) {
+            if(editing && !running) {
                 if(!display->gizmo && (m.value("grid",false) || m.value("tool",std::string("Select"))!="Select"))
                     display->gizmo=std::make_unique<rt::SceneGizmo>(display->gpu,display->window);
                 if(display->gizmo) display->gizmo->configure(ctx,m);
@@ -463,6 +477,17 @@ struct App {
         }
         else if(cmd=="stop") { debugger.clear(); reset(); state(); }
         else if(cmd=="quit") { quit=true; release_cursor(); }
+#ifndef NODE_ENGINE_COMPILED
+        else if(cmd=="patch_ir") {
+            auto next=m.at("ir");
+            const auto scenes=next.find("scenes");
+            const auto* active=scenes==next.end()?&next:(scenes->contains(ctx.scene_name)?&scenes->at(ctx.scene_name):nullptr);
+            if(active && !active->at("scene").value("ui_assets",rt::Json::array()).empty()) display->ensure_ui_renderer();
+            const bool applied=rt::PatchPreviewProgram(ctx,next,display->ui_renderer.get(),display->window);
+            if(applied) ir.swap(next);
+            event({{"event","preview_patched"},{"applied",applied},{"id",m.value("id",0)},{"frame",ctx.frame}});
+        }
+#endif
         else if(cmd=="load_ir") {
 #ifdef NODE_ENGINE_COMPILED
             throw std::runtime_error("Compiled game cannot replace its graph at runtime");
@@ -607,7 +632,7 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
 #endif
         }
         if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN) { a.cursor_released=false; a.sync_cursor(); }
-        if(a.editing && !a.started && a.channel && event->type==SDL_EVENT_MOUSE_BUTTON_DOWN &&
+        if(a.editing && !a.running && a.channel && event->type==SDL_EVENT_MOUSE_BUTTON_DOWN &&
            event->button.button==SDL_BUTTON_LEFT) {
             int w=1,h=1; SDL_GetWindowSize(a.display->window,&w,&h);
             const double x=event->button.x/std::max(1,w),y=event->button.y/std::max(1,h);

@@ -21,7 +21,7 @@ MAX_ENTITIES = 65536
 MAX_DEPENDENCY_DEPTH = 32
 _ID = re.compile(r'[A-Za-z0-9_-]{1,48}')
 _FIELDS = frozenset(('name', 'parent', 'position', 'rotation', 'scale', 'mesh',
-                     'visible', 'active', 'layer', 'tags', 'components', 'camera', 'material', 'sprite', 'rigid_body'))
+                     'visible', 'sorting_layer', 'sorting_order', 'active', 'layer', 'tags', 'components', 'camera', 'material', 'sprite', 'rigid_body'))
 _ASSET_FIELDS = frozenset(('version', 'type', 'id', 'name', 'root', 'entities',
                           'base', 'nested', 'overrides', 'removed', 'component_definitions', 'material_assets', 'sprite_assets'))
 
@@ -59,7 +59,7 @@ def _component_defaults(schema):
 def _normalized(item, schemas):
     _known(item, _FIELDS | {'id'}, 'Prefab entity')
     result = dict(name=item['id'], parent='', mesh='', visible=True, active=True,
-                  layer=0, tags=[], components={}, camera=None, material=None, sprite=None, rigid_body=None)
+                  layer=0, sorting_layer="default", sorting_order=0, tags=[], components={}, camera=None, material=None, sprite=None, rigid_body=None)
     result.update(deepcopy(item))
     # Flecs serializes Tags as a set. Keep the authored comparison canonical so
     # a native roundtrip cannot turn ordering alone into an instance override.
@@ -514,7 +514,7 @@ def instantiate_scene_prefab(scene, asset_id, *, parent='', position=None):
     return validate_scene(result), record['root']
 
 
-BUILTIN_FIELDS = {'transform': ('position', 'rotation', 'scale'), 'mesh': ('mesh', 'visible'),
+BUILTIN_FIELDS = {'transform': ('position', 'rotation', 'scale'), 'mesh': ('mesh', 'visible', 'sorting_layer', 'sorting_order'),
                   'tags': ('tags',), 'activity': ('active', 'layer'), 'camera': ('camera',), 'material': ('material',), 'sprite': ('sprite',),
                   'rigid_body': ('rigid_body',)}
 

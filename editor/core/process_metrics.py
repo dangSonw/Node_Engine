@@ -49,7 +49,8 @@ class ProcessMetrics:
             if item.sample.status in (0,1) and item.name and item.name.startswith(prefix):
                 key=item.name[len(prefix):]
                 engines[key]=engines.get(key,0.)+item.sample.value
-        return max(engines.values(),default=None)
+        valid = any(item.sample.status in (0, 1) for item in c.cast(buffer,c.POINTER(_Item))[:count.value])
+        return max(engines.values(),default=0.0 if valid else None)
 
     def sample(self):
         cpu=memory=gpu=None

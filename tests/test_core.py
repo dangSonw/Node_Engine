@@ -148,3 +148,17 @@ def test_builder_rejects_mistyped_and_execution_input_values_without_changing_gr
     builder.add('clone','Clone Entity',Source='player')
     builder.connect('start','Out','clone','In')
     assert builder.compile()['events']['start'][0]['args'][0]['value']=='player'
+
+
+def test_registry_cache_isolation_and_file_edits(tmp_path):
+    from editor.core.registry import Registry
+    source=tmp_path/'registry.yaml'
+    text='categories: {1: Test}\nnodes: [{id: 1, name: V, category: 1, kind: pure, inputs: [{name: A, type: vec2, default: [1, 2]}]}]'
+    source.write_text(text,'utf8')
+    first=Registry(source)
+    first.categories[1]='Changed'
+    first[1].inputs[0].default[0]=99
+    second=Registry(source)
+    assert second.categories[1]=='Test' and second[1].inputs[0].default==[1,2]
+    source.write_text(text.replace('name: V','name: W'),'utf8')
+    assert Registry(source)[1].name=='W'

@@ -4,6 +4,7 @@ from html import escape
 
 
 # {id} is unique within the document, including related element IDs in composites.
+ICON_NAMES=('calendar','tasks','stats','settings','plus','moon','sun','prev','next','close','check')
 WIDGETS = {
     'Input': {
         'Text field': '<input id="{id}" type="text" class="text" maxlength="256" />',
@@ -37,6 +38,8 @@ WIDGETS = {
         'Settings group': '<div id="{id}" class="card"><h2>Settings</h2><label><input id="{id}-enable" type="checkbox" /> Enabled</label><input id="{id}-level" class="range" type="range" min="0" max="10" value="5" /></div>',
     },
     'Application · HTML / Android': {
+        'Saved preference': '<label><input id="{id}" ne-pref="{id}" type="checkbox" /> Enable option</label>',
+        'Editable saved list': '<section id="{id}" ne-records="{id}"><form><label>Item <input type="text" maxlength="120" required="required" /></label><input type="submit" value="Save" /></form><ul></ul><p role="status"></p><input type="button" value="Back up" /><label>Restore <input type="file" accept=".json,application/json" /></label><dialog><p></p><input type="button" value="Confirm" /><input type="button" value="Cancel" /></dialog></section>',
         'Numeric field': '<label>Quantity <input id="{id}" type="number" min="0" max="100" step="1" value="1" required="required" /></label>',
         'Date picker': '<label>Date <input id="{id}" type="date" /></label>',
         'Time picker': '<label>Time <input id="{id}" type="time" /></label>',
@@ -50,6 +53,9 @@ WIDGETS = {
         'Modal dialog': '<div><input id="{id}" type="button" value="Details" ne-open="{id}-dialog" /><dialog id="{id}-dialog" aria-label="Details"><h2>Details</h2><p>Project information</p><form method="dialog"><input type="submit" value="Close" /></form></dialog></div>',
         'Telemetry replay': '<div class="card telemetry" ne-telemetry="true" id="{id}"><h2>Telemetry replay</h2><label>Samples in CSV format (time,value) <textarea rows="4">time,value\n0,18\n1,24\n2,22\n3,31</textarea></label><label>Import CSV <input type="file" accept=".csv,text/csv,text/plain" /></label><label>High alarm <input type="number" value="30" step="any" /></label><input type="button" value="Load samples" /><input type="button" value="Play" /><div class="plot"></div><label>Sample <input type="range" min="0" max="0" value="0" /></label><progress value="0" max="1"></progress><p role="status"></p></div>',
         'Annotated 3D model': '<div ne-model="{asset}" id="{id}" style="width:100%;height:300px;"><span slot="hotspot-center" data-position="0m 0.5m 0m" data-normal="0m 1m 0m" class="model-note">Top</span></div>',
+    },
+    'Offline icons · HTML / Android': {
+        f'Icon · {name}': '<span id="{id}" ne-icon="'+name+'" aria-label="'+name+'">'+name+'</span>' for name in ICON_NAMES
     },
 }
 

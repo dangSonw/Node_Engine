@@ -1,17 +1,20 @@
 [project]
 name = "node-engine"
-version = "1.0.0"
+version = "1.5.0"
 description = "Python visual game editor with a shared native SDL3 runtime"
 requires-python = ">=3.11"
 dependencies = ["PySide6-Essentials>=6.8,<7", "NodeGraphQt>=0.6.43,<0.7", "Jinja2>=3.1,<4", "PyYAML>=6,<7", "setuptools>=75,<81",
                 "numpy>=2,<3", "trimesh>=5.2,<6", "manifold3d>=4,<5", "fast-simplification>=0.2,<1", "rtree>=1.4,<2"]
 
 [project.optional-dependencies]
+designer = ["PySide6-WebEngine>=6.12,<7"]
+bench = ["psutil>=5.9"]
 test = ["pytest>=8"]
 
 [project.scripts]
 node-engine = "editor.main:main"
 node-engine-compile = "editor.cli:main"
+node-engine-scp = "editor.nodescp:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

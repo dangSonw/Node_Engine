@@ -45,6 +45,11 @@ Thumbs.db
 .DS_Store
 .env
 .env.local
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.dpapi
 artifacts
 # Keep source documents and curated help assets: .nen, graphs/scenes/*.json,
 # acceptance.json, replays/, docs/*.md, docs/images/ and runtime/generated/.

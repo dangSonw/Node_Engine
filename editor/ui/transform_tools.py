@@ -33,7 +33,7 @@ class TransformTools:
 
     def sync(self,*_):
         window=self.window
-        active=bool(window.editing_scene and window.runtime.ready)
+        active=bool((window.editing_scene or window.inspect_play) and window.runtime.ready)
         self.tool.setEnabled(active)
         if not active:
             self.last=None
@@ -46,7 +46,7 @@ class TransformTools:
 
     def commit(self, message):
         window=self.window
-        if not window.editing_scene:
+        if not (window.editing_scene or window.inspect_play):
             return
         eid,prop=message['entity'],message['property']
         if prop not in ('position','rotation','scale'):
@@ -57,6 +57,10 @@ class TransformTools:
             return
         try:
             after=set_entity_property(window.scene,eid,prop,message['value'])
+            if window.inspect_play:
+                window.play_transforms[eid,prop]=message['value']
+                window.refresh_actions()
+                return
             window.push_scene('Transform '+item['name'],after,eid)
         except ValueError as error:
             window.runtime.send('set_property',entity=eid,property=prop,value=item[prop])

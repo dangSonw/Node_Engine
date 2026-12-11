@@ -20,6 +20,6 @@ def test_profile_sample_nodes_match_in_both_native_hosts(native):
     assert preview.returncode == game.returncode == 0, preview.stderr + game.stderr
     left, right = json.loads(preview.stdout), json.loads(game.stdout)
     assert left == right
-    assert left['variables']['elapsed']['value'] == 0.0
+    assert left['variables']['elapsed'] == 0.0
     assert left['profiling']['samples']['startup'] == 0.0
 

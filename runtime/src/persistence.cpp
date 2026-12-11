@@ -149,8 +149,8 @@ void Validate(const Ctx& c, const std::string& slot, const Json& data) {
         Require(checkpoint.is_object() && checkpoint.size()==(legacy?9u:animation?11u:10u)+(random?1u:0u)+(flow?1u:0u)+(continuations?1u:0u)+(scenes?1u:0u) &&
             (!random || (!legacy && animation && checkpoint.at("random").is_object())) &&
             (!flow || (random && checkpoint.at("flow").is_object())) &&
-            (!continuations || (flow && checkpoint.at("continuations").is_object())) &&
-            (!scenes || (flow && checkpoint.at("scene_session").is_object())) &&
+            (!continuations || (!legacy && checkpoint.at("continuations").is_object())) &&
+            (!scenes || (!legacy && checkpoint.at("scene_session").is_object())) &&
             checkpoint.at("version").is_number_integer() && (legacy||checkpoint.at("version")==2) &&
             checkpoint.at("program").is_object() && checkpoint.at("scene").is_object() && checkpoint.at("identity").is_object() &&
             checkpoint.at("input").is_object() && checkpoint.at("events").is_object() && checkpoint.at("audio").is_object() &&

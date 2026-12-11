@@ -1,8 +1,8 @@
 import hashlib
 import json
-import shutil
 import subprocess
 from pathlib import Path
+from editor.core.toolchain import find_tool
 from editor.core.registry import ROOT
 from editor.core.document import save_json
 from editor.core.runtime_build import current, fingerprint
@@ -49,7 +49,7 @@ def test_fingerprint_changes_for_native_sources_and_registry(tmp_path):
 
 
 def test_rmlui_checkpoint_patch_accepts_only_pinned_source(tmp_path):
-    cmake=shutil.which('cmake') or str(Path.home()/'.local/bin/cmake.exe')
+    cmake=str(find_tool('cmake'))
     patched=(ROOT/'deps/RmlUi-6.3/Include/RmlUi/Core/Context.h').read_bytes()
     marker=b'\n\n\t// Node_Engine checkpoint adapter.'
     if marker in patched:
@@ -83,3 +83,19 @@ def test_rmlui_checkpoint_patch_accepts_only_pinned_source(tmp_path):
     header.write_bytes(previous)
     assert run().returncode==0
     assert hashlib.sha256(header.read_bytes()).hexdigest()=='e10f8b60a57f4db19e799cd04762ae28b3ac9eb28905f64f46c1e90618f812d0'
+
+
+def test_broken_cmake_launcher_falls_back_to_working_binary(tmp_path,monkeypatch):
+    import os
+    from editor.core import toolchain
+    real=find_tool('cmake')
+    broken=tmp_path/real.name
+    broken.write_bytes(b'invalid executable')
+    broken.chmod(0o755)
+    monkeypatch.setattr(toolchain,'ROOT',tmp_path)
+    monkeypatch.setattr(Path,'home',classmethod(lambda cls:tmp_path))
+    monkeypatch.setattr(toolchain.shutil,'which',lambda name:str(broken))
+    monkeypatch.setenv('PATH',str(real.parent)+os.pathsep+os.environ.get('PATH',''))
+    (tmp_path/'build').mkdir()
+    (tmp_path/'build/CMakeCache.txt').write_bytes(b'\xff')
+    assert find_tool('cmake').resolve()==real.resolve()

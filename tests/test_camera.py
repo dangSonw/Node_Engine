@@ -156,6 +156,7 @@ def test_native_invalid_camera_actions_report_source_nodes(native):
 
 def test_camera_prefab_override_propagation_reset_apply_and_removal(native):
     scene = camera_scene()
+    entity(scene,'camera').update(sorting_layer='hud',sorting_order=7)
     scene, aid = add_scene_prefab(scene, 'camera', 'Camera rig')
     scene, first = instantiate_scene_prefab(scene, aid)
     scene, second = instantiate_scene_prefab(scene, aid)
@@ -166,6 +167,7 @@ def test_camera_prefab_override_propagation_reset_apply_and_removal(native):
     b.connect('start', 'Out', 'fov', 'In'); b.connect('fov', 'Out', 'apply', 'In')
     result = pair(native, b, scene)
     assert result['scene']['active_camera'] == first
+    assert all((entity(result['scene'],i)['sorting_layer'],entity(result['scene'],i)['sorting_order'])==('hud',7) for i in (first,second))
     assert entity(result['scene'], first)['camera']['fov'] == 70
     assert entity(result['scene'], second)['camera']['fov'] == 90
     assert 'camera' in result['prefab_state']['entities'][second]['owned_components']

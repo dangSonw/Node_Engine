@@ -14,6 +14,8 @@ def create_app_project(directory, name, viewer):
 
 
 def create_starter_project(directory,name,kind):
+    if kind not in ('2d', '3d', 'viewer', 'app2d', 'portable', 'sandbox'):
+        raise ValueError('Unknown project template')
     target=Path(directory).expanduser().resolve()
     if target.exists():
         raise FileExistsError(f'Project folder already exists: {target}')
@@ -21,12 +23,23 @@ def create_starter_project(directory,name,kind):
     with TemporaryDirectory(dir=target.parent,prefix='.new-project-') as tmp:
         path=create_project(Path(tmp)/target.name,name)
         manifest=load_manifest(path)
-        manifest['editor']={'node_workflow':{'viewer':'all','app2d':'2d','sandbox':'3d'}[kind]}
+        manifest['editor']={'node_workflow':{'viewer':'all','app2d':'2d','portable':'2d','sandbox':'3d'}.get(kind, kind)}
         if kind=='sandbox':
             from .primitives import setup_sandbox
             setup_sandbox(path,manifest)
-        else:
-            setup_app(path,manifest,kind=='viewer')
+        elif kind in ('viewer', 'app2d', 'portable'):
+            layout_id=setup_app(path,manifest,kind=='viewer')
+            if kind=='portable':
+                manifest['portable_app']={'layout':layout_id}
+        elif kind == '2d':
+            from .camera import default_camera
+            scene = default_scene()
+            camera = default_camera()
+            camera['projection'] = 'orthographic'
+            scene['entities'].append(dict(id='camera', name='Camera', position=[0,0,10],
+                                          rotation=[0,0,0], scale=[1,1,1], camera=camera))
+            scene['active_camera'] = 'camera'
+            save_json(path.parent/'scenes/main.json', scene)
         save_json(path,manifest)
         path.parent.rename(target)
     return target/path.name
@@ -76,3 +89,4 @@ def setup_app(path, manifest, viewer):
     b.compile(scene)
     save_json(path.parent/'scenes/main.json',scene)
     save_json(path.parent/'graphs/gameplay.json',b.graph)
+    return asset['id']

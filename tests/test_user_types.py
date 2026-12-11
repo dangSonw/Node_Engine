@@ -16,7 +16,8 @@ def test_schema_defaults_do_not_mutate_authored_definitions():
     assert structs==before
     assert schema.default_value('struct:Stats')==dict(hp=0)
     assert not schema.is_type('array<array<int>>')
-    assert not schema.is_type('array<struct:Stats>')
+    assert schema.is_type('array<struct:Stats>')
+    assert not schema.is_type('array<struct:Missing>')
     assert not schema.is_type('array<float')
     assert not schema.literal_valid(1,'enum:Mode')
     assert not schema.literal_valid({'\ud800':1},'map<int>')

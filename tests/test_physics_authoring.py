@@ -138,7 +138,8 @@ def test_compound_and_mesh_colliders_simulate_and_roundtrip_in_native_hosts(nati
     # invariant (bounded above the plane and no continuing downward velocity).
     assert result['entities']['player']['position'][1] > -1.5
     assert abs(result['physics']['bodies']['player']['velocity'][1]) < .1
-    assert result['scene']['entities'][1]['rigid_body']['parts'][0]['shape'] == 'mesh'
+    ground = next(e for e in result['scene']['entities'] if e['id'] == 'mesh_ground')
+    assert ground['rigid_body']['parts'][0]['shape'] == 'mesh'
     assert loaded['persistence']['success']
     assert {k: v['shape'] for k, v in loaded['physics']['bodies'].items()} == {
         k: v['shape'] for k, v in loaded_game['physics']['bodies'].items()}

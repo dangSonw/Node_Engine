@@ -1,4 +1,4 @@
-# Third-party components in NodeEngine 1.0.0
+# Third-party components in NodeEngine 1.5.0
 
 The project-level MIT license covers original NodeEngine code, documentation and its node-link app mark. Third-party code, fonts, binaries and artwork retain their own copyright notices and terms. Keep the applicable notices with redistributed builds.
 

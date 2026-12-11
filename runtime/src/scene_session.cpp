@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "preview_patch.hpp"
 #include <regex>
 namespace rt {
 struct SceneProject {
@@ -50,6 +51,77 @@ void ConfigureSceneProject(Ctx& c,const Json& ir,const std::filesystem::path& ro
     } else ValidateFrameEvents(ir);
     auto project=std::make_shared<SceneProject>(SceneProject{ir,std::filesystem::canonical(root),playback,std::move(bind),std::move(fixed)});
     initialize(c,std::move(project),entry);
+}
+
+namespace {
+// Literal edits also work in blocks containing already compiled hooks.
+bool same_instructions(const Json& old,const Json& next) {
+    if(old==next) return true;
+    if(old.type()!=next.type() || old.size()!=next.size()) return false;
+    if(old.is_array()) {
+        for(std::size_t i=0;i<old.size();++i) if(!same_instructions(old[i],next[i])) return false;
+        return true;
+    }
+    if(!old.is_object()) return false;
+    if(old.size()==3 && old.value("op",std::string{})=="literal" && next.value("op",std::string{})=="literal")
+        return old.contains("value") && next.contains("value") && old.at("type")==next.at("type");
+    for(const auto& [key,value]:old.items())
+        if(!next.contains(key) || !same_instructions(value,next.at(key))) return false;
+    return true;
+}
+bool requires_binding(const Json& value) {
+    if(value.is_object()) {
+        const auto op=value.value("op",Json());
+        if(op=="literal") return false;
+        if(op=="flow" || value.contains("code")) return true;
+        if(op=="action_result" && (value.value("type",Json())==23016 || value.value("type",Json())==23017)) return true;
+    }
+    if(value.is_structured())
+        for(const auto& child:value) if(requires_binding(child)) return true;
+    return false;
+}
+bool live_block(const Json& old,const Json& next) {
+    return same_instructions(old,next) || (!requires_binding(old) && !requires_binding(next));
+}
+
+}
+
+bool PatchPreviewProgram(Ctx& c,const Json& next,Rml::RenderInterface* renderer,SDL_Window* window) {
+    if(!c.scenes || c.scenes->pending || c.game_persistence || c.scenes->project->bind) return false;
+    const auto& old=c.scenes->project->program;
+    if(old==next) return true;
+    auto candidate=std::make_shared<SceneProject>(*c.scenes->project);
+    auto& replacement=candidate->program;
+    if(old.contains("scenes")!=next.contains("scenes")) return false;
+    if(old.contains("scenes") && !next.at("scenes").contains(c.scene_name)) return false;
+    auto& active=replacement.contains("scenes")?replacement.at("scenes").at(c.scene_name):replacement;
+    const auto& incoming=next.contains("scenes")?next.at("scenes").at(c.scene_name):next;
+    for(const auto key:{"start","update","late_update","quit","scene_loaded"}) {
+        auto& events=active.at("events");
+        if(events.contains(key) && incoming.at("events").contains(key) &&
+           live_block(events.at(key),incoming.at("events").at(key)))
+            events[key]=incoming.at("events").at(key);
+    }
+    if(active.contains("functions") && incoming.contains("functions")) {
+        for(auto& [id,f]:active.at("functions").items()) {
+            if(!incoming.at("functions").contains(id)) return false;
+            const auto& body=incoming.at("functions").at(id).at("body");
+            if(live_block(f.at("body"),body)) f["body"]=body;
+        }
+    }
+    const auto assets=incoming.at("scene").value("ui_assets",Json::array());
+    const bool layouts=active.at("scene").value("ui_assets",Json::array())!=assets;
+    if(layouts) {
+        if(incoming.at("scene").contains("ui_assets")) active["scene"]["ui_assets"]=assets;
+        else active["scene"].erase("ui_assets");
+    }
+    if(replacement!=next) return false;
+    ValidateFrameEvents(incoming);
+    auto functions=active.value("functions",Json::object());
+    if(layouts) ReplacePreviewLayouts(c,assets,c.scenes->project->root,renderer,window);
+    c.functions.swap(functions);
+    c.scenes->project=std::move(candidate);
+    return true;
 }
 const Json& CurrentSceneProgram(const Ctx& c) {
     check(bool(c.scenes),"Host has not configured scene management"); return program(*c.scenes->project,c.scene_name);

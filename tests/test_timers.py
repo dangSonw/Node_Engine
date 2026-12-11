@@ -146,7 +146,7 @@ def test_callback_failure_stays_in_cpp_error_channel(native):
     b.connect('start','Out','timer','In'); b.connect('handler','Out','bad_handler','In')
     a,c=native(b.graph,frames=1)
     assert a.returncode==c.returncode==1
-    assert json.loads(a.stderr)==json.loads(c.stderr)=={'event':'node_error','node':'bad_handler','message':'timer failure'}
+    assert json.loads(a.stderr)==json.loads(c.stderr)=={'event':'node_error','scene':'main','node':'bad_handler','message':'timer failure'}
 
 
 def test_function_can_schedule_timer_and_receive_callback_parameters(native):

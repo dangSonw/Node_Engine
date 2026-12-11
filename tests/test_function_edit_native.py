@@ -1,5 +1,6 @@
 """Migrated functions execute through the production interpreter and generated C++."""
 from copy import deepcopy
+import pytest
 from editor.core.builder import GraphBuilder
 from editor.core.data_types import TYPES, SCALARS
 from editor.core.function_edits import migrate_signature
@@ -23,17 +24,18 @@ def test_nested_call_migrations_preserve_native_behavior(native):
     assert after['variables']['result']==after['variables']['total']=={'type':'int','value':14}
 
 
-def test_reordered_renamed_ports_preserve_all_value_types(native):
-    f=new_function('Identity',[port(f'p{i}',t) for i,t in enumerate(TYPES)],
-                   [port(f'r{i}',t) for i,t in enumerate(TYPES)],True)
-    f['graph']['links']=[link('entry',f'p{i}','return',f'r{i}') for i in range(len(TYPES))]
+@pytest.mark.parametrize('types', [TYPES[i:i+32] for i in range(0,len(TYPES),32)])
+def test_reordered_renamed_ports_preserve_all_value_types(native,types):
+    f=new_function('Identity',[port(f'p{i}',t) for i,t in enumerate(types)],
+                   [port(f'r{i}',t) for i,t in enumerate(types)],True)
+    f['graph']['links']=[link('entry',f'p{i}','return',f'r{i}') for i in range(len(types))]
     scalar_values={'float':1.25,'int':9007199254740993,'bool':True,'string':'Việt\x00語',
                    'vec3':[1,2,3],'vec2':[4,5],'vec4':[1,2,3,4],
                    'quat':[0,0,.5,.5],
                    'mat4':[1,0,0,0,0,1,0,0,0,0,1,0,2,3,4,1],
                    'entity':'player'}
     values=[]
-    for t in TYPES:
+    for t in types:
         if t in SCALARS:
             values.append(deepcopy(scalar_values[t]))
         else:
@@ -42,8 +44,9 @@ def test_reordered_renamed_ports_preserve_all_value_types(native):
                           else {'a':deepcopy(scalar_values[element])})
     nodes=[node('start',1001),node('call',f['id'],**{f'p{i}':v for i,v in enumerate(values)})]
     links=[]; previous='start'
-    for i,t in enumerate(TYPES):
-        spec=next(s for s in Registry().nodes.values() if s.variable_type==t and s.variable_access=='write')
+    registry=Registry()
+    for i,t in enumerate(types):
+        spec=next(s for s in registry.nodes.values() if s.variable_type==t and s.variable_access=='write' and not s.variable_scope)
         nodes.append(node(f'set{i}',spec.id,Name=f'v{i}'))
         links += [link(previous,'Out',f'set{i}','In'),link('call',f'r{i}',f'set{i}','Value')]; previous=f'set{i}'
     candidate=deepcopy(f); origins={}
@@ -52,7 +55,7 @@ def test_reordered_renamed_ports_preserve_all_value_types(native):
         candidate[side]=[{**p,'name':'new_'+p['name']} for p in reversed(f[side])]
     edited,_=migrate_signature(graph(nodes,links,[f]),f['id'],candidate,origins)
     result=assert_parity(*native(edited,frames=0))
-    for i,t in enumerate(TYPES):
+    for i,t in enumerate(types):
         assert result['variables'][f'v{i}']==(values[i] if t=='float' else {'type':t,'value':values[i]})
 
 

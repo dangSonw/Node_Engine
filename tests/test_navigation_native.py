@@ -1,6 +1,5 @@
 """Native navigation grid parity."""
 import json
-import pytest
 
 from editor.core.builder import GraphBuilder
 from editor.core.data_types import declaration
@@ -25,4 +24,4 @@ def test_navigation_path_matches_python_and_both_native_hosts(native):
     left, right = json.loads(preview.stdout), json.loads(game.stdout)
     assert left == right
     expected = NavigationGrid(4, 3, {(1, 0), (1, 1)}).path((0, 0), (3, 0))
-    assert left['variables']['path']['value'] == pytest.approx([[float(x), float(y)] for x, y in expected])
+    assert left['variables']['path']['value'] == [[float(x), float(y)] for x, y in expected]

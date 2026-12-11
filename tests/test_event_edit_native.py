@@ -1,5 +1,6 @@
 """Event signature migrations exercised by the real interpreted/generated hosts."""
 from copy import deepcopy
+import pytest
 from editor.core.builder import GraphBuilder
 from editor.core.event_edits import migrate_event_signature
 from editor.core.data_types import TYPES,declaration
@@ -12,23 +13,24 @@ from tests.test_physics_scene import chain
 from tests.test_scene_session import key,replay
 
 
-def test_every_payload_type_survives_rename_and_reverse_order(native):
+@pytest.mark.parametrize('types',[TYPES[i:i+32] for i in range(0,len(TYPES),32)])
+def test_every_payload_type_survives_rename_and_reverse_order(native,types):
     scalars={'float':1.25,'int':2**60+13,'bool':True,'string':'Xin chào\0Z',
              'vec3':[1.5,-2,3],'vec2':[4.5,-6.],
              'vec4':[1.,2.,3.,4.],'quat':[0.,0.,.5,.5],
              'mat4':[1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.,0.,2.,3.,4.,1.],
              'entity':'player'}
     values={}
-    for t in TYPES:
+    for t in types:
         element=t[t.index('<')+1:-1] if '<' in t else t
         values[t]=([scalars[element]] if t.startswith(('array<','set<'))
                    else {'κ\0':scalars[element]} if t.startswith('map<') else scalars[t])
-    definition=event('Payload',[dict(name=f'P{i}',type=t) for i,t in enumerate(TYPES)])
+    definition=event('Payload',[dict(name=f'P{i}',type=t) for i,t in enumerate(types)])
     b=GraphBuilder(event_definitions=[definition]); b.add('start','On Game Start')
     b.add('send','Send Payload',**{f'P{i}':v for i,v in enumerate(values.values())}); b.add('on','On Payload')
     b.connect('start','Out','send','In'); previous='on'
-    for i,t in enumerate(TYPES):
-        setter=next(s for s in b.registry.nodes.values() if s.variable_type==t and s.variable_access=='write')
+    for i,t in enumerate(types):
+        setter=next(s for s in b.registry.nodes.values() if s.variable_type==t and s.variable_access=='write' and not s.variable_scope)
         b.add(f'save{i}',setter.name,Name=f'v{i}'); b.connect(previous,'Out',f'save{i}','In').connect('on',f'P{i}',f'save{i}','Value'); previous=f'save{i}'
     before=assert_parity(*native(b.graph,frames=0)); new=deepcopy(definition); new['name']='Renamed payload'
     new['parameters']=[{**p,'name':'Renamed_'+p['name']} for p in reversed(new['parameters'])]

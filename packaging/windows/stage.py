@@ -48,7 +48,7 @@ def sdk(stage, output):
         files = [f for f in source.iterdir() if f.is_file() and not f.name.startswith(".")]
         for path in files + [source / part for part in parts]:
             copy(path, stage / path.relative_to(ROOT))
-    with ZipFile(output / "NodeEngine-1.0.0-native-deps.zip", "w", ZIP_DEFLATED, compresslevel=4) as archive:
+    with ZipFile(output / "NodeEngine-1.5.0-native-deps.zip", "w", ZIP_DEFLATED, compresslevel=4) as archive:
         for path in sorted((stage / "deps").rglob("*")):
             if path.is_file():
                 archive.write(path, path.relative_to(stage))
@@ -94,6 +94,7 @@ def stage_files(stage, output):
 
 def download_entries(output):
     groups = [("wheels.json", r"{app}\python\Lib\site-packages", ""),
+              ("designer-wheels.json", r"{app}\python\Lib\site-packages", "; Tasks: designer"),
               ("toolchains.json", r"{app}\toolchains", "; Tasks: nativebuild")]
     entries = []
     for manifest, dest, task in groups:

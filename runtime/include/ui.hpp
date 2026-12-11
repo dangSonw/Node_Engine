@@ -11,6 +11,8 @@ using UiHandler=std::function<void(Ctx&,const UiEvent&)>;
 std::shared_ptr<UiSystem> CreateUiSystem(const Json&);
 Json UiAssets(const Ctx&);
 Json UiSnapshot(const Ctx&);
+Json PickWidget(const Ctx&,double x,double y);
+void ReplacePreviewLayouts(Ctx&,const Json&,const std::filesystem::path&,Rml::RenderInterface*,SDL_Window*);
 Json UiCheckpoint(const Ctx&);
 void RestoreUiCheckpoint(Ctx& target,const Ctx& bindings,const Json&,
     const std::filesystem::path&,Rml::RenderInterface* renderer=nullptr,SDL_Window* window=nullptr,bool defer_platform=false);

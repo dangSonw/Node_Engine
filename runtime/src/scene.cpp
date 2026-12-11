@@ -11,7 +11,7 @@
 namespace rt {
 namespace {
 struct Identity { std::string id, name; };
-struct Mesh { std::string asset; bool visible=true; bool operator==(const Mesh&) const = default; };
+struct Mesh { std::string asset; bool visible=true; std::string sorting_layer="default"; std::int64_t sorting_order=0; bool operator==(const Mesh&) const = default; };
 struct Tags { std::set<std::string> values; bool operator==(const Tags&) const = default; };
 struct Activity { bool active=true; std::int64_t layer=0; bool operator==(const Activity&) const = default; };
 struct RigidBodyConfig { Json value=nullptr; bool operator==(const RigidBodyConfig&) const = default; };
@@ -150,7 +150,6 @@ struct SceneWorld {
     std::map<int,ComponentSchema> components;
     std::map<std::string,PrefabAsset> prefabs;
     std::map<std::string,PrefabInstance> instances;
-    std::map<std::string,std::pair<std::string,std::int64_t>> render_order;
     Json tilemaps=Json::array();
     Json sprite_state_assets=Json::array();
     std::map<std::string,SpriteStateData> sprite_states;
@@ -359,6 +358,14 @@ static void RemapPrefabData(ComponentData& data,const std::map<std::string,std::
 template<class T> static void TemplateValue(flecs::entity e,flecs::entity base,const T& value) {
     if(!base.id() || !(base.get<T>()==value)) e.set<T>(value);
 }
+static Mesh ReadMesh(const Json& item) {
+    auto layer=item.value("sorting_layer",std::string("default"));
+    if(layer.empty() || layer.size()>48 || layer.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=std::string::npos)
+        throw std::runtime_error("Invalid sorting layer");
+    const auto order=item.value("sorting_order",Json(0));
+    if(!order.is_number_integer() || order<-1000000 || order>1000000) throw std::runtime_error("Invalid sorting order");
+    return {item.value("mesh",std::string{}),item.value("visible",true),std::move(layer),order.get<std::int64_t>()};
+}
 static void LoadPrefabAssets(SceneWorld& w,const Json& scene) {
     w.prefab_assets=scene.value("prefab_assets",Json::array());
     w.prefab_templates=scene.value("prefab_templates",Json::array());
@@ -392,7 +399,7 @@ static void LoadPrefabAssets(SceneWorld& w,const Json& scene) {
             auto e=w.world.prefab().set<PrefabTemplate>({aid,local});
             if(base.id()) e.is_a(base);
             TemplateValue(e,base,Entity{vec_from_json(item.at("position")),vec_from_json(item.at("rotation")),vec_from_json(item.at("scale"))});
-            Mesh mesh{item.value("mesh",std::string{}),item.value("visible",true)};
+            const Mesh mesh=ReadMesh(item);
             TemplateValue(e,base,mesh);
             if(!mesh.asset.empty()) w.assets.insert(mesh.asset);
             Tags tags;
@@ -613,7 +620,7 @@ std::shared_ptr<SceneWorld> CreateSceneWorld(const Json& scene,const Json& ident
             if(!tags.values.insert(tag).second) throw std::runtime_error("Duplicate entity tag");
         }
         if(tags.values.size()>256) throw std::runtime_error("At most 256 tags per entity are allowed");
-        Mesh mesh{item.value("mesh",std::string{}),item.value("visible",true)};
+        const Mesh mesh=ReadMesh(item);
         if(!mesh.asset.empty()) result->assets.insert(mesh.asset);
         const auto layer=item.value("layer",Json(0));
         if(!layer.is_number_integer() || layer<0 || layer>31) throw std::runtime_error("Entity layer must be an integer between 0 and 31");
@@ -621,12 +628,6 @@ std::shared_ptr<SceneWorld> CreateSceneWorld(const Json& scene,const Json& ident
             {vec_from_json(item.at("position")),vec_from_json(item.at("rotation")),vec_from_json(item.at("scale"))},mesh,tags,
             {item.value("active",true),layer.get<std::int64_t>()},ReadCameraJson(item.value("camera",Json())),
             ReadMaterialBinding(item.value("material",Json()),result->materials),ReadSpriteBinding(item.value("sprite",Json()),result->sprites),ReadBodyConfig(item.value("rigid_body",Json())));
-        auto sorting_layer=item.value("sorting_layer",std::string("default"));
-        Text(sorting_layer,48,"sorting layer");
-        const auto sorting_order=item.value("sorting_order",Json(0));
-        if(!sorting_order.is_number_integer() || sorting_order<-1000000 || sorting_order>1000000)
-            throw std::runtime_error("Invalid sorting order");
-        result->render_order[id]={std::move(sorting_layer),sorting_order.get<std::int64_t>()};
         if(item.contains("sprite_state") && !item.at("sprite_state").is_null()) {
             const auto& binding=item.at("sprite_state");
             if(!binding.is_object() || !binding.contains("asset") || !binding.contains("state"))
@@ -1023,7 +1024,6 @@ EntityRef CloneEntity(Ctx& c,EntityRef source,std::string name) {
         if(e.has<ComponentData>(schema.entity)) components.emplace_back(schema.entity,e.get<ComponentData>(schema.entity));
     const auto id=NextId(World(c));
     Insert(World(c),id,name,transform,mesh,tags,activity,e.get<Camera>(),e.get<MaterialBinding>(),e.get<SpriteBinding>(),e.get<RigidBodyConfig>());
-    if(const auto order=World(c).render_order.find(source.id); order!=World(c).render_order.end()) World(c).render_order[id]=order->second;
     if(const auto state=World(c).sprite_states.find(source.id); state!=World(c).sprite_states.end()) World(c).sprite_states[id]=state->second;
     for(const auto& [handle,data]:components) Handle(c,id).set<ComponentData>(handle,data);
     if(!parent.id.empty()) Handle(c,id).child_of(Handle(c,parent.id));
@@ -1110,7 +1110,7 @@ static void DestroyEntities(Ctx& c,const std::set<std::string>& removed) {
         ForgetEntityFlow(c,child);
         ForgetEntityContinuations(c,child);
         c.animation.players.erase(child);
-        w.index.erase(child); w.instances.erase(child); w.render_order.erase(child); w.sprite_states.erase(child);
+        w.index.erase(child); w.instances.erase(child); w.sprite_states.erase(child);
     }
     // ChildOf performs recursive cleanup. Extra handles cover detached members.
     for(auto handle:handles) if(w.world.entity(handle).is_alive()) w.world.entity(handle).destruct();
@@ -1341,9 +1341,8 @@ std::vector<RenderEntity> RenderEntities(const Ctx& c) {
         std::optional<MaterialParameters> material;
         const auto& binding=e.get<MaterialBinding>();
         if(!binding.asset.empty()) material=ResolveMaterial(binding,w.materials);
-        const auto order=w.render_order.find(identity.id);
-        const auto sorting_layer=order==w.render_order.end() ? std::string("default") : order->second.first;
-        const auto sorting_order=order==w.render_order.end() ? 0 : order->second.second;
+        const auto& sorting_layer=mesh.sorting_layer;
+        const auto sorting_order=mesh.sorting_order;
         if(!mesh.asset.empty()) result.push_back({identity.id,mesh.asset,sorting_layer,sorting_order,glm::mat4(matrix),material});
         const auto& sprite=e.get<SpriteBinding>();
         if(!sprite.asset.empty()) {
@@ -1378,11 +1377,8 @@ Json SceneEntities(const Ctx& c) {
             {"rotation",vec_json(transform.rotation)},{"scale",vec_json(transform.scale)},
             {"visible",mesh.visible},{"tags",e.get<Tags>().values},
             {"active",e.get<Activity>().active},{"layer",e.get<Activity>().layer}};
-        const auto order=World(c).render_order.find(id);
-        if(order!=World(c).render_order.end()) {
-            item["sorting_layer"]=order->second.first;
-            item["sorting_order"]=order->second.second;
-        }
+        if(mesh.sorting_layer!="default") item["sorting_layer"]=mesh.sorting_layer;
+        if(mesh.sorting_order) item["sorting_order"]=mesh.sorting_order;
         auto parent=e.target(flecs::ChildOf);
         if(parent.id()) item["parent"]=parent.get<Identity>().id;
         if(!mesh.asset.empty()) item["mesh"]=mesh.asset;

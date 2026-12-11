@@ -15,7 +15,7 @@ from .registry import ROOT
 
 ASSETS = ROOT/'editor/assets'
 TAGS = set('div span p section h1 h2 h3 strong em b label input textarea select option progress table tr td th thead tbody ul li br img form tabset tab panel details summary dialog'.split())
-ATTRS = set('id class style type name value min max step checked selected disabled maxlength rows cols for width height src alt title placeholder ne-copy-from ne-copy-to required role ne-form ne-output ne-open ne-filter ne-telemetry accept aria-label open method slot data-position data-normal'.split())
+ATTRS = set('id class style type name value min max step checked selected disabled maxlength rows cols for width height src alt title placeholder ne-copy-from ne-copy-to required role ne-form ne-output ne-open ne-filter ne-telemetry ne-pref ne-records accept aria-label open method slot data-position data-normal data-ne-id'.split())
 
 
 def data_url(data, mime):
@@ -45,7 +45,7 @@ def model_url(root, reference):
     return data_url(json.dumps(model).encode(), 'model/gltf+json')
 
 
-def layout_html(markup, name, root):
+def layout_html(markup, name, root, *, sources=None):
     try:
         document = ET.fromstring(markup)
     except ET.ParseError as error:
@@ -58,16 +58,24 @@ def layout_html(markup, name, root):
     uses_model = False
     if body.attrib.keys() - {'id','class','style'}:
         raise ValueError('The portable body supports id, class and style attributes.')
-    for element in body.iter():
+    for element in list(body.iter()):
         if element is body:
             continue
         if element.tag not in TAGS:
             raise ValueError(f'Unsupported portable layout element: {element.tag}')
         model = element.attrib.pop('ne-model', '')
+        icon = element.attrib.pop('ne-icon','')
         for attr in list(element.attrib):
             if attr not in ATTRS:
                 raise ValueError(f'Unsupported portable attribute: {attr}')
-        if element.tag == 'img':
+        if icon:
+            catalog=json.loads((ASSETS/'app-icons.json').read_text('utf8'))
+            if icon not in catalog:
+                raise ValueError(f'Unknown app icon: {icon}')
+            element.text=None
+            svg=ET.fromstring('<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+catalog[icon]+'</svg>')
+            element.append(svg)
+        elif element.tag == 'img':
             path = local_asset(root, element.get('src',''))
             element.set('src', data_url(path.read_bytes(), mimetypes.guess_type(path.name)[0] or 'application/octet-stream'))
         elif model:
@@ -79,13 +87,16 @@ def layout_html(markup, name, root):
             element.set('alt', Path(model).stem)
             uses_model = True
     nonce = secrets.token_urlsafe(18)
-    styles = '\n'.join(s.text or '' for s in document.findall('head/style'))
-    if re.search(r'</style|@import|url\s*\(',styles,re.I):
+    styles = '\n'.join(s.text or '' for s in document.findall('head/style') if s.get('id')!='ne-design')
+    design = document.findtext("head/style[@id='ne-design']",default='') or ''
+    if re.search(r'</style|@import|url\s*\(',styles+design,re.I):
         raise ValueError('Portable styles must be inline and self-contained.')
     css = (ASSETS/'app-layout.css').read_text('utf-8')
     script = (ASSETS/'app-layout.js').read_text('utf-8')
     if body.find('.//*[@ne-telemetry]') is not None:
         script += '\n' + (ASSETS/'telemetry.js').read_text('utf-8')
+    if body.find('.//*[@ne-pref]') is not None or body.find('.//*[@ne-records]') is not None:
+        script += '\n' + (ASSETS/'app-records.js').read_text('utf-8')
     scripts = f'<script nonce="{nonce}">{script}</script>'
     if uses_model:
         lib = ASSETS/'model-viewer'
@@ -94,26 +105,55 @@ def layout_html(markup, name, root):
         scripts += f'<!-- @google/model-viewer 4.0.0\n{license_text} -->\n<script nonce="{nonce}" type="module" src="{source}"></script>'
     policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data: blob:; connect-src data: blob:; worker-src blob:; font-src data:; base-uri 'none'; form-action 'none'"
     content = ET.tostring(body,encoding='unicode',method='html')
-    return (f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    language = f' lang="{escape(sources.language)}"' if sources and sources.language else ''
+    project_css = sources.styles if sources else ''
+    if sources and (sources.scripts or sources.functions or sources.icons):
+        icons='globalThis.NodeAppIcons='+json.dumps(sources.icons)+';\n' if sources.icons else ''
+        scripts += f'<script nonce="{nonce}">{icons}{sources.function_script()}\n{sources.scripts}</script>'
+    from .live_design import content_rules
+    rules=content_rules(document)
+    if rules:
+        encoded=json.dumps(rules).replace('<','\\u003c')
+        library=(ASSETS/'app-content.js').read_text('utf8')
+        scripts+=f'<script nonce="{nonce}">{library}\nneSetContentRules({encoded});</script>'
+    return (f'<!doctype html><html{language}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<meta http-equiv="Content-Security-Policy" content="{policy}"><title>{escape(name)}</title>'
-            f'<style>{styles}\n{css}</style></head>{content[:-7]}{scripts}</body></html>')
+            f'<style>{styles}\n{css}</style><style id="ne-project-css">{project_css}</style>'
+            f'<style id="ne-design">{design}</style></head>{content[:-7]}{scripts}</body></html>')
 
 
-def export_android(destination, html, name, identity):
+def export_android(destination, html, name, identity, *, project=None, root=None):
     """Stage a complete project before replacing the chosen zip file."""
     import hashlib
     package = 'app.nodeengine.layout' + hashlib.sha256(identity.encode()).hexdigest()[:16]
     template = ASSETS/'android-layout'
+    overrides = {}
+    if project is not None:
+        from .android_app import settings, template_overrides
+        config = settings(project,identity)
+        package = config['package']
+        overrides = template_overrides(root,template,config)
+    if re.search(r'<section\b[^>]*\bne-records=',html):
+        main='app/src/main/java/MainActivity.java'
+        java=(template/main).read_text('utf8').replace('APP_PACKAGE',package)
+        java=java.replace('private WebView view;', 'private WebView view;\n    private RecordFiles records;')
+        java=java.replace('configureApp(view);','records=new RecordFiles(this,view);\n        configureApp(view);')
+        java=java.replace('super.onActivityResult(request, result, data);',
+            'super.onActivityResult(request, result, data);\n        if(request==RecordFiles.REQUEST){records.finish(result,data); return;}')
+        overrides[main]=java.encode()
+        overrides['app/src/main/java/RecordFiles.java']=(ASSETS/'record-files.java').read_bytes().replace(b'APP_PACKAGE',package.encode())
     with NamedTemporaryFile(dir=Path(destination).parent,delete=False) as temp:
         stage = Path(temp.name)
     try:
         with ZipFile(stage,'w',ZIP_DEFLATED) as archive:
             for source in template.rglob('*'):
-                if source.is_file():
+                if source.is_file() and source.relative_to(template).as_posix() not in overrides:
                     data = source.read_bytes()
                     if source.suffix in ('.gradle','.java','.xml'):
                         data = data.replace(b'APP_PACKAGE',package.encode())
                     archive.writestr(source.relative_to(template).as_posix(),data)
+            for member,data in overrides.items():
+                archive.writestr(member,data)
             label = name.replace('\\','\\\\').replace('"','\\"')
             archive.writestr('app/src/main/res/values/strings.xml',
                              '<resources><string name="app_name">"' + escape(label) + '"</string></resources>')

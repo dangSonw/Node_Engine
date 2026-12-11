@@ -3,7 +3,6 @@ import json
 import math
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import pytest
 from editor.core.registry import ROOT
@@ -14,17 +13,11 @@ from tests.test_core import sample, node, link
 
 
 def tool(name):
-    found = shutil.which(name)
-    if found:
-        return found
-    local = Path.home() / ".local/bin" / (name + ".exe")
-    if local.exists():
-        return str(local)
-    if name == "clang++":
-        candidates = sorted((Path.home() / "AppData/Local/Programs").glob("llvm-mingw-*/bin/clang++.exe"))
-        if candidates:
-            return str(candidates[-1])
-    return None
+    from editor.core.toolchain import find_tool
+    try:
+        return str(find_tool(name))
+    except RuntimeError:
+        return None
 
 
 @pytest.fixture(scope="module")
@@ -39,9 +32,9 @@ def native(tmp_path_factory):
     cache = build/'CMakeCache.txt'
     if reusable and cache.exists():
         for line in cache.read_text('utf-8').splitlines():
-            if line.startswith(('CMAKE_CXX_COMPILER:STRING=', 'CMAKE_CXX_COMPILER:FILEPATH=')):
+            if line.startswith('CMAKE_CXX_COMPILER:'):
                 compiler = line.split('=',1)[1]
-            elif line.startswith(('CMAKE_C_COMPILER:STRING=', 'CMAKE_C_COMPILER:FILEPATH=')):
+            elif line.startswith('CMAKE_C_COMPILER:'):
                 c_compiler = line.split('=',1)[1]
     generated = build / "generated"
     write_text_if_changed(ROOT / "runtime/generated/adapters.generated.cpp", generate_adapters())
@@ -63,13 +56,38 @@ def native(tmp_path_factory):
              "-DCMAKE_BUILD_TYPE=Release", f"-DNODE_ENGINE_GENERATED={generated / 'game.generated.cpp'}"])
     def run(graph=None, frames=120, extra=(), scene=None, program=None):
         export(program if program is not None else compile_graph(graph, default_scene() if scene is None else scene), generated)
-        checked([cmake, "--build", str(build), "--parallel", "2"])
+        checked([cmake, "--build", str(build), "--target", "node_preview", "node_game", "--parallel", "2"])
         suffix = ".exe" if os.name == "nt" else ""
         def launch(name, args):
             return subprocess.run([str(build / (name + suffix)), *args, "--frames", str(frames), *extra],
                                   env=env, capture_output=True, text=True, encoding='utf-8', timeout=20)
         return launch("node_preview", ["--ir", str(generated / "game.ir.json")]), launch("node_game", [])
     return run
+
+
+def template_state(request, project, frames, replay, build_variable):
+    """Compare the actual interpreter and the compiled export for this saved template."""
+    ir = project.parent/'generated/game.ir.json'
+    args = ['--project-root', str(project.parent), '--input-replay', str(replay)]
+    if directory := os.environ.get(build_variable):
+        build = Path(directory).resolve()
+        suffix = '.exe' if os.name == 'nt' else ''
+        hosts = []
+        for mode in ('node_preview', 'node_game'):
+            command = [build/(mode+suffix), '--frames', str(frames), *args]
+            if mode == 'node_preview':
+                command.extend(['--ir', str(ir)])
+            hosts.append(subprocess.run(command, cwd=project.parent, capture_output=True,
+                                        text=True, encoding='utf8', timeout=90))
+    else:
+        run = request.getfixturevalue('native')
+        hosts = run(program=json.loads(ir.read_text('utf8')), frames=frames, extra=args)
+    states = []
+    for host in hosts:
+        assert host.returncode == 0, host.stderr
+        states.append(json.loads(host.stdout))
+    assert states[0] == states[1]
+    return states[0]
 
 
 @pytest.mark.parametrize("keys,expected_x", [([], 0.0), (["--key", "D"], 6.0)])

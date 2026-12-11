@@ -10,10 +10,10 @@ namespace {
 using Entities=std::map<std::string,Json>;
 using Mapping=std::map<std::string,std::string>;
 const std::vector<std::pair<std::string,std::vector<std::string>>> builtins={
-    {"transform",{"position","rotation","scale"}}, {"mesh",{"mesh","visible"}},
+    {"transform",{"position","rotation","scale"}}, {"mesh",{"mesh","visible","sorting_layer","sorting_order"}},
     {"tags",{"tags"}}, {"activity",{"active","layer"}}, {"camera",{"camera"}}, {"material",{"material"}}, {"sprite",{"sprite"}}, {"rigid_body",{"rigid_body"}}};
 const std::set<std::string> fields={"name","parent","position","rotation","scale","mesh",
-                                    "visible","active","layer","tags","components","camera","material","sprite","rigid_body"};
+                                    "visible","sorting_layer","sorting_order","active","layer","tags","components","camera","material","sprite","rigid_body"};
 
 void Require(bool condition,const std::string& message) {
     if(!condition) throw std::runtime_error(message);
@@ -96,7 +96,7 @@ struct Library {
     Json Normalize(const Json& item) const {
         auto allowed=fields; allowed.insert("id"); Known(item,allowed,"Prefab entity");
         Json result={{"name",item.at("id")},{"parent",""},{"mesh",""},{"visible",true},
-                     {"active",true},{"layer",0},{"tags",Json::array()},{"components",Json::object()},{"camera",nullptr},{"material",nullptr},{"sprite",nullptr},{"rigid_body",nullptr}};
+                     {"sorting_layer","default"},{"sorting_order",0},{"active",true},{"layer",0},{"tags",Json::array()},{"components",Json::object()},{"camera",nullptr},{"material",nullptr},{"sprite",nullptr},{"rigid_body",nullptr}};
         result.update(item);
         ReadMaterialBinding(result.at("material"),materials);
         ReadSpriteBinding(result.at("sprite"),sprites);

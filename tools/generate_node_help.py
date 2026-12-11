@@ -72,6 +72,16 @@ def generate(verification):
         app.processEvents()
     save_json(images/'index.json',index)
     examples.cache_clear()
+    write_reference(registry)
+    for key, folder, page in [('flappy','flappy_bird','flappy-bird'),('snake','isometric_snake_3d','isometric-snake')]:
+        project = ROOT/'templates/games'/folder
+        write_game_guide(project,key)
+        content = (project/'docs/guide.md').read_text('utf-8').replace('(images/game.png)',f'(../images/games/{key}.png)')
+        write_text_if_changed(ROOT/'docs/games'/(page+'.md'),content)
+    print(f'Generated 2 complete game guides, {len(registry.nodes)} node entries, {len(index)} native graph example images.')
+
+
+def write_reference(registry):
     text = ['# Tham chiếu toàn bộ node',
             f'{len(registry.nodes)} loại node builtin lấy từ nodes/registry.yaml. IO mặc định là của registry; function, event, struct/component của project có signature riêng được Help đọc trực tiếp khi mở project.',
             'Tra cứu trong editor: Help > Node Help… hoặc chọn node và F1. Ảnh node đơn được render theo signature hiện tại; các ví dụ có dây nối là trích đoạn từ hai game native đã kiểm chứng. Chỉ các game template có ảnh gameplay được kiểm chứng trong lần bàn giao này.']
@@ -83,15 +93,14 @@ def generate(verification):
             content = content.replace('(doc:', '(').replace('(guide:flappy)', '(games/flappy-bird.md)').replace('(guide:snake)', '(games/isometric-snake.md)')
             text += [f'<a id="node-{spec.id}"></a>',content]
     write_text_if_changed(ROOT/'docs/node-reference.md','\n\n'.join(text)+'\n')
-    for key, folder, page in [('flappy','flappy_bird','flappy-bird'),('snake','isometric_snake_3d','isometric-snake')]:
-        project = ROOT/'templates/games'/folder
-        write_game_guide(project,key)
-        content = (project/'docs/guide.md').read_text('utf-8').replace('(images/game.png)',f'(../images/games/{key}.png)')
-        write_text_if_changed(ROOT/'docs/games'/(page+'.md'),content)
-    print(f'Generated 2 complete game guides, {len(registry.nodes)} node entries, {len(index)} native graph example images.')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--verification',type=Path,default=ROOT/'artifacts/validation/template-help')
-    generate(parser.parse_args().verification)
+    parser.add_argument('--reference-only',action='store_true')
+    args=parser.parse_args()
+    if args.reference_only:
+        write_reference(Registry())
+    else:
+        generate(args.verification)

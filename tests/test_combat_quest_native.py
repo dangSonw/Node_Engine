@@ -26,7 +26,7 @@ def test_combat_and_quest_nodes_match_in_both_native_hosts(native):
     b.add('damage', 'Apply Damage', Target='enemy', Amount=10.0)
     b.add('split', 'Sequence')
     b.add('health', 'Get Health', Target='enemy')
-    b.add('save_health', 'Set Float Variable', Name='health')
+    b.add('save_health', 'Set Variable', Name='health')
     b.add('save_alive', 'Set Boolean Variable', Name='alive')
     b.add('start_quest', 'Start Quest', Quest='tutorial')
     b.add('advance', 'Advance Quest', Quest='tutorial', Objective='coins', Amount=2)
@@ -49,7 +49,7 @@ def test_combat_and_quest_nodes_match_in_both_native_hosts(native):
     assert preview.returncode == game.returncode == 0, preview.stderr + game.stderr
     left, right = json.loads(preview.stdout), json.loads(game.stdout)
     assert left == right
-    assert left['variables']['health']['value'] == 15.0
+    assert left['variables']['health'] == 15.0
     assert left['variables']['alive']['value'] is True
     assert left['variables']['quest_active']['value'] is True
     assert left['variables']['quest_complete']['value'] is True

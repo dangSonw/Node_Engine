@@ -11,6 +11,7 @@ import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from editor.core.toolchain import find_tool
 from editor.core.runtime_build import fingerprint
 
 
@@ -23,7 +24,7 @@ def verify():
     report = dict(passed=False, native_fingerprint=fingerprint(),
                   probe_source_sha256=hashlib.sha256(source.read_bytes()).hexdigest(), checks=[], runs=[])
     try:
-        cmake = shutil.which('cmake') or str(Path.home() / '.local/bin/cmake.exe')
+        cmake = str(find_tool('cmake'))
         result = subprocess.run([cmake, '--build', str(build), '--target', 'node_state_probe', '--parallel', '2'],
                                 cwd=ROOT, capture_output=True, text=True, encoding='utf-8', timeout=600)
         output.with_suffix('.build.log').write_text(result.stdout + result.stderr, encoding='utf-8')

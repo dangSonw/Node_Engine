@@ -1,6 +1,6 @@
 # Tham chiếu toàn bộ node
 
-1175 loại node builtin lấy từ nodes/registry.yaml. IO mặc định là của registry; function, event, struct/component của project có signature riêng được Help đọc trực tiếp khi mở project.
+1198 loại node builtin lấy từ nodes/registry.yaml. IO mặc định là của registry; function, event, struct/component của project có signature riêng được Help đọc trực tiếp khi mở project.
 
 Tra cứu trong editor: Help > Node Help… hoặc chọn node và F1. Ảnh node đơn được render theo signature hiện tại; các ví dụ có dây nối là trích đoạn từ hai game native đã kiểm chứng. Chỉ các game template có ảnh gameplay được kiểm chứng trong lần bàn giao này.
 
@@ -131,7 +131,7 @@ Graph: `templates/games/isometric_snake_3d/graphs/gameplay.json` · Function: **
 
 ID `1004` · `event` · Workflow `shared`
 
-Mỗi bước mô phỏng vật lý.
+Nhận sự kiện Fixed Update khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -159,7 +159,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `1005` · `event` · Workflow `shared`
 
-Sau bước cập nhật logic thông thường.
+Nhận sự kiện Late Update khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -187,7 +187,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `1006` · `event` · Workflow `shared`
 
-Khi Entity được tạo.
+Nhận sự kiện Object Created khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -219,7 +219,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `1007` · `event` · Workflow `shared`
 
-Khi Entity được kích hoạt.
+Nhận sự kiện Object Enabled khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -251,7 +251,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `1008` · `event` · Workflow `shared`
 
-Khi Entity bị vô hiệu hóa.
+Nhận sự kiện Object Disabled khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -283,7 +283,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `1009` · `event` · Workflow `shared`
 
-Trước khi Entity bị hủy.
+Nhận sự kiện Object Destroyed khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -315,7 +315,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `1010` · `event` · Workflow `shared`
 
-Khi ứng dụng chuẩn bị thoát.
+Nhận sự kiện Application Quit khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -603,7 +603,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `1019` · `event` · Workflow `shared`
 
-Khi Scene tải hoàn tất.
+Nhận sự kiện Scene Loaded khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -743,7 +743,7 @@ Graph: `templates/games/flappy_bird/graphs/gameplay.json` · Function: **Advance
 
 ID `2003` · `for` · Workflow `shared`
 
-Lặp theo số lần.
+Thực hiện quy tắc điều khiển của node: For Loop. Thao tác native: For Loop. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -774,7 +774,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `2004` · `while` · Workflow `shared`
 
-Lặp khi điều kiện đúng.
+Thực hiện quy tắc điều khiển của node: While Loop. Thao tác native: While Loop. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -869,7 +869,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `2007` · `flow` · Workflow `shared`
 
-Chỉ thực thi một lần cho đến khi reset.
+Thực hiện quy tắc điều khiển của node: Do Once. Thao tác native: DoOnceFlow. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -900,7 +900,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `2008` · `flow` · Workflow `shared`
 
-Thực thi tối đa N lần.
+Thực hiện quy tắc điều khiển của node: Do N. Thao tác native: DoNFlow. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -933,7 +933,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `2009` · `flow` · Workflow `shared`
 
-Cho phép hoặc chặn luồng thực thi.
+Thực hiện quy tắc điều khiển của node: Gate. Thao tác native: GateFlow. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -967,7 +967,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `2010` · `flow` · Workflow `shared`
 
-Luân phiên hai nhánh.
+Thực hiện quy tắc điều khiển của node: Flip Flop. Thao tác native: FlipFlopFlow. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -1000,7 +1000,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `2011` · `flow` · Workflow `shared`
 
-Luân phiên hoặc chọn nhiều nhánh.
+Thực hiện quy tắc điều khiển của node: Multi Gate. Thao tác native: MultiGateFlow. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -1043,7 +1043,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `2012` · `latent` · Workflow `shared`
 
-Chờ một khoảng thời gian game.
+Thực hiện quy tắc điều khiển của node: Delay. Thao tác native: Delay. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -1075,7 +1075,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `2013` · `latent` · Workflow `shared`
 
-Chờ đến khi điều kiện được thỏa mãn.
+Thực hiện quy tắc điều khiển của node: Wait Until. Thao tác native: Wait Until. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -1106,7 +1106,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `2014` · `latent` · Workflow `shared`
 
-Chờ lại từ đầu nếu được kích hoạt thêm.
+Thực hiện quy tắc điều khiển của node: Retriggerable Delay. Thao tác native: Retriggerable Delay. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -23317,7 +23317,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `4007` · `pure` · Workflow `shared`
 
-Giới hạn giá trị.
+Tính/đọc dữ liệu khi đầu ra được sử dụng: Clamp. Thao tác native: Clamp. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -23556,7 +23556,7 @@ Graph: `templates/games/flappy_bird/graphs/gameplay.json` · Function: **Advance
 
 ID `4014` · `pure` · Workflow `shared`
 
-So sánh số thực với dung sai.
+Tính/đọc dữ liệu khi đầu ra được sử dụng: Nearly Equal. Thao tác native: NearlyEqual. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -24523,7 +24523,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `4050` · `pure` · Workflow `shared`
 
-Ánh xạ từ khoảng này sang khoảng khác.
+Tính/đọc dữ liệu khi đầu ra được sử dụng: Remap Range. Thao tác native: RemapRange. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -26424,7 +26424,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `4129` · `pure` · Workflow `shared`
 
-Đã có: tìm điểm gần nhất trên tam giác.
+Tính/đọc dữ liệu khi đầu ra được sử dụng: Closest Point On Triangle. Thao tác native: ClosestPointOnTriangle. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -26456,7 +26456,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `4130` · `pure` · Workflow `shared`
 
-Đã có: kiểm tra hình cầu giao với khung bao.
+Tính/đọc dữ liệu khi đầu ra được sử dụng: Sphere Overlaps Bounds. Thao tác native: SphereOverlapsBounds. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -26488,7 +26488,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `4131` · `pure` · Workflow `shared`
 
-Đã có: khoảng cách có dấu tới mặt phẳng.
+Tính/đọc dữ liệu khi đầu ra được sử dụng: Distance To Plane. Thao tác native: DistanceToPlane. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -26558,7 +26558,7 @@ Graph: `templates/games/flappy_bird/graphs/gameplay.json` · Function: **Advance
 
 ID `5002` · `pure` · Workflow `shared`
 
-Thời gian mô phỏng game.
+Đọc Game Time theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -26585,7 +26585,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `5003` · `pure` · Workflow `shared`
 
-Số frame đã xử lý.
+Đọc Frame Count theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -26992,7 +26992,7 @@ Graph: `templates/games/isometric_snake_3d/graphs/gameplay.json` · Function: **
 
 ID `5024` · `action_result` · Workflow `shared`
 
-Sinh giá trị đúng/sai.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Random Boolean. Thao tác native: RandomBoolean. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -27087,7 +27087,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `5030` · `action` · Workflow `shared`
 
-Tăng/giảm tốc độ thời gian game.
+Gán/cập nhật Time Scale theo Scale. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -27171,7 +27171,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `5033` · `pure` · Workflow `shared`
 
-Thời gian thực đã trôi qua.
+Đọc Real Time theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -27198,7 +27198,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `5034` · `pure` · Workflow `shared`
 
-Bước thời gian vật lý.
+Đọc Fixed Delta Time theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -28376,7 +28376,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `7004` · `action_result` · Workflow `shared`
 
-Chuyển Scene hiện tại.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Change Scene. Thao tác native: ChangeScene. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -28408,7 +28408,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `7005` · `action_result` · Workflow `shared`
 
-Khởi tạo lại Scene.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Reload Scene. Thao tác native: ReloadScene. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -28438,7 +28438,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `7006` · `pure` · Workflow `shared`
 
-Truy xuất Scene đang hoạt động.
+Đọc Active Scene theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -28633,7 +28633,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8010` · `action_result` · Workflow `shared`
 
-Tạo đối tượng mới.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Spawn Entity. Thao tác native: SpawnEntity. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -28667,7 +28667,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8011` · `action_result` · Workflow `shared`
 
-Sao chép đối tượng.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Clone Entity. Thao tác native: CloneEntity. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -28700,7 +28700,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8012` · `action` · Workflow `shared`
 
-Hủy đối tượng.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Destroy Entity. Thao tác native: DestroyEntity. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -28730,7 +28730,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8013` · `pure` · Workflow `shared`
 
-Tìm theo ID.
+Đọc Entity By ID theo ID. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -28786,7 +28786,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8015` · `pure` · Workflow `shared`
 
-Số Entity.
+Đọc Entity Count theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -28962,7 +28962,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8021` · `pure` · Workflow `shared`
 
-Liệt kê con.
+Đọc Children theo Parent. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -29020,7 +29020,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8023` · `action` · Workflow `shared`
 
-Hiện/ẩn đối tượng.
+Gán/cập nhật Entity Visibility theo Entity, Visible. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -29361,7 +29361,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8034` · `action_result` · Workflow `shared`
 
-Tạo đối tượng từ mẫu.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Instantiate Prefab. Thao tác native: InstantiatePrefab. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -29512,7 +29512,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8039` · `action` · Workflow `shared`
 
-Khôi phục thiết lập của mẫu.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Reset Prefab Instance. Thao tác native: ResetPrefabInstance. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -29543,7 +29543,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `8040` · `action` · Workflow `shared`
 
-Áp dụng các giá trị ghi đè vào mẫu.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Apply Prefab Overrides. Thao tác native: ApplyPrefabOverrides. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -29559,6 +29559,72 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 ### Cách dùng
 
 1. Tìm **Apply Prefab Overrides** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: entities.md](entities.md)
+
+<a id="node-8041"></a>
+
+### Acquire Pooled Prefab
+
+ID `8041` · `action_result` · Workflow `shared`
+
+Tái sử dụng root đang rảnh hoặc tạo prefab tới giới hạn. Trả entity rỗng khi pool đã đầy.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Pool | `string` | `"objects"` |
+| IN | Prefab | `string` | `"object"` |
+| IN | World Position | `vec3` | `[0, 0, 0]` |
+| IN | Capacity | `int` | `16` |
+| OUT | Out | `exec` | — |
+| OUT | Value | `entity` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Acquire Pooled Prefab** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: entities.md](entities.md)
+
+<a id="node-8042"></a>
+
+### Release Pooled Prefab
+
+ID `8042` · `action` · Workflow `shared`
+
+Tắt prefab root và trả nó vào pool có cùng tên.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Pool | `string` | `"objects"` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Release Pooled Prefab** trong Node Library hoặc nhấn Tab trong graph để thêm node.
 2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
 3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
 4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
@@ -29646,7 +29712,7 @@ Graph: `templates/games/flappy_bird/graphs/gameplay.json` · Function: **Advance
 
 ID `9003` · `action` · Workflow `shared`
 
-Dịch chuyển.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Translate. Thao tác native: Translate. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -29677,7 +29743,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `9004` · `action` · Workflow `shared`
 
-Quay tương đối.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Rotate. Thao tác native: Rotate. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -29861,6 +29927,233 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 [Tài liệu hệ thống: scene-authoring.md](scene-authoring.md)
 
+<a id="node-9011"></a>
+
+### Play Motion Timeline
+
+ID `9011` · `action` · Workflow `shared`
+
+Bắt đầu hoặc phát lại timeline theo tên trên entity. Nối Motion Progress vào spline hoặc tween.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Name | `string` | `"motion"` |
+| IN | Duration | `float` | `1` |
+| IN | Loop | `bool` | `false` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Play Motion Timeline** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: scene-authoring.md](scene-authoring.md)
+
+<a id="node-9012"></a>
+
+### Motion Progress
+
+ID `9012` · `pure` · Workflow `shared`
+
+Đọc tiến độ từ 0 đến 1. Timeline một lần giữ ở cuối, timeline lặp quay về đầu.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Entity | `entity` | `"player"` |
+| IN | Name | `string` | `"motion"` |
+| OUT | Value | `float` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Motion Progress** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: scene-authoring.md](scene-authoring.md)
+
+<a id="node-9013"></a>
+
+### Cancel Motion Timeline
+
+ID `9013` · `action` · Workflow `shared`
+
+Dừng timeline ở tiến độ hiện tại.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Name | `string` | `"motion"` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Cancel Motion Timeline** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: scene-authoring.md](scene-authoring.md)
+
+<a id="node-9014"></a>
+
+### Sample Motion Spline
+
+ID `9014` · `pure` · Workflow `shared`
+
+Lấy tọa độ trên spline Catmull–Rom qua từ 2 đến 4096 điểm.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Points | `array<vec3>` | `[[0, 0, 0], [0, 0, 1]]` |
+| IN | Progress | `float` | `0` |
+| OUT | Value | `vec3` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Sample Motion Spline** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: scene-authoring.md](scene-authoring.md)
+
+<a id="node-9015"></a>
+
+### Tween Transform
+
+ID `9015` · `action` · Workflow `shared`
+
+Nội suy transform local theo smoothstep, đi theo góc ngắn hơn trên từng trục.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Start Position | `vec3` | `[0, 0, 0]` |
+| IN | End Position | `vec3` | `[0, 0, 1]` |
+| IN | Start Rotation | `vec3` | `[0, 0, 0]` |
+| IN | End Rotation | `vec3` | `[0, 0, 0]` |
+| IN | Start Scale | `vec3` | `[1, 1, 1]` |
+| IN | End Scale | `vec3` | `[1, 1, 1]` |
+| IN | Progress | `float` | `0` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Tween Transform** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: scene-authoring.md](scene-authoring.md)
+
+<a id="node-9016"></a>
+
+### Follow Motion Spline
+
+ID `9016` · `action` · Workflow `shared`
+
+Đặt entity lên spline trong không gian thế giới, kể cả khi entity có parent.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Points | `array<vec3>` | `[[0, 0, 0], [0, 0, 1]]` |
+| IN | Progress | `float` | `0` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Follow Motion Spline** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: scene-authoring.md](scene-authoring.md)
+
+<a id="node-9017"></a>
+
+### Drive Moving Platform
+
+ID `9017` · `action` · Workflow `shared`
+
+Điều khiển rigid body kinematic tới điểm trên spline trong thời gian Seconds. Dùng trong On Fixed Update.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Points | `array<vec3>` | `[[0, 0, 0], [0, 0, 1]]` |
+| IN | Progress | `float` | `0` |
+| IN | Rotation | `vec3` | `[0, 0, 0]` |
+| IN | Seconds | `float` | `0.016666666666666666` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Drive Moving Platform** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: scene-authoring.md](scene-authoring.md)
+
 ## 10. Input & Devices
 
 <a id="node-10001"></a>
@@ -29869,7 +30162,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `10001` · `pure` · Workflow `shared`
 
-Kiểm tra phím đang giữ.
+Kiểm tra điều kiện Key Held theo Key. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -30248,7 +30541,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `10013` · `pure` · Workflow `shared`
 
-Lấy tọa độ chuột.
+Đọc Mouse Position theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -30275,7 +30568,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `10014` · `pure` · Workflow `shared`
 
-Lấy độ dịch chuyển chuột.
+Đọc Mouse Delta theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -30302,7 +30595,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `10015` · `pure` · Workflow `shared`
 
-Lấy dữ liệu cuộn.
+Đọc Mouse Wheel theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -30329,7 +30622,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `10016` · `action` · Workflow `shared`
 
-Hiện/ẩn chuột.
+Gán/cập nhật Cursor Visible theo Visible. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -30359,7 +30652,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `10017` · `action` · Workflow `shared`
 
-Khóa con trỏ theo cửa sổ.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Lock Cursor. Thao tác native: LockCursor. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -30389,7 +30682,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `10018` · `pure` · Workflow `shared`
 
-Liệt kê tay cầm.
+Đọc Connected Controllers theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -30416,7 +30709,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `10019` · `pure` · Workflow `shared`
 
-Đọc analog stick/trigger.
+Đọc Gamepad Axis theo Controller, Axis, Dead Zone. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -30447,7 +30740,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `10020` · `event` · Workflow `shared`
 
-Nhận nút tay cầm.
+Nhận sự kiện Gamepad Button khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -30707,7 +31000,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `11006` · `action` · Workflow `shared`
 
-Đổi Dynamic/Static/Kinematic.
+Gán/cập nhật Body Type theo Entity, Value. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -30947,7 +31240,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `11014` · `action` · Workflow `shared`
 
-Áp lực liên tục.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Apply Force. Thao tác native: ApplyForce. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -30978,7 +31271,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `11015` · `action` · Workflow `shared`
 
-Xung lực tức thời.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Apply Impulse. Thao tác native: ApplyImpulse. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -31009,7 +31302,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `11016` · `action` · Workflow `shared`
 
-Mô-men xoắn.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Apply Torque. Thao tác native: ApplyTorque. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -31040,7 +31333,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `11017` · `action` · Workflow `shared`
 
-Hệ số trọng lực riêng.
+Gán/cập nhật Gravity Scale theo Entity, Value. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -31071,7 +31364,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `11018` · `action` · Workflow `shared`
 
-Lực cản.
+Gán/cập nhật Damping theo Entity, Linear, Angular. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -31252,7 +31545,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `11024` · `action` · Workflow `shared`
 
-Độ ma sát và đàn hồi.
+Gán/cập nhật Physics Material theo Entity, Friction, Restitution. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -31315,7 +31608,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `11026` · `action` · Workflow `shared`
 
-Bỏ qua va chạm giữa hai đối tượng.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Ignore Collision Pair. Thao tác native: IgnoreCollisionPair. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -31476,7 +31769,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `11031` · `action_result` · Workflow `shared`
 
-Đã có: bắn tia, trả Hit/Entity/Point/Normal/Fraction/Distance từ một lần chạy.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Physics Raycast. Thao tác native: PhysicsRaycastHit. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -31813,7 +32106,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `12004` · `action` · Workflow `shared`
 
-Đã có: vận tốc X/Z và xử lý va chạm.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Character Move. Thao tác native: CharacterMove. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -31844,7 +32137,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `12005` · `action_result` · Workflow `shared`
 
-Đã có: nhảy khi tiếp đất, trả Accepted.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Character Jump. Thao tác native: CharacterJump. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -31911,7 +32204,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `12007` · `action` · Workflow `shared`
 
-Đã có: góc dốc, chiều cao bậc, khoảng bám sàn, lực đẩy.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Configure Character. Thao tác native: ConfigureCharacter. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -31945,7 +32238,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `12008` · `action_result` · Workflow `shared`
 
-Đã có: chụp Grounded/State/Entity/Point/Normal/Velocity từ một lần chạy.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Character Ground Check. Thao tác native: CharacterGroundCheck. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -31984,7 +32277,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `13001` · `pure` · Workflow `3d`
 
-Liệt kê animation trong asset.
+Đọc Animation Clips theo Entity. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -32013,7 +32306,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `13002` · `action` · Workflow `3d`
 
-Phát animation.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Play Animation. Thao tác native: PlayAnimation. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -32136,7 +32429,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `13006` · `action` · Workflow `3d`
 
-Đổi tốc độ.
+Gán/cập nhật Animation Speed theo Entity, Speed. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -32167,7 +32460,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `13007` · `action` · Workflow `3d`
 
-Bật/tắt lặp.
+Gán/cập nhật Animation Loop theo Entity, Loop. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -32198,7 +32491,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `13008` · `action` · Workflow `3d`
 
-Nhảy đến thời điểm.
+Gán/cập nhật Animation Time theo Entity, Time. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -32258,7 +32551,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `13010` · `pure` · Workflow `3d`
 
-Lấy tiến trình.
+Đọc Animation Progress theo Entity. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -32375,7 +32668,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `13014` · `event` · Workflow `3d`
 
-Sự kiện kết thúc.
+Nhận sự kiện Animation Finished khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -32442,7 +32735,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `13016` · `event` · Workflow `3d`
 
-Nhận mốc sự kiện trong clip.
+Nhận sự kiện Animation Notify khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -32541,7 +32834,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `14001` · `action` · Workflow `shared`
 
-Gắn material.
+Gán/cập nhật Material theo Entity, Material. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -33080,7 +33373,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `14104` · `action` · Workflow `2d`
 
-Chọn frame sprite.
+Gán/cập nhật Sprite Frame theo Entity, Frame. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -33360,7 +33653,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `15001` · `action_result` · Workflow `shared`
 
-Tạo camera.
+Tạo Camera theo Name, Position. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -33422,7 +33715,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `15003` · `action` · Workflow `shared`
 
-Chọn camera hiện tại.
+Gán/cập nhật Active Camera theo Camera. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -33739,7 +34032,7 @@ Graph: `templates/games/isometric_snake_3d/graphs/gameplay.json` · Function: **
 
 ID `15013` · `action` · Workflow `shared`
 
-Theo dõi mục tiêu.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Camera Follow. Thao tác native: CameraFollow. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -33772,7 +34065,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `15014` · `pure` · Workflow `shared`
 
-Đã có: chiếu tọa độ thế giới lên viewport pixel (gốc trên-trái).
+Tính/đọc dữ liệu khi đầu ra được sử dụng: World To Screen. Thao tác native: WorldToScreen. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -33803,7 +34096,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `15015` · `pure` · Workflow `shared`
 
-Đã có: chuyển điểm màn hình (gốc trên-trái, depth chuẩn hóa 0..1) sang tọa độ thế giới.
+Tính/đọc dữ liệu khi đầu ra được sử dụng: Screen To World. Thao tác native: ScreenToWorld. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -33858,6 +34151,116 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 [Tài liệu hệ thống: camera.md](camera.md)
 
+<a id="node-15017"></a>
+
+### First Person Rig
+
+ID `15017` · `action` · Workflow `3d`
+
+Đặt mắt theo hướng của target, với góc yaw/pitch tính bằng độ và khoảng lệch theo trục thế giới. Damping bằng 0 để theo ngay.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Camera | `entity` | `"camera"` |
+| IN | Target | `entity` | `"player"` |
+| IN | World Offset | `vec3` | `[0, 1.5, 0]` |
+| IN | Yaw | `float` | `0` |
+| IN | Pitch | `float` | `0` |
+| IN | Damping | `float` | `8` |
+| IN | Collision Radius | `float` | `0.15` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **First Person Rig** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: camera.md](camera.md)
+
+<a id="node-15018"></a>
+
+### Third Person Rig
+
+ID `15018` · `action` · Workflow `3d`
+
+Theo sau hướng của target và rút ngắn tay đòn khi phép quét hình cầu gặp vật cản.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Camera | `entity` | `"camera"` |
+| IN | Target | `entity` | `"player"` |
+| IN | World Offset | `vec3` | `[0, 1.5, 0]` |
+| IN | Yaw | `float` | `0` |
+| IN | Pitch | `float` | `0` |
+| IN | Distance | `float` | `4` |
+| IN | Damping | `float` | `8` |
+| IN | Collision Radius | `float` | `0.15` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Third Person Rig** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: camera.md](camera.md)
+
+<a id="node-15019"></a>
+
+### Orbit Camera Rig
+
+ID `15019` · `action` · Workflow `3d`
+
+Quay quanh target theo yaw/pitch thế giới. Collision Radius giữ camera cách tường.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Camera | `entity` | `"camera"` |
+| IN | Target | `entity` | `"player"` |
+| IN | World Offset | `vec3` | `[0, 1.5, 0]` |
+| IN | Yaw | `float` | `0` |
+| IN | Pitch | `float` | `0` |
+| IN | Distance | `float` | `4` |
+| IN | Damping | `float` | `8` |
+| IN | Collision Radius | `float` | `0.15` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Orbit Camera Rig** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: camera.md](camera.md)
+
 ## 16. VFX & Environment
 
 ## 17. Audio & Music
@@ -33868,7 +34271,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `17001` · `action` · Workflow `shared`
 
-Phát âm thanh.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Play Sound. Thao tác native: PlaySound. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -34224,7 +34627,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `17013` · `action` · Workflow `shared`
 
-Âm lượng tổng.
+Gán/cập nhật Master Volume theo Volume. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -34324,7 +34727,7 @@ Graph: `templates/games/flappy_bird/graphs/gameplay.json` · Function: **Gamepla
 
 ID `18002` · `action` · Workflow `shared`
 
-Xóa widget.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Destroy Widget. Thao tác native: DestroyWidget. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -34812,7 +35215,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `18101` · `event` · Workflow `shared`
 
-Bắt sự kiện nhấn.
+Nhận sự kiện Button Click khớp cấu hình đầu vào và bắt đầu luồng Out. Dùng payload trong luồng phát ra từ sự kiện; xem tài liệu hệ thống để thiết lập đối tượng nhận.
 
 ### IO
 
@@ -34949,7 +35352,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `19002` · `action` · Workflow `shared`
 
-Đặt trạng thái AI.
+Gán/cập nhật AI State theo Entity, State. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -35039,7 +35442,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `19005` · `action_result` · Workflow `shared`
 
-Cập nhật hệ thống streaming.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Update World Streaming. Thao tác native: UpdateWorldStreaming. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -35065,6 +35468,136 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 [Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
 
+<a id="node-19006"></a>
+
+### Add Nav Agent
+
+ID `19006` · `action_result` · Workflow `3d`
+
+Đăng ký entity vào DetourCrowd trên navmesh đã bake. Agent cập nhật mỗi frame và tránh các agent khác. Gọi lại để đổi tốc độ.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Speed | `float` | `3` |
+| IN | Acceleration | `float` | `8` |
+| OUT | Out | `exec` | — |
+| OUT | Accepted | `bool` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Add Nav Agent** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
+
+<a id="node-19007"></a>
+
+### Nav Move To
+
+ID `19007` · `action_result` · Workflow `3d`
+
+Yêu cầu agent tìm đường trên navmesh tới Goal trong tọa độ thế giới. Accepted cho biết đã nhận đích.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Goal | `vec3` | `[0, 0, 0]` |
+| OUT | Out | `exec` | — |
+| OUT | Accepted | `bool` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Nav Move To** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
+
+<a id="node-19008"></a>
+
+### Nav Patrol
+
+ID `19008` · `action_result` · Workflow `3d`
+
+Đưa agent qua các waypoint rồi lặp lại. Mỗi waypoint phải gần một polygon đi được.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Points | `array<vec3>` | `[[0, 0, 0], [2, 0, 0]]` |
+| OUT | Out | `exec` | — |
+| OUT | Accepted | `bool` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Nav Patrol** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
+
+<a id="node-19009"></a>
+
+### Remove Nav Agent
+
+ID `19009` · `action` · Workflow `3d`
+
+Gỡ agent để trả quyền điều khiển transform cho graph.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Remove Nav Agent** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
+
 ## 20. Interaction & Combat
 
 <a id="node-20001"></a>
@@ -35073,7 +35606,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `20001` · `action_result` · Workflow `shared`
 
-Gây sát thương.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Apply Damage. Thao tác native: ApplyDamage. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -35136,7 +35669,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `20003` · `pure` · Workflow `shared`
 
-Kiểm tra còn sống.
+Kiểm tra điều kiện Alive theo Target. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -35154,6 +35687,173 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
 4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
 5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
+
+<a id="node-20004"></a>
+
+### Nearest Interactable
+
+ID `20004` · `pure` · Workflow `shared`
+
+Trả entity đang hoạt động gần nhất có tag trong tầm. Bật Line of Sight để loại mục tiêu bị vật cản che.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Entity | `entity` | `"player"` |
+| IN | Tag | `string` | `"interactable"` |
+| IN | Range | `float` | `2` |
+| IN | Line of Sight | `bool` | `true` |
+| OUT | Value | `entity` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Nearest Interactable** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
+
+<a id="node-20005"></a>
+
+### Sensor Occupants
+
+ID `20005` · `pure` · Workflow `shared`
+
+Trả các body chạm hình cầu quanh sensor, có thể lọc theo tag và collision mask.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Sensor | `entity` | `"sensor"` |
+| IN | Radius | `float` | `2` |
+| IN | Tag | `string` | `""` |
+| IN | Mask | `int` | `4294967295` |
+| OUT | Value | `array<entity>` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Sensor Occupants** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
+
+<a id="node-20006"></a>
+
+### Collect Pickup
+
+ID `20006` · `action_result` · Workflow `shared`
+
+Nhặt item trong tầm vào inventory. Khi nhận thành công, pickup chuyển sang inactive để tránh nhặt hai lần.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Pickup | `entity` | `"pickup"` |
+| IN | Item | `string` | `"coin"` |
+| IN | Count | `int` | `1` |
+| IN | Range | `float` | `2` |
+| OUT | Out | `exec` | — |
+| OUT | Value | `bool` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Collect Pickup** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
+
+<a id="node-20007"></a>
+
+### Set Door Open
+
+ID `20007` · `action` · Workflow `shared`
+
+Đặt góc cửa quanh trục Y local so với Closed Rotation. Gọi lại cùng trạng thái vẫn cho cùng góc.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Door | `entity` | `"door"` |
+| IN | Closed Rotation | `vec3` | `[0, 0, 0]` |
+| IN | Angle | `float` | `90` |
+| IN | Open | `bool` | `true` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Set Door Open** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: feature-pipeline.md](feature-pipeline.md)
+
+<a id="node-20008"></a>
+
+### Try Cooldown
+
+ID `20008` · `action_result` · Workflow `shared`
+
+Trả true và bắt đầu hồi chiêu khi kỹ năng của entity đã sẵn sàng.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Name | `string` | `"use"` |
+| IN | Seconds | `float` | `1` |
+| OUT | Out | `exec` | — |
+| OUT | Value | `bool` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Try Cooldown** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
 
 ### Đọc thêm
 
@@ -35295,7 +35995,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `21005` · `action_result` · Workflow `shared`
 
-Kích hoạt nhiệm vụ.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Start Quest. Thao tác native: StartQuest. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -35601,7 +36301,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `23002` · `action_result` · Workflow `shared`
 
-Tạo vị trí lưu.
+Tạo Save Slot theo Slot. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -35633,7 +36333,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `23003` · `action_result` · Workflow `shared`
 
-Xóa bản lưu.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Delete Save Slot. Thao tác native: DeleteSaveSlot. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -35697,7 +36397,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `23005` · `action_result` · Workflow `shared`
 
-Liệt kê bản lưu.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: List Save Slots. Thao tác native: ListSaveSlots. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -35727,7 +36427,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `23006` · `action_result` · Workflow `shared`
 
-Ghi giá trị.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Save Variable. Thao tác native: SaveVariable. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -35760,7 +36460,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `23007` · `action_result` · Workflow `shared`
 
-Đọc giá trị.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Load Variable. Thao tác native: LoadVariable. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -35926,7 +36626,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `23012` · `action_result` · Workflow `shared`
 
-Đọc phiên bản dữ liệu.
+Đọc Save Version theo Slot. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
 
 ### IO
 
@@ -35958,7 +36658,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `23013` · `action_result` · Workflow `shared`
 
-Kiểm tra tính hợp lệ.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Validate Save Data. Thao tác native: ValidateSaveData. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -36044,7 +36744,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `23016` · `action_result` · Workflow `shared`
 
-Lưu trạng thái trò chơi.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Save Game. Thao tác native: SaveGame. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -36076,7 +36776,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `23017` · `action_result` · Workflow `shared`
 
-Nạp trạng thái.
+Thực hiện thao tác khi In chạy và cung cấp kết quả trong luồng Out: Load Game. Thao tác native: LoadGame. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -36124,6 +36824,69 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 2. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
 3. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
 4. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: persistence.md](persistence.md)
+
+<a id="node-23019"></a>
+
+### Mark Checkpoint
+
+ID `23019` · `action` · Workflow `shared`
+
+Lưu vị trí thế giới của marker vào biến riêng của entity để hồi sinh.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Marker | `entity` | `"checkpoint"` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Mark Checkpoint** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: persistence.md](persistence.md)
+
+<a id="node-23020"></a>
+
+### Return to Checkpoint
+
+ID `23020` · `action_result` · Workflow `shared`
+
+Đưa entity đến checkpoint đã lưu và xóa vận tốc nếu entity là rigid body động.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| OUT | Out | `exec` | — |
+| OUT | Value | `bool` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Return to Checkpoint** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
 
 ### Đọc thêm
 
@@ -36259,7 +37022,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `26001` · `action` · Workflow `shared`
 
-Thoát game.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Quit Application. Thao tác native: QuitApplication. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -36289,7 +37052,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `27001` · `action` · Workflow `shared`
 
-Ghi thông tin.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Print Log. Thao tác native: Print. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 
@@ -36319,7 +37082,7 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 ID `27002` · `action` · Workflow `shared`
 
-Kiểm tra điều kiện bắt buộc.
+Thực hiện thao tác khi In chạy, sau đó phát Out: Assert. Thao tác native: Assert. Các cổng và kiểu dữ liệu chính xác được liệt kê bên dưới; xem tài liệu hệ thống liên quan để thiết lập tài nguyên.
 
 ### IO
 

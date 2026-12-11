@@ -37,7 +37,7 @@ def test_select_all_value_types_and_both_conditions(native):
         t=spec.outputs[0].type
         element=t[t.index('<')+1:-1] if '<' in t else t
         chosen=[values[element]] if t.startswith(('array<','set<')) else {'op':values[element]} if t.startswith('map<') else values[t]
-        setter=next(s for s in b.registry.nodes.values() if s.variable_access=='write' and s.variable_type==t)
+        setter=next(s for s in b.registry.nodes.values() if s.variable_access=='write' and s.variable_type==t and not s.variable_scope)
         for condition in (False,True):
             nid=f'select_{spec.id}_{int(condition)}'; name=nid+'_result'
             b.add(nid,spec.name,Condition=condition,**{'True':chosen,'False':spec.data_inputs[2].default})

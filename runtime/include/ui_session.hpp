@@ -50,6 +50,8 @@ public:
     bool alive(const UiEvent&) const;
     void clear_input();
     nlohmann::json snapshot() const;
+    nlohmann::json pick(float x,float y) const;
+    void preserve_controls(const UiSession& running);
     nlohmann::json checkpoint() const;
     // Apply only to a candidate session with matching, newly loaded templates.
     // The owning runtime swaps the candidate after all validation succeeds.

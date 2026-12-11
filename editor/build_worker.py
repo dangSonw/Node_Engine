@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 from .core.registry import ROOT
+from .core.toolchain import find_tool
 from .core.compiler import compile_graph
 from .core.projects import compile_project
 from .core.codegen import export, generate_adapters
@@ -15,42 +16,6 @@ from .core.document import write_text_if_changed
 from .core.runtime_build import fingerprint, record
 from .core.assets import model_dependencies
 from .core.scene import asset_path
-
-
-def find_tool(name):
-    bundled = {"cmake": "cmake-*/bin/cmake.exe", "ninja": "ninja.exe", "clang++": "llvm-mingw-*/bin/clang++.exe"}
-    if os.name == "nt" and name in bundled:
-        installed = sorted((ROOT / "toolchains").glob(bundled[name]))
-        if installed:
-            return installed[-1]
-    path = shutil.which(name)
-    if name == 'cmake' and os.name == 'nt':
-        # A moved Python/uv installation can leave a discoverable launcher that
-        # can no longer start CMake. The shared runtime cache records its binary.
-        cache = ROOT/'build/CMakeCache.txt'
-        candidates = [path, Path.home()/'.local/bin/cmake.exe']
-        if cache.is_file():
-            candidates.extend(line.partition('=')[2] for line in cache.read_text('utf-8').splitlines()
-                              if line.startswith('CMAKE_COMMAND:INTERNAL='))
-        for candidate in dict.fromkeys(candidates):
-            if candidate and Path(candidate).is_file() and Path(candidate).name.lower()=='cmake.exe':
-                try:
-                    probe=subprocess.run([str(candidate),'--version'],capture_output=True,timeout=5)
-                    if probe.returncode==0 and probe.stdout.startswith(b'cmake version'):
-                        return Path(candidate)
-                except (OSError,subprocess.TimeoutExpired):
-                    continue
-        raise RuntimeError('Cannot launch CMake. Check the installed CMake executable and PATH.')
-    if path:
-        return Path(path)
-    local = Path.home() / ".local/bin" / (name + (".exe" if os.name == "nt" else ""))
-    if local.exists():
-        return local
-    if name == "clang++" and os.name == "nt":
-        candidates = sorted((Path.home() / "AppData/Local/Programs").glob("llvm-mingw-*/bin/clang++.exe"))
-        if candidates:
-            return candidates[-1]
-    raise RuntimeError(f"Required build tool is missing: {name}")
 
 
 def stage_assets(project_root,destination,scene=None,*,fresh=False):
