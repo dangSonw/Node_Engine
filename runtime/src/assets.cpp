@@ -440,7 +440,33 @@ MeshData LoadGltf(const std::filesystem::path& path) {
                 check(index<vertices.size(),"Mesh index out of bounds"); local_indices.push_back(index);
             });
             const glm::vec3 light=glm::normalize(glm::vec3(.3f,.8f,.5f));
-            for(size_t i=0;i<local_indices.size();i+=3) {
+            // Rigid meshes retain their glTF smoothing groups and shared vertices.
+            // Animation currently deforms triangle lists and recomputes their face normals.
+            const auto* normals=primitive.findAttribute("NORMAL");
+            bool indexed=false;
+            if(!mesh.animation && normals!=primitive.attributes.end()) {
+                const auto& a=asset.accessors.at(normals->accessorIndex);
+                check(a.count==vertices.size() && a.type==fastgltf::AccessorType::Vec3,"Invalid NORMAL accessor");
+                glm::mat3 basis;
+                for(int col=0;col<3;++col) for(int row=0;row<3;++row) basis[col][row]=transform[col][row];
+                if(std::abs(glm::determinant(basis))>1e-12f && vertices.size()<=index_limit-mesh.vertices.size()) {
+                    const auto normal_matrix=glm::transpose(glm::inverse(basis));
+                    fastgltf::iterateAccessorWithIndex<glm::vec3>(asset,a,[&](auto normal,size_t i) {
+                        auto n=normal_matrix*normal;
+                        const float len=glm::length(n);
+                        check(std::isfinite(len),"Invalid mesh normal");
+                        n=len>1e-12f?n/len:glm::vec3(0,1,0);
+                        auto& v=vertices[i]; v.nx=n.x; v.ny=n.y; v.nz=n.z;
+                        v.shade=.35f+.65f*std::max(0.f,glm::dot(n,light));
+                    });
+                    const auto offset=uint32_t(mesh.vertices.size());
+                    mesh.vertices.insert(mesh.vertices.end(),vertices.begin(),vertices.end());
+                    for(auto index:local_indices) mesh.indices.push_back(offset+index);
+                    indexed=true;
+                }
+            }
+            if(!indexed) check(local_indices.size()<=index_limit-mesh.vertices.size(),"Mesh vertex budget exceeded");
+            if(!indexed) for(size_t i=0;i<local_indices.size();i+=3) {
                 auto a=vertices[local_indices[i]],b=vertices[local_indices[i+1]],c=vertices[local_indices[i+2]];
                 auto normal=glm::cross(glm::vec3(b.x-a.x,b.y-a.y,b.z-a.z),glm::vec3(c.x-a.x,c.y-a.y,c.z-a.z));
                 // shortcut: fixed face lighting; replace when dynamic light/PBR nodes are implemented.

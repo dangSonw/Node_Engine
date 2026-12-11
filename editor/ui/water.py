@@ -46,7 +46,7 @@ class WaterDialog(QDialog):
     def result_scene(self):
         scene=deepcopy(self.window.scene)
         current=scene.get('features',{}).get('3d',{}).get('water',{})
-        settings={k:v.value() for k,v in self.fields.items()}
+        settings={**current,**{k:v.value() for k,v in self.fields.items()}}
         settings.update(mode=self.mode.currentText(),seed=self.seed.value(),bodies=[
             self.bodies.item(i).data(Qt.UserRole) for i in range(self.bodies.count()) if self.bodies.item(i).checkState()==Qt.Checked])
         model,_=terrain_mesh(0,settings['extent'],0,64,'Meadow')

@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $shaderRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'runtime/shaders'
 & $Dxc -spirv '-fspv-target-env=vulkan1.2' '-fspv-extension=SPV_KHR_ray_query' -T cs_6_5 -E main -Fo (Join-Path $shaderRoot 'RayQuery.comp.spv') (Join-Path $shaderRoot 'RayQuery.comp.hlsl')
 if ($LASTEXITCODE -ne 0) { throw 'Ray query compilation failed' }
-foreach ($shader in @('MinDepth','Reflection','Post','EffectVolume')) {
+foreach ($shader in @('Atmosphere','MinDepth','Reflection','Post','EffectVolume')) {
     & $Dxc -spirv '-fspv-target-env=vulkan1.0' -T ps_6_0 -E main -Fo (Join-Path $shaderRoot "$shader.frag.spv") (Join-Path $shaderRoot "$shader.frag.hlsl")
     if ($LASTEXITCODE -ne 0) { throw "$shader compilation failed" }
 }

@@ -22,6 +22,7 @@ void SetCameraSize(Ctx&,EntityRef,double);
 void SetCameraClip(Ctx&,EntityRef,double near_clip,double far_clip);
 void CameraLookAt(Ctx&,EntityRef,Vec3 target,Vec3 up);
 void CameraFollow(Ctx&,EntityRef,EntityRef target,Vec3 offset,double rate);
+std::optional<std::pair<glm::dmat4,glm::dmat4>> CameraMatrices(const Ctx&,EntityRef,double aspect);
 std::optional<std::pair<glm::mat4,glm::mat4>> GameCameraMatrices(const Ctx&,double aspect);
 Vec2 WorldToScreen(const Ctx&,EntityRef camera,Vec3 world,Vec2 viewport);
 Vec3 ScreenToWorld(const Ctx&,EntityRef camera,Vec2 screen,double depth,Vec2 viewport);

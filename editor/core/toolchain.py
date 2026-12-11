@@ -39,7 +39,8 @@ def find_tool(name):
             continue
         if name=='cmake':
             try:
-                probe=subprocess.run([str(candidate),'--version'],capture_output=True,timeout=5)
+                probe=subprocess.run([str(candidate),'--version'],capture_output=True,timeout=5,
+                                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             except (OSError,subprocess.TimeoutExpired):
                 continue
             if probe.returncode or not probe.stdout.startswith(b'cmake version'):

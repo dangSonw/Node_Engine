@@ -5,10 +5,11 @@
 
 namespace rt {
 namespace {
-constexpr int side=512;
+
 void check(bool ok) { if(!ok) throw std::runtime_error(SDL_GetError()); }
 }
-ShadowMap::ShadowMap(SDL_GPUDevice* device):gpu(device) {
+ShadowMap::ShadowMap(SDL_GPUDevice* device,int resolution):gpu(device),side(resolution) {
+    if(side!=256 && side!=512 && side!=1024) throw std::runtime_error("Unsupported shadow resolution");
     SDL_GPUTextureCreateInfo texture{};
     texture.type=SDL_GPU_TEXTURETYPE_2D; texture.format=SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     texture.usage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -36,7 +37,13 @@ ShadowMap::~ShadowMap() {
     if(sampler) SDL_ReleaseGPUSampler(gpu,sampler);
 }
 void ShadowMap::render(Display& display,SDL_GPUCommandBuffer* cmd,const std::vector<RenderEntity>& entities,
-                       glm::mat4 view,glm::mat4 projection,glm::vec3 direction,float range,ShadowUniforms& data) {
+                       glm::mat4 view,glm::mat4 projection,glm::vec3 direction,float range,ShadowUniforms& data,double time,int refresh_hz) {
+    if(refresh_hz>0 && time>cache_time && time-cache_time<1./refresh_hz && view==cache_view &&
+       projection==cache_projection && direction==cache_light && range==cache_range && data.splits.w==cached.splits.w) {
+        std::copy_n(cached.matrices,3,data.matrices);
+        data.splits=cached.splits; data.view_depth=cached.view_depth; data.settings.y=cached.settings.y;
+        return;
+    }
     const auto inv=glm::inverse(view);
     const auto unproject=glm::inverse(projection);
     auto plane=[&](float x,float y,float z) {
@@ -72,23 +79,34 @@ void ShadowMap::render(Display& display,SDL_GPUCommandBuffer* cmd,const std::vec
         auto light=glm::lookAtRH(center+direction*(radius+range),center,axis);
         auto ortho=glm::orthoRH_ZO(-radius,radius,-radius,radius,.01f,2*(radius+range));
         data.matrices[c]=ortho*light;
+        // Anchor the cascade to shadow texels to keep still objects stable during a camera pan.
+        const auto origin=glm::vec2(data.matrices[c][3])*float(side)*.5f;
+        const auto offset=(glm::round(origin)-origin)*(2.f/side);
+        data.matrices[c][3].x+=offset.x;
+        data.matrices[c][3].y+=offset.y;
         SDL_GPUViewport viewport{float(c*side),0,float(side),float(side),0,1};
         SDL_Rect scissor{c*side,0,side,side};
         SDL_SetGPUViewport(pass,&viewport); SDL_SetGPUScissor(pass,&scissor);
         for(const auto& entity:entities) {
             if(entity.sprite || (entity.material && entity.material->alpha_mode=="blend")) continue;
             const auto& mesh=*display.meshes.at(entity.mesh);
+            if(mesh.outside_view(data.matrices[c]*entity.matrix,mesh.wind_padding(entity.wind.x))) continue;
             auto* deformation=mesh.animation?display.deformations.at({entity.id,entity.mesh}).get():nullptr;
             SDL_GPUBufferBinding vb{deformation?deformation->vertex:mesh.vertex,0}, ib{mesh.index,0};
             SDL_BindGPUVertexBuffers(pass,0,&vb,1); SDL_BindGPUIndexBuffer(pass,&ib,SDL_GPU_INDEXELEMENTSIZE_32BIT);
-            auto matrix=data.matrices[c]*entity.matrix;
+            struct {glm::mat4 m; glm::vec4 origin,wind;} matrix{
+                data.matrices[c]*entity.matrix,entity.matrix[3],{entity.wind,0,0}};
             SDL_PushGPUVertexUniformData(cmd,0,&matrix,sizeof(matrix));
             for(const auto& part:deformation?deformation->parts:mesh.parts)
-                if(entity.material || mesh.materials[part.material].alpha_mode!=2)
-                    SDL_DrawGPUIndexedPrimitives(pass,part.count,1,part.first,0,0);
+                if(entity.material || mesh.materials[part.material].alpha_mode!=2) {
+                    uint64_t calls=0;
+                    display.shadow_triangles+=part.submit(pass,matrix.m,mesh.wind_padding(entity.wind.x),1,calls);
+                }
         }
-        start=end;
+        start=data.splits.w>0?glm::mix(c==0?near_z:data.splits[c-1],end,.9f):end;
     }
     SDL_EndGPURenderPass(pass);
+    cache_time=time; cache_view=view; cache_projection=projection; cache_light=direction; cache_range=range;
+    cached=data;
 }
 }

@@ -66,6 +66,8 @@ class SolidToolsDialog(MeshDialog):
             if operation == 'Fit box collider':
                 proxy = box_proxy(geometry, item.get('rigid_body'))
                 after = set_entity_property(scene, eid, 'rigid_body', proxy)
+                from editor.core.landscape import mesh_signature
+                entity(after,eid)['collider_source']=mesh_signature(root,item['mesh'])
                 return after, eid, f'Fit one box to {triangles:,} triangles'
             asset, reduced = simplified_asset(root, geometry, percent)
             after = set_entity_property(scene, eid, 'mesh', asset)

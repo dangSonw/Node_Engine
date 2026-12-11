@@ -1,3 +1,4 @@
+#include "Wind.hlsli"
 #include "Water.hlsli"
 cbuffer Transform : register(b0, space1) {
     float4x4 viewProjection;
@@ -35,12 +36,15 @@ Output main(Input input, uint instance : SV_InstanceID) {
         input.Normal=normalize(cross(dz,dx));
         crest=wave.w;
     }
+    input.Position=bendPlant(input.Position,mul(model,float4(0,0,0,1)).xyz,waveFlags.yz);
     float4 world = mul(model, float4(input.Position, 1));
     output.Position = mul(viewProjection, world);
     output.Color = input.Color;
     output.UV = water ? input.UV : input.UV * uvTransform.xy + uvTransform.zw;
     output.Shade = water ? crest : input.Shade;
     output.WorldPosition = world.xyz;
-    output.WorldNormal = normalize(mul(model, float4(input.Normal, 0)).xyz);
+    float3 x=mul(model,float4(1,0,0,0)).xyz, y=mul(model,float4(0,1,0,0)).xyz, z=mul(model,float4(0,0,1,0)).xyz;
+    float3 cofactor=cross(y,z)*input.Normal.x + cross(z,x)*input.Normal.y + cross(x,y)*input.Normal.z;
+    output.WorldNormal=normalize(dot(x,cross(y,z))<0 ? -cofactor : cofactor);
     return output;
 }

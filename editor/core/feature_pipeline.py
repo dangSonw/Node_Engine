@@ -11,6 +11,8 @@ import math
 import time
 
 
+ATMOSPHERES = ("Dawn","Day","Sunset","Night","Fantasy","Dark fantasy","Mystic")
+
 POST_CONTROLS = {
     'exposure': ('Exposure (EV)', -10, 10, 0),
     'bloom': ('Bloom strength', 0, 4, .2),
@@ -544,6 +546,41 @@ def validate_feature_document(document):
             _relative_path(path, "Runtime texture path")
 
     three_d = sections.get("3d", {})
+    if "lod" in three_d:
+        lod=three_d["lod"]
+        if not isinstance(lod,dict) or not isinstance(lod.get("models"),dict) or not 0<=_finite(lod.get("radius",25),"Model LOD radius")<=10000:
+            raise ValueError("Invalid distance-based model detail")
+        pixels=lod.get("screen_pixels",{})
+        if (not isinstance(pixels,dict) or not pixels.keys()<=lod["models"].keys() or
+                any(not 0<_finite(n,"LOD pixel threshold")<=16384 for n in pixels.values()) or
+                not .25<=_finite(lod.get("pixel_bias",1),"LOD threshold multiplier")<=3 or
+                type(lod.get("front_to_back",False)) is not bool or type(lod.get("enhance_near",False)) is not bool):
+            raise ValueError("Invalid screen-space model detail")
+        for near,far in lod["models"].items():
+            _relative_path(near,"High-detail model")
+            _relative_path(far,"Low-detail model")
+    if "atmosphere" in three_d:
+        air=three_d["atmosphere"]
+        if not isinstance(air,dict) or air.get("preset","Dawn") not in ATMOSPHERES:
+            raise ValueError("Unknown sky preset")
+        if not 0 <= _finite(air.get("fog",1),"Fog density") <= 8:
+            raise ValueError("Fog density must be between 0 and 8")
+        cycle=_finite(air.get("cycle_seconds",0),"Day length")
+        if cycle and not 1 <= cycle <= 86400:
+            raise ValueError("Day length must be zero or between 1 and 86400 seconds")
+    if "presentation" in three_d:
+        opts=three_d["presentation"]
+        if (not isinstance(opts,dict) or type(opts.get("fps",60)) is not int or not 1<=opts.get("fps",60)<=240
+                or type(opts.get("vsync",True)) is not bool or type(opts.get("play_settings",False)) is not bool):
+            raise ValueError("Invalid game presentation settings")
+    if "wind" in three_d:
+        wind = three_d["wind"]
+        if not isinstance(wind, dict):
+            raise ValueError("Wind requires a tag, strength and speed")
+        _text(wind.get("tag", "wind"), "Wind entity tag", 128)
+        for key, default, limit in (("strength", .08, 2), ("speed", 2.4, 100)):
+            if not 0 <= _finite(wind.get(key, default), key) <= limit:
+                raise ValueError(f"Wind {key} must be between 0 and {limit}")
     if "post_process" in three_d:
         post = three_d["post_process"]
         if not isinstance(post, dict):
@@ -593,6 +630,10 @@ def validate_feature_document(document):
                 raise ValueError(f"Effect {name}: invalid {key}")
     if "reflections" in three_d:
         reflection=three_d["reflections"]
+        if (not isinstance(reflection,dict) or reflection.get("mirror_divisor",2) not in (1,2,4)
+                or type(reflection.get("water_fresnel",False)) is not bool
+                or type(reflection.get("refresh_hz",0)) is not int or not 0<=reflection.get("refresh_hz",0)<=240):
+            raise ValueError("Invalid reflection quality")
         if not isinstance(reflection,dict):
             raise ValueError("Reflection settings must be an object")
         _text(reflection.get("entity"),"Reflective entity")
@@ -607,6 +648,8 @@ def validate_feature_document(document):
         if not isinstance(water,dict) or water.get("mode") not in ("Gerstner","FFT"):
             raise ValueError("Invalid water wave model")
         _text(water.get("entity"),"Water surface entity")
+        if not 0<=_finite(water.get("bed_depth_range",0),"Baked water depth range")<=1000:
+            raise ValueError("Invalid baked water depth range")
         for key,minimum,maximum in (("period",.3,100),("extent",.5,250),("amplitude",0,10),("speed",0,8),("foam",0,2),("draft",.01,5)):
             if not minimum <= _finite(water.get(key),key) <= maximum:
                 raise ValueError(f"Water {key} outside its supported range")
@@ -618,6 +661,9 @@ def validate_feature_document(document):
         settings = three_d["shadows"]
         if not isinstance(settings,dict) or type(settings.get("debug",0)) is not int or settings.get("debug",0) not in range(3):
             raise ValueError("Invalid shadow debugger mode")
+        if (settings.get("resolution",512) not in (256,512,1024) or type(settings.get("soft_filter",False)) is not bool
+                or type(settings.get("refresh_hz",0)) is not int or not 0<=settings.get("refresh_hz",0)<=240):
+            raise ValueError("Invalid cascade quality")
         if not .5 <= _finite(settings.get("distance",40),"Shadow distance") <= 2000 or not 0 <= _finite(settings.get("bias",.0006),"Shadow bias") <= .1:
             raise ValueError("Shadow distance or bias out of range")
     lights = three_d.get("lights", [])

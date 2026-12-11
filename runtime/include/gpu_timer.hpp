@@ -11,6 +11,7 @@ class GpuTimer {
 public:
     explicit GpuTimer(SDL_GPUDevice*);
     ~GpuTimer();
+    void collect();
     bool begin(SDL_GPUCommandBuffer*);
     void mark(SDL_GPUCommandBuffer*,unsigned index);
     void submit(SDL_GPUCommandBuffer*);

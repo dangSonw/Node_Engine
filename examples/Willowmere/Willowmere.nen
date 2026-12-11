@@ -1,0 +1,71 @@
+{
+  "assets": [
+    "assets/models/lake-basin.glb",
+    "assets/models/alpine-ridges.glb",
+    "assets/models/water-surface.glb",
+    "assets/models/spruce-1.glb",
+    "assets/models/spruce-2.glb",
+    "assets/models/spruce-3.glb",
+    "assets/models/birch-1.glb",
+    "assets/models/birch-2.glb",
+    "assets/models/granite-1.glb",
+    "assets/models/granite-2.glb",
+    "assets/models/granite-3.glb",
+    "assets/models/lupine.glb",
+    "assets/models/lupine-patch.glb",
+    "assets/models/daisy.glb",
+    "assets/models/daisy-patch.glb",
+    "assets/models/buttercup.glb",
+    "assets/models/buttercup-patch.glb",
+    "assets/models/cattail.glb",
+    "assets/models/cattail-patch.glb",
+    "assets/models/grass.glb",
+    "assets/models/grass-patch.glb",
+    "assets/models/lily-colonies.glb",
+    "assets/models/lily-blossom.glb",
+    "assets/lighting/sunrise.png",
+    "assets/models/spruce-close-1.glb",
+    "assets/models/spruce-close-2.glb",
+    "assets/models/spruce-close-3.glb",
+    "assets/models/spruce-far-1.glb",
+    "assets/models/spruce-far-2.glb",
+    "assets/models/spruce-far-3.glb",
+    "assets/models/lupine-patch-far.glb",
+    "assets/models/daisy-patch-far.glb",
+    "assets/models/buttercup-patch-far.glb",
+    "assets/models/cattail-patch-far.glb",
+    "assets/models/grass-patch-far.glb",
+    "assets/models/boulder-scan.glb",
+    "assets/models/alpine-ridges-far.glb"
+  ],
+  "editor": {
+    "node_workflow": "all"
+  },
+  "engine": {
+    "created_with": "1.5.0",
+    "last_saved_with": "1.7.0",
+    "minimum_version": "1.7.0"
+  },
+  "entry_scene": "main",
+  "format": "NodeEngine.Project",
+  "format_version": 1,
+  "game_window": {
+    "height": 720,
+    "icon": "",
+    "menu": true,
+    "mode": "Windowed",
+    "title": "Willowmere",
+    "width": 1280
+  },
+  "name": "Willowmere",
+  "project_id": "fc50c7ec-8636-4d8d-afd9-5de402efb3cc",
+  "scenes": [
+    {
+      "graph": "graphs/gameplay.json",
+      "id": "main",
+      "name": "Lakeshore",
+      "scene": "scenes/main.json"
+    }
+  ],
+  "version": 2
+}

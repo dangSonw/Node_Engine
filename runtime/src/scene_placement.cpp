@@ -45,6 +45,8 @@ std::optional<Display::Hit> Display::intersect(Ctx& ctx,Vec3 start,Vec3 directio
         ray_query=std::make_unique<VulkanRayQuery>(SDL_GetStringProperty(props,SDL_PROP_GPU_DEVICE_NAME_STRING,""));
     }
     auto entities=RenderEntities(ctx);
+    if(!isolated.empty())
+        std::erase_if(entities,[&](const auto& e){return !isolated.contains(e.id);});
     if(ray_query->available()) {
         std::vector<RayInstance> instances;
         for(const auto& e:entities) {
@@ -95,6 +97,42 @@ std::optional<Display::Hit> Display::intersect(Ctx& ctx,Vec3 start,Vec3 directio
         }
     }
     return hit;
+}
+
+Vec3 Display::orbit_back() const {
+    if(flat_view) return {0,0,1};
+    const auto y=glm::radians(yaw), p=glm::radians(pitch);
+    return {std::sin(y)*std::cos(p),std::sin(p),std::cos(y)*std::cos(p)};
+}
+
+Vec3 Display::navigation_anchor(Ctx& ctx,double x,double y) const {
+    const Vec3 back=orbit_back(), right=glm::normalize(glm::cross(Vec3(0,1,0),back));
+    const Vec3 up=glm::cross(back,right);
+    const double half=distance*std::tan(glm::radians(22.5));
+    const Vec3 offset=half*((2*x-1)*width/std::max(1u,height)*right+(1-2*y)*up);
+    const Vec3 eye=target+back*distance;
+    const Vec3 start=flat_view?eye+offset+back*(distance*30+100):eye;
+    const Vec3 ray=flat_view?-back:glm::normalize(offset-back*distance);
+    if(auto hit=intersect(ctx,start,ray)) return hit->point;
+    return target+offset;
+}
+
+void Display::pan(double dx,double dy,double depth) {
+    const Vec3 back=orbit_back(), right=glm::normalize(glm::cross(Vec3(0,1,0),back));
+    const double span=2*std::tan(glm::radians(22.5))*(flat_view?distance:depth);
+    target+=span*(-dx*width/std::max(1u,height)*right+dy*glm::cross(back,right));
+    auto_frame=false;
+}
+
+void Display::zoom(Ctx& ctx,double x,double y,double steps,bool anchor) {
+    const double next=std::clamp(distance*std::pow(.9,steps),.1,1.e6);
+    if(anchor) {
+        Vec3 shift=navigation_anchor(ctx,x,y)-target;
+        if(flat_view) shift.z=0;
+        target+=shift*(1-next/distance);
+    }
+    distance=next;
+    auto_frame=false;
 }
 
 Json Display::placement(Ctx& ctx,EntityRef entity,bool align,std::optional<glm::dvec2> screen) const {

@@ -78,6 +78,22 @@ struct App {
     std::filesystem::path root, save_root;
     bool running=false, started=false, quit=false;
     uint64_t previous=0, rendered=0, limit=0;
+    bool redraw=true;
+    unsigned edit_fps=30, play_fps=60, sample_frames=0;
+    uint64_t last_render=0, last_sample=0;
+    double render_ms=0;
+    void report_metrics(uint64_t now) {
+        if(!channel || now-last_sample<500000000) return;
+        const double fps=sample_frames*1e9/double(now-last_sample);
+        rt::Json metrics={{"event","metrics"},{"frame",ctx.frame},{"frame_ms",render_ms},{"render_fps",fps},
+            {"entities",rt::EntityCount(ctx)},{"scene_draws",display->draws},{"scene_triangles",display->triangles},
+            {"frustum_culled",display->culled},{"lod_swaps",display->lod_swaps},
+            {"shadow_triangles",display->shadow_triangles},{"mirror_triangles",display->mirror_triangles},{"scene_width",display->scene_width},{"scene_height",display->scene_height}};
+        if(display->gpu_timer) display->gpu_timer->collect();
+        if(display->gpu_timer && display->gpu_timer->result) metrics["gpu_pass_ms"]=*display->gpu_timer->result;
+        event(std::move(metrics));
+        sample_frames=0; last_sample=now;
+    }
     size_t log_offset=0;
     std::string output, capture, audio_capture;
     std::vector<rt::InputEvent> pending_input;
@@ -87,8 +103,50 @@ struct App {
     bool replay_enabled=false;
     bool cursor_released=false;
     bool muted=false, editing=false, inspect_hud=false;
-    bool game_menu=false;
+    int select_button=SDL_BUTTON_LEFT, orbit_button=SDL_BUTTON_RIGHT, pan_button=SDL_BUTTON_MIDDLE;
+    bool invert_x=true, invert_y=true, cursor_zoom=true, reverse_wheel=false;
+    SDL_Keymod zoom_modifier=SDL_KMOD_CTRL;
+    bool dragging_zoom=false;
+    glm::dvec2 zoom_pointer{};
+    double pan_depth=5;
+    std::optional<glm::dvec2> pan_pointer;
+    bool game_menu=false, flat_preference=false;
     std::optional<glm::dvec2> pending_pick;
+    bool supports_settings=false, preferred_vsync=true, current_vsync=true;
+    bool settings_open() const { return display->play_settings && display->play_settings->open; }
+    bool audio_muted() const { return display->play_settings ? display->play_settings->muted : muted; }
+    void set_vsync(bool requested) {
+        if(requested==current_vsync) return;
+        auto mode=SDL_GPU_PRESENTMODE_VSYNC;
+        if(!requested) {
+            for(auto alternative:{SDL_GPU_PRESENTMODE_IMMEDIATE,SDL_GPU_PRESENTMODE_MAILBOX})
+                if(SDL_WindowSupportsGPUPresentMode(display->gpu,display->window,alternative)) { mode=alternative; break; }
+        }
+        if(!SDL_SetGPUSwapchainParameters(display->gpu,display->window,SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR,mode))
+            throw std::runtime_error(SDL_GetError());
+        current_vsync=mode==SDL_GPU_PRESENTMODE_VSYNC;
+    }
+    void reset_play_settings() {
+        display->play_settings.reset();
+        set_vsync(preferred_vsync);
+        const auto& features=rt::FeatureMetadata(ctx);
+        supports_settings=features.contains("3d") && features.at("3d").value("presentation",rt::Json::object()).value("play_settings",false);
+    }
+    void toggle_settings() {
+        auto& panel=display->play_settings;
+        if(!panel) {
+            panel=std::make_unique<rt::PlaySettings>(display->gpu,display->window,rt::FeatureMetadata(ctx).at("3d"),
+                                                     play_fps,current_vsync,display->render_scale,muted);
+        } else {
+            panel->open=!panel->open;
+            panel->close_requested=false;
+        }
+        neutral_input();
+        pending_input.clear();
+        rt::ClearUiInput(ctx);
+        sync_cursor();
+        redraw=true;
+    }
     void pick(double x,double y) {
         if(inspect_hud) {
             auto hit=rt::PickWidget(ctx,x,y);
@@ -97,7 +155,9 @@ struct App {
         if(!display->pick_camera_valid) return;
         const auto [origin,ray]=display->screen_ray(x,y);
         const auto hit=display->intersect(ctx,origin,ray);
-        event({{"event","entity_picked"},{"entity",hit?hit->id:""},{"x",x},{"y",y}});
+        rt::Json picked={{"event","entity_picked"},{"entity",hit?hit->id:""},{"x",x},{"y",y}};
+        if(hit) {picked["point"]=rt::vec_json(hit->point); picked["normal"]=rt::vec_json(hit->normal);}
+        event(picked);
     }
     void configure_window(const rt::Json& options) {
         auto* window=display->window;
@@ -127,7 +187,7 @@ struct App {
         quit=choice==2;
         rt::ClearInput(ctx); rt::ClearUiInput(ctx); pending_input.clear();
         previous=SDL_GetTicksNS();
-        rt::PauseAudioOutput(ctx,muted || !running);
+        rt::PauseAudioOutput(ctx,audio_muted() || !running);
         sync_cursor();
     }
     ~App() { release_cursor(); ctx.ui.reset(); ctx.audio.reset(); }
@@ -152,7 +212,7 @@ struct App {
         if(display && display->window) { SDL_SetWindowRelativeMouseMode(display->window,false); SDL_ShowCursor(); }
     }
     void sync_cursor() {
-        const bool active=running && !replay_enabled && !ui_replay_enabled && !cursor_released && input_focus();
+        const bool active=running && !settings_open() && !replay_enabled && !ui_replay_enabled && !cursor_released && input_focus();
         const bool locked=active && ctx.input.cursor_locked;
         const bool visible=!locked && (!active || !mouse_inside() || ctx.input.cursor_visible);
         auto fail=[&](const char* operation) {
@@ -255,6 +315,7 @@ struct App {
         auto prepared=display->prepare_upload(next_meshes);
         rt::SuspendUiPlatform(ctx); display->commit_upload(std::move(prepared));
         ctx=std::move(next); log_offset=0; running=false; started=false;
+        reset_play_settings();
         rt::ActivateUiPlatform(ctx);
         cursor_released=false; release_cursor();
         pending_input.clear();
@@ -279,8 +340,9 @@ struct App {
         std::optional<std::map<std::string,std::shared_ptr<rt::GpuMesh>>> prepared;
         if(rt::ProcessSceneChange(ctx,[&](const rt::Ctx& next) {prepared=display->prepare_upload(scene_meshes(next));},
             [&] {display->commit_upload(std::move(*prepared));},display->ui_renderer.get(),display->window)) {
+            reset_play_settings();
             pending_input.clear(); if(!replay_enabled) neutral_input();
-            rt::PauseAudioOutput(ctx,muted || !running);
+            rt::PauseAudioOutput(ctx,audio_muted() || !running);
             event({{"event","scene_changed"},{"scene",ctx.scene_name}});
             loaded(); display->update_ui(ctx); rt::DrainUiEvents(ctx);
         }
@@ -294,10 +356,11 @@ struct App {
             else display->validate_checkpoint_resources(next);
         },display->ui_renderer.get(),display->window,[&] {if(prepared) display->commit_upload(std::move(*prepared));})) {
             pending_input.clear();
+            reset_play_settings();
             // Physical buttons belong to this session, not the saved keyboard state.
             // Replay keeps the checkpoint state for exact deterministic continuation.
             if(!replay_enabled) neutral_input();
-            rt::PauseAudioOutput(ctx,muted || !running);
+            rt::PauseAudioOutput(ctx,audio_muted() || !running);
             event({{"event","scene_restored"},{"scene",ctx.scene_name}});
         }
         rt::DrainEvents(ctx);
@@ -320,7 +383,7 @@ struct App {
             process_scene_change();
             process_game_persistence();
         }
-        rt::PauseAudioOutput(ctx,muted);
+        rt::PauseAudioOutput(ctx,audio_muted());
         running=true; previous=SDL_GetTicksNS(); state();
         sync_cursor();
     }
@@ -395,7 +458,18 @@ struct App {
     void command(const rt::Json& m) {
         ctx.current_node.clear();
         auto cmd=m.at("command").get<std::string>();
-        if(cmd=="debug_config") configure_debugger(m);
+        redraw=true;
+        if(cmd=="render_preferences") {
+            edit_fps=std::clamp(m.value("editor_fps",30),1,240);
+            play_fps=std::clamp(m.value("play_fps",60),1,240);
+            preferred_vsync=m.value("vsync",true);
+            set_vsync(preferred_vsync);
+            if(display->play_settings) {
+                display->play_settings->fps=play_fps;
+                display->play_settings->vsync=current_vsync;
+            }
+        }
+        else if(cmd=="debug_config") configure_debugger(m);
         else if(cmd=="debug_history") {
             auto report=debugger.snapshot(ctx); report["event"]="debug_history"; event(std::move(report));
         }
@@ -407,11 +481,15 @@ struct App {
         }
         else if(cmd=="mute") {
             muted=m.at("enabled").get<bool>();
-            rt::PauseAudioOutput(ctx,muted || !running);
+            if(display->play_settings) display->play_settings->muted=muted;
+            rt::PauseAudioOutput(ctx,audio_muted() || !running);
         }
         else if(cmd=="edit_view") {
             editing=m.at("enabled").get<bool>();
+            display->flat_view=editing && flat_preference;
+            if(editing && settings_open()) toggle_settings();
             inspect_hud=editing && m.value("hud",false);
+            if(!editing) display->isolated.clear();
             if(!editing && display->gizmo) {
                 display->gizmo->cancel(ctx);
                 display->gizmo.reset();
@@ -426,7 +504,7 @@ struct App {
         }
         else if(cmd=="scene_gizmo") {
             if(editing && !running) {
-                if(!display->gizmo && (m.value("grid",false) || m.value("tool",std::string("Select"))!="Select"))
+                if(!display->gizmo)
                     display->gizmo=std::make_unique<rt::SceneGizmo>(display->gpu,display->window);
                 if(display->gizmo) display->gizmo->configure(ctx,m);
             }
@@ -455,17 +533,62 @@ struct App {
             result["request"]=m.at("id");
             event(result);
         }
-        else if(cmd=="render_scale") display->render_scale=std::clamp(m.at("scale").get<double>(),.25,1.);
+        else if(cmd=="render_scale") {
+            display->render_scale=std::clamp(m.at("scale").get<double>(),.25,1.);
+            if(display->play_settings) display->play_settings->scale=float(display->render_scale);
+        }
         else if(cmd=="profile_gpu") {
             if(m.at("enabled").get<bool>()) {
                 if(!display->gpu_timer) display->gpu_timer=std::make_unique<rt::GpuTimer>(display->gpu);
             } else display->gpu_timer.reset();
         }
+        else if(cmd=="camera_thumbnail" && editing) {
+            rt::EntityRef id{m.at("entity").get<std::string>()};
+            if(!rt::HasCamera(ctx,id)) throw std::runtime_error("Select a camera to preview");
+            const auto path=m.at("path").get<std::string>();
+            display->thumbnail_aspect=std::clamp(m.value("aspect",16./9),.1,10.);
+            display->render(ctx,id,std::filesystem::u8path(path));
+            event({{"event","camera_thumbnail"},{"entity",id.id},{"path",path}});
+        }
+        else if(cmd=="editor_camera_pose" && editing) {
+            event({{"event","editor_camera_pose"},{"target",rt::vec_json(display->target)},{"distance",display->distance},
+                   {"yaw",display->yaw},{"pitch",display->pitch},{"flat",display->flat_view},{"pan_depth",pan_depth}});
+        }
+        else if(cmd=="align_camera" && editing) {
+            rt::EntityRef id{m.at("entity").get<std::string>()};
+            if(!rt::HasCamera(ctx,id)) throw std::runtime_error("Select a camera to align");
+            const auto parent=rt::GetParent(ctx,id);
+            auto eye=display->target+display->orbit_back()*display->distance;
+            const auto previous=rt::GetPosition(ctx,id),angles=rt::GetRotation(ctx,id);
+            if(!parent.id.empty()) eye=rt::Vec3(glm::inverse(rt::GetWorldMatrix(ctx,parent))*glm::dvec4(eye,1));
+            rt::SetPosition(ctx,id,rt::finite(eye));
+            try {rt::CameraLookAt(ctx,id,display->target,{0,1,0});}
+            catch(...) {rt::SetPosition(ctx,id,previous); throw;}
+            event({{"event","camera_aligned"},{"entity",id.id},{"position",rt::vec_json(eye)},
+                   {"rotation",rt::vec_json(rt::GetRotation(ctx,id))}});
+            rt::SetPosition(ctx,id,previous); rt::SetRotation(ctx,id,angles);
+        }
+        else if(cmd=="isolate_selection" && editing) {
+            display->isolated=m.at("entities").get<std::set<std::string>>();
+        }
+        else if(cmd=="viewport_navigation") {
+            const int s=m.value("select",1),o=m.value("orbit",3),p=m.value("pan",2);
+            if(std::min({s,o,p})<1 || std::max({s,o,p})>5 || s==o || o==p || s==p)
+                throw std::runtime_error("Viewport mouse bindings must be distinct buttons");
+            select_button=s; orbit_button=o; pan_button=p;
+            int modifier=m.value("zoom_modifier",2);
+            zoom_modifier=modifier==2?SDL_KMOD_CTRL:modifier==3?SDL_KMOD_SHIFT:modifier==4?SDL_KMOD_ALT:SDL_KMOD_NONE;
+            pan_pointer.reset();
+            invert_x=m.value("invert_x",true); invert_y=m.value("invert_y",true);
+            cursor_zoom=m.value("cursor_zoom",true); reverse_wheel=m.value("reverse_wheel",false);
+            flat_preference=m.value("flat",false);
+            display->flat_view=editing && flat_preference;
+        }
         else if(cmd=="focus_entity") {
             display->game_camera=false;
             display->frame_scene(ctx,m.at("entity").get<std::string>());
         }
-        else if(cmd=="pause") { rt::PauseAudioOutput(ctx,true); running=false; release_cursor(); rt::ClearInput(ctx); rt::ClearUiInput(ctx); pending_input.clear(); state(); }
+        else if(cmd=="pause") { if(settings_open()) toggle_settings(); rt::PauseAudioOutput(ctx,true); running=false; release_cursor(); rt::ClearInput(ctx); rt::ClearUiInput(ctx); pending_input.clear(); state(); }
         else if(cmd=="release_input") {
             cursor_released=true; release_cursor();
             // Foreign-window focus changes do not always reach SDL as focus events.
@@ -494,7 +617,15 @@ struct App {
 #else
             if(m.at("ir").at("version")!=1) throw std::runtime_error("Unsupported IR");
             const auto& replacement=m.at("ir");
-            reset(&replacement); state();
+            const bool keep_view=editing && !display->needs_initial_frame;
+            const auto pivot=display->target;
+            const auto distance=display->distance;
+            reset(&replacement);
+            if(keep_view) {
+                display->target=pivot; display->distance=distance;
+                display->auto_frame=false; display->needs_initial_frame=false;
+            }
+            state();
 #endif
         } else if(cmd=="set_property") {
             rt::EntityRef entity{m.at("entity").get<std::string>()};
@@ -598,9 +729,14 @@ SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
         app->event({{"event","window_handle"},{"handle",reinterpret_cast<uintptr_t>(hwnd)}});
 #endif
         app->reset();
+        if(!app->channel) {
+            const auto presentation=rt::FeatureMetadata(app->ctx).value("3d",rt::Json::object()).value("presentation",rt::Json::object());
+            if(!presentation.empty())
+                app->command({{"command","render_preferences"},{"play_fps",presentation.value("fps",60)},{"vsync",presentation.value("vsync",true)}});
+        }
         if(!app->audio_capture.empty()) rt::BeginAudioCapture(app->ctx,std::filesystem::u8path(app->audio_capture));
         if(!app->channel) app->start(); else app->state();
-        app->previous=SDL_GetTicksNS();
+        app->last_sample=app->previous=SDL_GetTicksNS();
         return SDL_APP_CONTINUE;
     } catch(const std::exception& e) { return report_app_failure(e); }
 }
@@ -612,11 +748,19 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
             a.quit=true; a.release_cursor(); return SDL_APP_CONTINUE;
         }
         if(a.quit || a.ctx.quit_requested) return SDL_APP_CONTINUE;
-        if(a.display->gizmo && a.display->gizmo->active()) a.display->gizmo->input(*event);
-        if(a.gamepads) {
-            a.gamepads->sync(a.running && !a.cursor_released && a.input_focus(),a.pending_input);
-            a.gamepads->event(*event,a.running,a.pending_input);
+        if((event->type>=SDL_EVENT_WINDOW_FIRST && event->type<=SDL_EVENT_WINDOW_LAST) ||
+           (event->type>=SDL_EVENT_KEY_DOWN && event->type<=SDL_EVENT_KEY_UP) ||
+           (event->type>=SDL_EVENT_MOUSE_MOTION && event->type<=SDL_EVENT_MOUSE_WHEEL))
+            a.redraw=true;
+        if(a.display->gizmo && a.display->gizmo->active()) {
+            auto mapped=*event;
+            if(mapped.type==SDL_EVENT_MOUSE_BUTTON_DOWN || mapped.type==SDL_EVENT_MOUSE_BUTTON_UP) {
+                if(mapped.button.button==a.select_button) mapped.button.button=SDL_BUTTON_LEFT;
+                else if(mapped.button.button==SDL_BUTTON_LEFT) mapped.button.button=a.select_button;
+            }
+            a.display->gizmo->input(mapped);
         }
+
         if(a.game_menu && event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat &&
            event->key.key==SDLK_F10 && !a.replay_enabled && !a.ui_replay_enabled) {
             a.show_game_menu();
@@ -631,9 +775,24 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
             SDL_RaiseWindow(a.display->window);
 #endif
         }
+        if(a.running && a.supports_settings && !a.replay_enabled && !a.ui_replay_enabled) {
+            const bool key=event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP;
+            if(key && (event->key.key==SDLK_TAB || (event->key.key==SDLK_ESCAPE && a.settings_open()))) {
+                if(event->type==SDL_EVENT_KEY_DOWN && !event->key.repeat) a.toggle_settings();
+                return SDL_APP_CONTINUE;
+            }
+            if(a.settings_open()) {
+                a.display->play_settings->input(*event);
+                return SDL_APP_CONTINUE;
+            }
+        }
+        if(a.gamepads) {
+            a.gamepads->sync(a.running && !a.cursor_released && a.input_focus(),a.pending_input);
+            a.gamepads->event(*event,a.running,a.pending_input);
+        }
         if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN) { a.cursor_released=false; a.sync_cursor(); }
         if(a.editing && !a.running && a.channel && event->type==SDL_EVENT_MOUSE_BUTTON_DOWN &&
-           event->button.button==SDL_BUTTON_LEFT) {
+           event->button.button==a.select_button) {
             int w=1,h=1; SDL_GetWindowSize(a.display->window,&w,&h);
             const double x=event->button.x/std::max(1,w),y=event->button.y/std::max(1,h);
             if(a.display->gizmo && a.display->gizmo->active()) a.pending_pick=glm::dvec2(x,y);
@@ -647,7 +806,8 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
             a.event({{"event","release_focus"}});
             return SDL_APP_CONTINUE;
         }
-        if(event->type==SDL_EVENT_WINDOW_FOCUS_LOST) { a.release_cursor(); rt::ClearUiInput(a.ctx); }
+        if(event->type==SDL_EVENT_MOUSE_BUTTON_UP && event->button.button==a.pan_button) a.pan_pointer.reset();
+        if(event->type==SDL_EVENT_WINDOW_FOCUS_LOST) { a.pan_pointer.reset(); a.release_cursor(); rt::ClearUiInput(a.ctx); }
         const bool relative=SDL_GetWindowRelativeMouseMode(a.display->window);
         const bool pointer=event->type==SDL_EVENT_MOUSE_MOTION || event->type==SDL_EVENT_MOUSE_WHEEL ||
             event->type==SDL_EVENT_MOUSE_BUTTON_DOWN || event->type==SDL_EVENT_MOUSE_BUTTON_UP;
@@ -685,13 +845,40 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
             }
             if(a.pending_input.size()>100000) throw std::runtime_error("Input event queue exceeded 100000 events");
         }
-        if(ui_propagate && !a.replay_enabled && !a.display->uses_game_camera(a.ctx) && event->type==SDL_EVENT_MOUSE_MOTION && (event->motion.state&SDL_BUTTON_RMASK)) {
-            a.display->yaw+=event->motion.xrel*.3;
-            a.display->pitch=std::clamp(a.display->pitch+event->motion.yrel*.3,-85.0,85.0);
-        }
-        if(ui_propagate && !a.replay_enabled && !a.display->uses_game_camera(a.ctx) && event->type==SDL_EVENT_MOUSE_WHEEL) {
-            a.display->distance=std::max(.1,a.display->distance*std::pow(.9,event->wheel.y));
-            a.display->auto_frame=false;
+        if(ui_propagate && !a.replay_enabled && !a.display->uses_game_camera(a.ctx)) {
+            auto& view=*a.display;
+            const bool editor=a.editing && !a.running;
+            int w=1,h=1;
+            SDL_GetWindowSize(view.window,&w,&h);
+            w=std::max(w,1); h=std::max(h,1);
+            if(editor && event->type==SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button==a.pan_button) {
+                const auto anchor=view.navigation_anchor(a.ctx,event->button.x/w,event->button.y/h);
+                a.pan_pointer=glm::dvec2(event->button.x/w,event->button.y/h);
+                a.zoom_pointer=*a.pan_pointer;
+                a.dragging_zoom=(SDL_GetModState()&a.zoom_modifier)!=0;
+                a.pan_depth=std::max(.01,view.distance-glm::dot(anchor-view.target,view.orbit_back()));
+            }
+            if(event->type==SDL_EVENT_MOUSE_MOTION) {
+                const auto& m=event->motion;
+                if(editor && a.pan_pointer && (m.state&SDL_BUTTON_MASK(a.pan_button))) {
+                    glm::dvec2 position{m.x/w,m.y/h};
+                    auto delta=position-*a.pan_pointer;
+                    if(a.dragging_zoom)
+                        view.zoom(a.ctx,a.zoom_pointer.x,a.zoom_pointer.y,-delta.y*20,a.cursor_zoom);
+                    else view.pan(delta.x,delta.y,a.pan_depth);
+                    a.pan_pointer=position;
+                }
+                else if(!view.flat_view && (m.state&SDL_BUTTON_MASK(editor?a.orbit_button:SDL_BUTTON_RIGHT))) {
+                    view.yaw+=m.xrel*(editor && a.invert_x?-.3:.3);
+                    view.pitch=std::clamp(view.pitch+m.yrel*(editor && a.invert_y?-.3:.3),-85.,85.);
+                }
+            }
+            if(event->type==SDL_EVENT_MOUSE_WHEEL) {
+                const auto& scroll=event->wheel;
+                double steps=scroll.y*(scroll.direction==SDL_MOUSEWHEEL_FLIPPED?-1:1);
+                view.zoom(a.ctx,scroll.mouse_x/w,scroll.mouse_y/h,editor && a.reverse_wheel?-steps:steps,
+                          editor && a.cursor_zoom);
+            }
         }
         return SDL_APP_CONTINUE;
     } catch(const std::exception& e) { return report_app_failure(e); }
@@ -709,11 +896,19 @@ SDL_AppResult SDL_AppIterate(void* state) {
         }
         if(a.quit || a.ctx.quit_requested) return a.finish();
         uint64_t now=SDL_GetTicksNS();
+        const bool waiting_for_input=a.channel && !a.running && !a.redraw;
+        if(!a.limit && (waiting_for_input || now-a.last_render<1000000000ULL/(a.running?(a.display->play_settings?unsigned(a.display->play_settings->fps):a.play_fps):a.edit_fps))) {
+            a.report_metrics(now);
+            SDL_Delay(waiting_for_input?8:1);
+            return SDL_APP_CONTINUE;
+        }
+        a.last_render=now;
+        a.redraw=false;
         const double elapsed=a.limit ? 1.0/60 : double(now-a.previous)/1e9;
         a.previous=now;
         if(a.running) {
             try {
-                if(a.gamepads) a.gamepads->sync(!a.cursor_released && a.input_focus(),a.pending_input);
+                if(a.gamepads && !a.settings_open()) a.gamepads->sync(!a.cursor_released && a.input_focus(),a.pending_input);
                 a.sync_cursor(); a.update(elapsed);
             }
             catch(const std::exception& e) {
@@ -724,7 +919,17 @@ SDL_AppResult SDL_AppIterate(void* state) {
         }
         if(a.ctx.quit_requested || (a.limit && a.rendered+1>=a.limit)) return a.finish();
         while(a.log_offset<a.ctx.logs.size()) a.event({{"event","log"},{"message",a.ctx.logs[a.log_offset++]}});
-        a.display->render(a.ctx); ++a.rendered;
+        a.display->render(a.ctx); ++a.rendered; ++a.sample_frames;
+        if(auto& panel=a.display->play_settings;panel && panel->open) {
+            if(panel->presentation_changed) {
+                a.set_vsync(panel->vsync);
+                panel->vsync=a.current_vsync;
+                rt::PauseAudioOutput(a.ctx,a.audio_muted() || !a.running);
+                panel->presentation_changed=false;
+            }
+            if(panel->close_requested) a.toggle_settings();
+        }
+        a.render_ms=double(SDL_GetTicksNS()-now)/1e6;
         if(a.pending_pick) {
             if(a.editing && (!a.display->gizmo || !a.display->gizmo->over))
                 a.pick(a.pending_pick->x,a.pending_pick->y);
@@ -744,13 +949,7 @@ SDL_AppResult SDL_AppIterate(void* state) {
                      {"width",a.display->width},{"height",a.display->height}});
             a.display->completed_capture.clear();
         }
-        if(a.channel && a.rendered%15==0) {
-            rt::Json metrics={{"event","metrics"},{"frame",a.ctx.frame},{"frame_ms",elapsed*1000},{"entities",rt::EntityCount(a.ctx)},
-                     {"scene_draws",a.display->draws},{"scene_triangles",a.display->triangles},
-                     {"scene_width",a.display->scene_width},{"scene_height",a.display->scene_height}};
-            if(a.display->gpu_timer && a.display->gpu_timer->result) metrics["gpu_pass_ms"]=*a.display->gpu_timer->result;
-            a.event(std::move(metrics));
-        }
+        a.report_metrics(SDL_GetTicksNS());
         return SDL_APP_CONTINUE;
     } catch(const std::exception& e) { return report_app_failure(e); }
     catch(const rt::DebugInterrupt& interrupt) {

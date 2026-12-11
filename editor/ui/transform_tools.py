@@ -40,6 +40,8 @@ class TransformTools:
             return
         config=dict(entity=window.selected_entity_id() or '',tool=self.tool.currentText(),
                     local=self.local.isChecked(),grid=self.grid.isChecked(),snap=self.snap.isChecked(),step=self.step)
+        if hasattr(window,'landscape') and window.editing_scene:
+            config.update(window.landscape.overlays())
         if config!=self.last:
             window.runtime.send('scene_gizmo',**config)
             self.last=config

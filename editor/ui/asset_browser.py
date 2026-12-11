@@ -73,9 +73,15 @@ class AssetInspector(QDialog):
         self.details=QLabel('Reading project assets…'); self.details.setWordWrap(True)
         self.details.setTextFormat(Qt.PlainText); self.details.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.image=QLabel(); self.image.setAlignment(Qt.AlignCenter)
-        self.preview=QPushButton('Orbit model in browser'); self.preview.clicked.connect(self.open_model)
+        self.preview=QPushButton('Orbit model in Inspector'); self.preview.clicked.connect(self.open_model)
         self.preview.hide()
+        self.instances=QComboBox()
+        self.instances.setAccessibleName('Instances in current scene')
+        self.instances.activated.connect(self.goto_instance)
+        self.viewer=None
         side=QWidget(); info=QVBoxLayout(side); info.addWidget(self.image); info.addWidget(self.details); info.addStretch(); info.addWidget(self.preview)
+        info.addWidget(self.instances)
+        self.side_layout=info
         panes=QSplitter(); panes.addWidget(self.table); panes.addWidget(side); panes.setSizes([610,300]); layout.addWidget(panes,1)
         budgets=QHBoxLayout(); layout.addLayout(budgets)
         for label,key,minimum,maximum,default in ASSET_BUDGETS:
@@ -118,6 +124,11 @@ class AssetInspector(QDialog):
         if not self.table.currentItem(): self.details.setText('No matching assets.'); self.preview.hide(); self.image.clear()
 
     def inspect(self,item,*_):
+        if self.viewer is not None:
+            self.viewer.deleteLater()
+            self.viewer=None
+        self.instances.clear()
+        self.instances.hide()
         if item is None: return
         path=item.text(0); self.selected=path; record=self.records[path]
         self.image.clear()
@@ -125,6 +136,10 @@ class AssetInspector(QDialog):
             reader=QImageReader(str(project_child(self.root,path)))
             reader.setScaledSize(reader.size().scaled(240,145,Qt.KeepAspectRatio))
             self.image.setPixmap(QPixmap.fromImage(reader.read()))
+        self.instances.addItem('Go to scene instance…',None)
+        for e in getattr(self.parent(),'scene',{}).get('entities',[]):
+            if e.get('mesh')==path: self.instances.addItem(e.get('name',e['id']),e['id'])
+        self.instances.setVisible(self.instances.count()>1)
         sections=[path]
         if record.problems: sections.append('Import problems\n'+'\n'.join(record.problems))
         if self.over_budget(record): sections.append('Exceeds the selected asset budget.')
@@ -133,15 +148,39 @@ class AssetInspector(QDialog):
         self.details.setText('\n\n'.join(sections))
         self.preview.setVisible(Path(path).suffix.lower() in ('.glb','.gltf') and not record.problems)
 
+    def goto_instance(self,index):
+        eid=self.instances.itemData(index)
+        if eid:
+            self.accept()
+            w=self.parent()
+            w.refresh_hierarchy(eid)
+            w.frame_selected_entity()
+
     def open_model(self):
         try:
-            open_model_preview(self.root,self.selected)
+            if self.viewer: return
+            self.viewer=model_widget(self.root,self.selected,self)
+            self.side_layout.insertWidget(0,self.viewer,1)
+            self.preview.hide()
         except (ValueError,OSError,TypeError) as error: self.details.setText(str(error))
 
 
-def open_model_preview(root,path):
+def model_widget(root,path,parent):
+    from PySide6.QtWebEngineWidgets import QWebEngineView
+    source=model_preview_file(root,path)
+    view=QWebEngineView(parent)
+    view.setMinimumHeight(170)
+    view.load(QUrl.fromLocalFile(str(source)))
+    return view
+
+
+def model_preview_file(root,path):
     key=sha256(path.encode()).hexdigest()[:16]
     markup=f'<rml><body><div ne-model="{escape(path,quote=True)}" style="height:100%;width:100%;"></div></body></rml>'
     target=project_child(root,'generated/asset-preview/'+key+'.html')
     write_text_if_changed(target,layout_html(markup,Path(path).name,root))
-    if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))): raise ValueError('Could not open the browser')
+    return target
+
+
+def open_model_preview(root,path):
+    if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(model_preview_file(root,path)))): raise ValueError('Could not open the browser')

@@ -399,6 +399,8 @@ class MainWindow(QMainWindow):
         scene_menu.addAction(self.action('Boolean Solids…', lambda: self.bake_mesh(True)))
         scene_menu.addAction(self.action('LOD and Collision Proxy…', lambda: self.bake_mesh(False)))
         scene_menu.addAction(self.action('Terrain and Scatter…',self.create_terrain))
+        from .landscape import LandscapeTools
+        self.landscape=LandscapeTools(self,scene_menu)
         scene_menu.addAction(self.action('Create Camera', self.create_camera))
         scene_menu.addAction(self.action('Choose Active Camera…', self.choose_camera))
         scene_menu.addAction(self.action("Duplicate Entity", self.duplicate_entity, "Ctrl+D", scope=self.hierarchy))
@@ -442,11 +444,17 @@ class MainWindow(QMainWindow):
         game_camera.setChecked(True)
         game_camera.setToolTip('Use the scene camera in preview. Uncheck to orbit freely.')
         view.addAction(game_camera)
+        self.flat_scene = view.addAction('2D scene view (XY)')
+        self.flat_scene.setCheckable(True)
+        self.flat_scene.toggled.connect(self.apply_mouse_preferences)
+        self.preview_options.addAction(self.flat_scene)
         for dock in self.docks.values():
             view.addAction(dock.toggleViewAction())
         view.addAction(self.action("Reset Layout", self.reset_layout))
         view.addAction(self.action("Save Workspace", self.save_layout))
         self.toolbar.addSeparator()
+        self.renderer_label = QLabel()
+        self.toolbar.addWidget(self.renderer_label)
         self.action("Play", self.play, "F5", True)
         self.action("Pause", self.pause, "F6", True)
         self.preview_options.addAction(self.action('Step One Frame',lambda:self.runtime.send('step'),'F7'))
@@ -580,6 +588,12 @@ class MainWindow(QMainWindow):
             tracked=[Path(path).resolve()]+[project_child(Path(path).resolve().parent,entry[field])
                      for entry in scene_entries(project) for field in ('graph','scene')]
             self.project_disk_bytes={file:file.read_bytes() for file in tracked}
+            self.landscape.isolate.setChecked(False)
+            self.landscape.mode=None
+            self.landscape.show_bounds=False
+            portable = bool(project.get('portable_app'))
+            self.renderer_label.setText('Portable App · WebView' if portable else 'Native game · SDL3 GPU')
+            self.flat_scene.setChecked(project.get('editor', {}).get('node_workflow') == '2d')
             workflow = project.get('editor', {}).get('node_workflow', 'all')
             self.node_workflow.blockSignals(True)
             self.node_workflow.setCurrentIndex(self.node_workflow.findData(workflow))
@@ -1133,6 +1147,13 @@ class MainWindow(QMainWindow):
         self.hierarchy.clear()
         root = QTreeWidgetItem([f"Scene: {self.scene_id}"])
         self.hierarchy.addTopLevelItem(root)
+        if self.project.get('portable_app'):
+            item = QTreeWidgetItem(root, ['Web content lives in Live App Designer'])
+            item.setToolTip(0, 'HTML, scripts and WebGL models belong to the app layout.')
+            link = QTreeWidgetItem(root)
+            designer = QPushButton('Open Live App Designer')
+            designer.clicked.connect(self.open_live_app)
+            self.hierarchy.setItemWidget(link, 0, designer)
         items = {}
         entities = {e['id']: e for e in self.scene.get('entities', [])}
         for entity in self.scene.get("entities", []):
@@ -1182,6 +1203,7 @@ class MainWindow(QMainWindow):
             tools.multiple(ids, entities)
             return
         eid = entity['id']
+        self.landscape.inspector(entity)
         tools.section('Entity')
         label = QLabel(eid)
         label.setWordWrap(True)
@@ -1402,7 +1424,7 @@ class MainWindow(QMainWindow):
         new = {e['id']:e for e in scene['entities']}
         try:
             transforms = {'position', 'rotation', 'scale'}
-            if (self.runtime_scene in (None,self.scene_id) and before['variables'] == scene['variables'] and before.get('prefab_assets', []) == scene.get('prefab_assets', []) and
+            if (self.runtime_scene in (None,self.scene_id) and before.get('features') == scene.get('features') and before['variables'] == scene['variables'] and before.get('prefab_assets', []) == scene.get('prefab_assets', []) and
                     before.get('input') == scene.get('input') and
                     before.get('material_assets', []) == scene.get('material_assets', []) and
                     before.get('sprite_assets', []) == scene.get('sprite_assets', []) and
@@ -1747,11 +1769,23 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as error:
             self.console.appendPlainText(str(error))
 
+    def apply_mouse_preferences(self, *_):
+        from .settings import mouse_preferences
+        if self.runtime.ready:
+            self.runtime.send('viewport_navigation', flat=self.flat_scene.isChecked(),
+                              **mouse_preferences(self.settings))
+
     def open_settings(self):
         from .settings import EditorSettings
         dialog = EditorSettings(self)
         dialog.exec()
         dialog.deleteLater()
+
+    def apply_render_preferences(self):
+        if self.runtime.ready:
+            self.runtime.send('render_preferences',editor_fps=self.settings.value('preview/editor_fps',30,type=int),
+                              play_fps=self.settings.value('preview/play_fps',30,type=int),
+                              vsync=self.settings.value('preview/vsync',True,type=bool))
 
     def apply_preview_preferences(self, scale, mute):
         self.scale_actions[scale].setChecked(True)
@@ -2138,7 +2172,7 @@ class MainWindow(QMainWindow):
         code_source = generate_node_code(ir) if ir is not None else ''
         code_hash = hashlib.sha256(code_source.encode('utf-8')).hexdigest() if 'rt::RegisterNodeCode(' in code_source else None
         shared = ROOT / 'build' / local.name
-        for candidate in ((local,) if code_hash else (local,shared)):
+        for candidate in ((local,) if code_hash else (shared,local)):
             if runtime_current(candidate,expected,node_code=code_hash):
                 return candidate
         return None
@@ -2200,6 +2234,8 @@ class MainWindow(QMainWindow):
         self.refresh_actions()
 
     def play(self):
+        self.landscape.isolate.setChecked(False)
+        self.landscape.mode=None
         if self.inspect_play:
             self.inspect_running_scene(False)
         if self.project.get('portable_app'):
@@ -2244,9 +2280,11 @@ class MainWindow(QMainWindow):
             self.console.appendPlainText(f"Preview failed: {error}")
 
     def runtime_connected(self):
+        self.apply_render_preferences()
         self.graph_debugger.sync()
         if self.profiler.isVisible():
             self.runtime.send('profile_gpu',enabled=True)
+        self.apply_mouse_preferences()
         self.runtime.send('edit_view',enabled=self.editing_scene)
         self.runtime.send('mute',enabled=self.preview_muted)
         self.runtime.send('render_scale',scale=self.preview_scale)
@@ -2291,7 +2329,7 @@ class MainWindow(QMainWindow):
             return
         if self.graph_debugger.handle(message):
             return
-        if self.placement.handle(message):
+        if self.landscape.handle(message) or self.placement.handle(message):
             return
         if self.reload_request and message.get('id') == self.reload_request[0]:
             if event == 'ack':
@@ -2337,6 +2375,7 @@ class MainWindow(QMainWindow):
         elif event == "metrics":
             if self.profiler.isVisible(): self.profiler.update_frame(message)
             parts=[f"Frame {message['frame']}",f"{message['frame_ms']:.1f} ms",f"{message['entities']} entities"]
+            if 'render_fps' in message: parts.insert(1,f"{message['render_fps']:.0f} FPS")
             if 'scene_draws' in message:
                 parts.extend([f"{message['scene_draws']} mesh draws",f"{message['scene_triangles']:,} triangles",
                               f"{message['scene_width']} × {message['scene_height']}"])
@@ -2358,6 +2397,8 @@ class MainWindow(QMainWindow):
         self.refresh_actions()
 
     def runtime_stopped(self, code):
+        self.landscape.mode=None
+        self.landscape.isolate.setChecked(False)
         if self.hud_editor:
             self.hud_editor.hide()
         self.inspect_play=False

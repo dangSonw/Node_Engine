@@ -17,12 +17,18 @@ struct ShadowUniforms {
 class ShadowMap {
     SDL_GPUDevice* gpu;
     SDL_GPUGraphicsPipeline* pipeline=nullptr;
+    double cache_time=-1;
+    glm::mat4 cache_view{1},cache_projection{1};
+    glm::vec3 cache_light{0};
+    float cache_range=0;
+    ShadowUniforms cached{};
 public:
     SDL_GPUTexture* atlas=nullptr;
     SDL_GPUSampler* sampler=nullptr;
-    explicit ShadowMap(SDL_GPUDevice*);
+    const int side;
+    ShadowMap(SDL_GPUDevice*,int resolution);
     ~ShadowMap();
     void render(Display&,SDL_GPUCommandBuffer*,const std::vector<RenderEntity>&,
-                glm::mat4 view,glm::mat4 projection,glm::vec3 direction,float range,ShadowUniforms&);
+                glm::mat4 view,glm::mat4 projection,glm::vec3 direction,float range,ShadowUniforms&,double time,int refresh_hz);
 };
 }

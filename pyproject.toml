@@ -1,6 +1,6 @@
 [project]
 name = "node-engine"
-version = "1.5.0"
+version = "1.7.0"
 description = "Python visual game editor with a shared native SDL3 runtime"
 requires-python = ">=3.11"
 dependencies = ["PySide6-Essentials>=6.8,<7", "NodeGraphQt>=0.6.43,<0.7", "Jinja2>=3.1,<4", "PyYAML>=6,<7", "setuptools>=75,<81",

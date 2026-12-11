@@ -551,6 +551,27 @@ std::shared_ptr<SceneWorld> CreateSceneWorld(const Json& scene,const Json& ident
         if(!value.is_object()) throw std::runtime_error("Scene feature section must be an object: "+name);
     }
     ValidateFeatureMetadata(result->features);
+    const auto three=result->features.value("3d",Json::object());
+    if(auto lod=three.find("lod");lod!=three.end()) {
+        const auto& models=lod->at("models");
+        const auto radius=lod->value("radius",25.);
+        if(!models.is_object() || models.size()>1024 || !(radius>=0 && radius<=10000))
+            throw std::runtime_error("Invalid model LOD settings");
+        const auto pixels=lod->value("screen_pixels",Json::object());
+        if(!pixels.is_object() || lod->value("pixel_bias",1.)<.25 || lod->value("pixel_bias",1.)>3.)
+            throw std::runtime_error("Invalid screen-space model detail");
+        for(const auto& [key,limit]:pixels.items())
+            if(!models.contains(key) || !limit.is_number() || !(limit>0 && limit<=16384))
+                throw std::runtime_error("Invalid LOD pixel threshold");
+        for(const auto& entry:models.items()) {
+            const auto path=entry.value().get<std::string>();
+            const auto relative=std::filesystem::u8path(path);
+            if(path.empty() || relative.has_root_path() || path.find('\\')!=std::string::npos ||
+               std::find(relative.begin(),relative.end(),"..")!=relative.end())
+                throw std::runtime_error("LOD model must be relative to project");
+            result->assets.insert(path);
+        }
+    }
     result->tilemaps=scene.value("tilemap_assets",Json::array());
     if(!result->tilemaps.is_array() || result->tilemaps.size()>256) throw std::runtime_error("At most 256 tilemap assets are allowed");
     for(const auto& tilemap:result->tilemaps) {
@@ -1236,7 +1257,7 @@ void CameraFollow(Ctx& c,EntityRef id,EntityRef target,Vec3 offset,double rate) 
     }
     SetPosition(c,id,position);
 }
-static std::optional<std::pair<glm::dmat4,glm::dmat4>> CameraMatrices(const Ctx& c,EntityRef id,double aspect) {
+std::optional<std::pair<glm::dmat4,glm::dmat4>> CameraMatrices(const Ctx& c,EntityRef id,double aspect) {
     if(!std::isfinite(aspect) || aspect<=0) throw std::runtime_error("Camera aspect must be positive");
     if(id.id.empty() || !HasCamera(c,id) || !IsEntityActive(c,id)) return std::nullopt;
     const auto camera=ReadCamera(c,id);

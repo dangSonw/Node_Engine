@@ -6,13 +6,13 @@ For a repeat or disconnected installation, you may place verified archives in a 
 
 ## Build from the tag
 
-1. Use the 1.5.0 source tree on Windows x64 with its matching native dependencies. For a published build, get the tag and `NodeEngine-1.5.0-native-deps.zip` from [GitHub Releases](https://github.com/dangSonw/Node_Engine/releases). Verify the archive against that release's `SHA256SUMS.txt`, then extract it at the repository root, preserving the `deps/` prefix.
+1. Use the 1.7.0 source tree on Windows x64 with its matching native dependencies. For a published build, get the tag and `NodeEngine-1.7.0-native-deps.zip` from [GitHub Releases](https://github.com/dangSonw/Node_Engine/releases). Verify the archive against that release's `SHA256SUMS.txt`, then extract it at the repository root, preserving the `deps/` prefix.
 2. Create `.venv` with CPython 3.13 x64 and install `requirements-lock.txt`. Install CMake 3.30 or newer, Ninja, LLVM-MinGW UCRT x64, and Inno Setup 7.1.1. See [dependency provenance](../../docs/dependencies.md) and [the Windows build workflow](../../tools/build.ps1).
 3. Build the shared native preview with `tools/build.ps1` or the equivalent CMake command on your toolchain. Ensure `build/runtime-build.json` matches the current sources. Use a fresh staging directory for each installer.
 4. Run the following from the repository root in PowerShell, with the compiler tools on PATH.
 
 ```powershell
-$release = Join-Path $PWD '.work\release-1.5.0'
+$release = Join-Path $PWD '.work\release-1.7.0'
 $stage = Join-Path $release 'stage'
 .\.venv\Scripts\python packaging/windows/stage.py $stage $release
 ISCC.exe "/DStage=$stage" "/DOutput=$release" packaging/windows/setup.iss

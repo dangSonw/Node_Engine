@@ -1,4 +1,4 @@
-# Third-party components in NodeEngine 1.5.0
+# Third-party components in NodeEngine 1.7.0
 
 The project-level MIT license covers original NodeEngine code, documentation and its node-link app mark. Third-party code, fonts, binaries and artwork retain their own copyright notices and terms. Keep the applicable notices with redistributed builds.
 
@@ -10,6 +10,7 @@ The project-level MIT license covers original NodeEngine code, documentation and
 | simdjson | Used by fastgltf. Apache License 2.0. [License copy](packaging/windows/licenses/simdjson.txt) |
 | Recast/Detour, Dear ImGui, ImGuizmo | Upstream source, license and revision are retained in their respective vendored directories under `deps/`. |
 | SDL_gpu_examples shader portions | Author and zlib notice in [runtime/shaders/LICENSE](runtime/shaders/LICENSE). |
+| Willowmere rocks and terrain | The scanned boulder and photographed ground textures are CC0 assets from Poly Haven. [Artists and source assets](examples/Willowmere/assets/CREDITS.md) |
 | Google model-viewer, Android Gradle wrapper | Bundled viewer and wrapper retain their respective Apache 2.0 notices. [Viewer](editor/assets/model-viewer/LICENSE) · [Wrapper](editor/assets/android-layout/LICENSE) |
 | CPython for Windows | Official embeddable CPython distribution. Its license and bundled component notices are in the installed `python/LICENSE.txt`. [CPython](https://www.python.org/downloads/windows/) |
 | Qt, PySide6 and Shiboken6 | Setup downloads the original wheels directly from PyPI and checks their pinned hashes. Qt binaries remain separate and replaceable. Consult the licenses in the wheels, including module-specific exceptions and third-party notices. [Qt licensing](https://doc.qt.io/qt-6/licensing.html) · [Qt source](https://download.qt.io/official_releases/qt/) · [Qt for Python source](https://download.qt.io/official_releases/QtForPython/) |

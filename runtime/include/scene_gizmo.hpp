@@ -1,29 +1,30 @@
 #pragma once
 #include "scene.hpp"
-#include <SDL3/SDL.h>
-struct ImGuiContext;
+#include "imgui_layer.hpp"
 namespace rt {
 struct Ctx;
-class SceneGizmo {
+class SceneGizmo : public ImGuiLayer {
 public:
     SceneGizmo(SDL_GPUDevice*,SDL_Window*);
-    ~SceneGizmo();
     void configure(Ctx&,const Json&);
-    void input(const SDL_Event&);
     void render(Ctx&,SDL_GPUCommandBuffer*,SDL_GPUTexture*,const glm::mat4&,const glm::mat4&);
     void cancel(Ctx&);
-    bool active() const { return grid || (tool!="Select" && !entity.id.empty()); }
+    bool active() const { return !cameras.empty() || !lines.empty() || grid || (tool!="Select" && !entity.id.empty()); }
     bool shows_grid() const { return grid; }
     float spacing() const { return float(step); }
     bool over=false;
     Json result;
 private:
-    SDL_GPUDevice* gpu;
-    ImGuiContext* imgui=nullptr;
     EntityRef entity;
     std::string tool="Select";
     double step=1;
     bool local=false, grid=false, snap=false, dragging=false;
+    std::vector<std::string> cameras;
+    Json lines=Json::array();
+    std::string wire_entity;
+    bool lens_drag=false;
+    double initial_fov=60, camera_aspect=0;
+    void overlays(Ctx&,const glm::mat4&,const glm::mat4&);
     Entity before;
 };
 }

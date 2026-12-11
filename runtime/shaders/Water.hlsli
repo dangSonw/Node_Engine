@@ -1,4 +1,7 @@
-cbuffer Water : register(b1,space1) {
+#ifndef WATER_SPACE
+#define WATER_SPACE space1
+#endif
+cbuffer Water : register(b1,WATER_SPACE) {
     float4 waterPeriod;
     float4 displacement[256];
 };

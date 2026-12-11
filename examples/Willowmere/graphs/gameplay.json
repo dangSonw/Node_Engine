@@ -1,0 +1,2506 @@
+{
+  "functions": [
+    {
+      "graph": {
+        "links": [
+          {
+            "from": [
+              "entry",
+              "Camera"
+            ],
+            "to": [
+              "orientation",
+              "Entity"
+            ]
+          },
+          {
+            "from": [
+              "yaw_axis",
+              "Value"
+            ],
+            "to": [
+              "yaw_rate",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "yaw_rate",
+              "Value"
+            ],
+            "to": [
+              "yaw_dt",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "dt",
+              "Value"
+            ],
+            "to": [
+              "yaw_dt",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "mouse",
+              "Value"
+            ],
+            "to": [
+              "yaw_mouse",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "yaw_mouse",
+              "Value"
+            ],
+            "to": [
+              "yaw_gain",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "yaw_gain",
+              "Value"
+            ],
+            "to": [
+              "yaw_drag",
+              "True"
+            ]
+          },
+          {
+            "from": [
+              "yaw_dt",
+              "Value"
+            ],
+            "to": [
+              "yaw_change",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "yaw_drag",
+              "Value"
+            ],
+            "to": [
+              "yaw_change",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "orientation",
+              "Value"
+            ],
+            "to": [
+              "yaw_initial",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "yaw_initial",
+              "Value"
+            ],
+            "to": [
+              "yaw_result",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "yaw_change",
+              "Value"
+            ],
+            "to": [
+              "yaw_result",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "pitch_axis",
+              "Value"
+            ],
+            "to": [
+              "pitch_rate",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "pitch_rate",
+              "Value"
+            ],
+            "to": [
+              "pitch_dt",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "dt",
+              "Value"
+            ],
+            "to": [
+              "pitch_dt",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "mouse",
+              "Value"
+            ],
+            "to": [
+              "pitch_mouse",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "pitch_mouse",
+              "Value"
+            ],
+            "to": [
+              "pitch_gain",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "pitch_gain",
+              "Value"
+            ],
+            "to": [
+              "pitch_drag",
+              "True"
+            ]
+          },
+          {
+            "from": [
+              "pitch_dt",
+              "Value"
+            ],
+            "to": [
+              "pitch_change",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "pitch_drag",
+              "Value"
+            ],
+            "to": [
+              "pitch_change",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "orientation",
+              "Value"
+            ],
+            "to": [
+              "pitch_initial",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "pitch_initial",
+              "Value"
+            ],
+            "to": [
+              "pitch_result",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "pitch_change",
+              "Value"
+            ],
+            "to": [
+              "pitch_result",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "pitch_result",
+              "Value"
+            ],
+            "to": [
+              "pitch_limit",
+              "Value"
+            ]
+          },
+          {
+            "from": [
+              "orientation",
+              "Value"
+            ],
+            "to": [
+              "roll",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "pitch_limit",
+              "Value"
+            ],
+            "to": [
+              "new_angles",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "yaw_result",
+              "Value"
+            ],
+            "to": [
+              "new_angles",
+              "Y"
+            ]
+          },
+          {
+            "from": [
+              "roll",
+              "Value"
+            ],
+            "to": [
+              "new_angles",
+              "Z"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "Out"
+            ],
+            "to": [
+              "turn",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "Camera"
+            ],
+            "to": [
+              "turn",
+              "Entity"
+            ]
+          },
+          {
+            "from": [
+              "new_angles",
+              "Value"
+            ],
+            "to": [
+              "turn",
+              "Value"
+            ]
+          },
+          {
+            "from": [
+              "strafe",
+              "Value"
+            ],
+            "to": [
+              "wish",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "walk",
+              "Value"
+            ],
+            "to": [
+              "wish",
+              "Z"
+            ]
+          },
+          {
+            "from": [
+              "wish",
+              "Value"
+            ],
+            "to": [
+              "speed_check",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "speed_check",
+              "Value"
+            ],
+            "to": [
+              "walking",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "turn",
+              "Out"
+            ],
+            "to": [
+              "if_walk",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "walking",
+              "Value"
+            ],
+            "to": [
+              "if_walk",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "wish",
+              "Value"
+            ],
+            "to": [
+              "normalise",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "orientation",
+              "Value"
+            ],
+            "to": [
+              "heading",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "heading",
+              "Value"
+            ],
+            "to": [
+              "yaw_only",
+              "Y"
+            ]
+          },
+          {
+            "from": [
+              "normalise",
+              "Value"
+            ],
+            "to": [
+              "world_dir",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "yaw_only",
+              "Value"
+            ],
+            "to": [
+              "world_dir",
+              "Rotation"
+            ]
+          },
+          {
+            "from": [
+              "dt",
+              "Value"
+            ],
+            "to": [
+              "stride",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "Speed"
+            ],
+            "to": [
+              "stride",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "world_dir",
+              "Value"
+            ],
+            "to": [
+              "world_step",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "stride",
+              "Value"
+            ],
+            "to": [
+              "world_step",
+              "Scale"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "Camera"
+            ],
+            "to": [
+              "current",
+              "Entity"
+            ]
+          },
+          {
+            "from": [
+              "current",
+              "Value"
+            ],
+            "to": [
+              "candidate",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "world_step",
+              "Value"
+            ],
+            "to": [
+              "candidate",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "candidate",
+              "Value"
+            ],
+            "to": [
+              "nx",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "candidate",
+              "Value"
+            ],
+            "to": [
+              "nz",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "nx",
+              "Value"
+            ],
+            "to": [
+              "bound_x",
+              "Value"
+            ]
+          },
+          {
+            "from": [
+              "limit_min_x",
+              "Value"
+            ],
+            "to": [
+              "bound_x",
+              "Min"
+            ]
+          },
+          {
+            "from": [
+              "limit_max_x",
+              "Value"
+            ],
+            "to": [
+              "bound_x",
+              "Max"
+            ]
+          },
+          {
+            "from": [
+              "nz",
+              "Value"
+            ],
+            "to": [
+              "bound_z",
+              "Value"
+            ]
+          },
+          {
+            "from": [
+              "limit_min_z",
+              "Value"
+            ],
+            "to": [
+              "bound_z",
+              "Min"
+            ]
+          },
+          {
+            "from": [
+              "limit_max_z",
+              "Value"
+            ],
+            "to": [
+              "bound_z",
+              "Max"
+            ]
+          },
+          {
+            "from": [
+              "bound_x",
+              "Value"
+            ],
+            "to": [
+              "cast_origin",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "bound_z",
+              "Value"
+            ],
+            "to": [
+              "cast_origin",
+              "Z"
+            ]
+          },
+          {
+            "from": [
+              "current",
+              "Value"
+            ],
+            "to": [
+              "feet",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "eye_vector",
+              "Value"
+            ],
+            "to": [
+              "feet",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "EyeHeight"
+            ],
+            "to": [
+              "eye_vector",
+              "Y"
+            ]
+          },
+          {
+            "from": [
+              "feet",
+              "Value"
+            ],
+            "to": [
+              "shin",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "if_walk",
+              "True"
+            ],
+            "to": [
+              "obstacle",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "shin",
+              "Value"
+            ],
+            "to": [
+              "obstacle",
+              "Origin"
+            ]
+          },
+          {
+            "from": [
+              "world_step",
+              "Value"
+            ],
+            "to": [
+              "obstacle",
+              "Displacement"
+            ]
+          },
+          {
+            "from": [
+              "obstacle",
+              "Out"
+            ],
+            "to": [
+              "blocked",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "obstacle",
+              "Hit"
+            ],
+            "to": [
+              "blocked",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "blocked",
+              "False"
+            ],
+            "to": [
+              "sample_ground",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "cast_origin",
+              "Value"
+            ],
+            "to": [
+              "sample_ground",
+              "Origin"
+            ]
+          },
+          {
+            "from": [
+              "sample_ground",
+              "Point"
+            ],
+            "to": [
+              "terrain_y",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "terrain_y",
+              "Value"
+            ],
+            "to": [
+              "bank",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "MinGround"
+            ],
+            "to": [
+              "bank",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "bank",
+              "Value"
+            ],
+            "to": [
+              "walkable",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "sample_ground",
+              "Hit"
+            ],
+            "to": [
+              "walkable",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "sample_ground",
+              "Out"
+            ],
+            "to": [
+              "allow",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "walkable",
+              "Value"
+            ],
+            "to": [
+              "allow",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "terrain_y",
+              "Value"
+            ],
+            "to": [
+              "surface_eye",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "EyeHeight"
+            ],
+            "to": [
+              "surface_eye",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "bound_x",
+              "Value"
+            ],
+            "to": [
+              "destination",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "surface_eye",
+              "Value"
+            ],
+            "to": [
+              "destination",
+              "Y"
+            ]
+          },
+          {
+            "from": [
+              "bound_z",
+              "Value"
+            ],
+            "to": [
+              "destination",
+              "Z"
+            ]
+          },
+          {
+            "from": [
+              "allow",
+              "True"
+            ],
+            "to": [
+              "move",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "Camera"
+            ],
+            "to": [
+              "move",
+              "Entity"
+            ]
+          },
+          {
+            "from": [
+              "destination",
+              "Value"
+            ],
+            "to": [
+              "move",
+              "Value"
+            ]
+          },
+          {
+            "from": [
+              "if_walk",
+              "False"
+            ],
+            "to": [
+              "return_0",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "blocked",
+              "True"
+            ],
+            "to": [
+              "return_1",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "allow",
+              "False"
+            ],
+            "to": [
+              "return_2",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "move",
+              "Out"
+            ],
+            "to": [
+              "return_3",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "looking",
+              "Value"
+            ],
+            "to": [
+              "look_enabled",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "FreeLook"
+            ],
+            "to": [
+              "look_enabled",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "look_enabled",
+              "Value"
+            ],
+            "to": [
+              "yaw_drag",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "look_enabled",
+              "Value"
+            ],
+            "to": [
+              "pitch_drag",
+              "Condition"
+            ]
+          }
+        ],
+        "name": "Explore on foot",
+        "nodes": [
+          {
+            "id": "entry",
+            "position": [
+              0,
+              0
+            ],
+            "type": 6001,
+            "values": {}
+          },
+          {
+            "id": "dt",
+            "position": [
+              0,
+              1440
+            ],
+            "type": 5001,
+            "values": {}
+          },
+          {
+            "id": "mouse",
+            "position": [
+              0,
+              1760
+            ],
+            "type": 10014,
+            "values": {}
+          },
+          {
+            "id": "looking",
+            "position": [
+              0,
+              2080
+            ],
+            "type": 10001,
+            "values": {
+              "Key": "MouseRight"
+            }
+          },
+          {
+            "id": "orientation",
+            "position": [
+              0,
+              2400
+            ],
+            "type": 9006,
+            "values": {}
+          },
+          {
+            "id": "yaw_axis",
+            "position": [
+              265,
+              1120
+            ],
+            "type": 10007,
+            "values": {
+              "Axis": "yaw"
+            }
+          },
+          {
+            "id": "yaw_rate",
+            "position": [
+              530,
+              1120
+            ],
+            "type": 4003,
+            "values": {
+              "B": 80.0
+            }
+          },
+          {
+            "id": "yaw_dt",
+            "position": [
+              795,
+              1120
+            ],
+            "type": 4003,
+            "values": {}
+          },
+          {
+            "id": "yaw_mouse",
+            "position": [
+              265,
+              1280
+            ],
+            "type": 4070,
+            "values": {}
+          },
+          {
+            "id": "yaw_gain",
+            "position": [
+              530,
+              1280
+            ],
+            "type": 4003,
+            "values": {
+              "B": -0.13
+            }
+          },
+          {
+            "id": "yaw_drag",
+            "position": [
+              795,
+              1280
+            ],
+            "type": 2100,
+            "values": {
+              "False": 0.0
+            }
+          },
+          {
+            "id": "yaw_change",
+            "position": [
+              1060,
+              1120
+            ],
+            "type": 4001,
+            "values": {}
+          },
+          {
+            "id": "yaw_initial",
+            "position": [
+              1060,
+              1280
+            ],
+            "type": 4071,
+            "values": {}
+          },
+          {
+            "id": "yaw_result",
+            "position": [
+              1325,
+              1120
+            ],
+            "type": 4001,
+            "values": {}
+          },
+          {
+            "id": "pitch_axis",
+            "position": [
+              265,
+              1920
+            ],
+            "type": 10007,
+            "values": {
+              "Axis": "pitch"
+            }
+          },
+          {
+            "id": "pitch_rate",
+            "position": [
+              530,
+              1920
+            ],
+            "type": 4003,
+            "values": {
+              "B": 80.0
+            }
+          },
+          {
+            "id": "pitch_dt",
+            "position": [
+              795,
+              1920
+            ],
+            "type": 4003,
+            "values": {}
+          },
+          {
+            "id": "pitch_mouse",
+            "position": [
+              265,
+              2080
+            ],
+            "type": 4071,
+            "values": {}
+          },
+          {
+            "id": "pitch_gain",
+            "position": [
+              530,
+              2080
+            ],
+            "type": 4003,
+            "values": {
+              "B": -0.13
+            }
+          },
+          {
+            "id": "pitch_drag",
+            "position": [
+              795,
+              2080
+            ],
+            "type": 2100,
+            "values": {
+              "False": 0.0
+            }
+          },
+          {
+            "id": "pitch_change",
+            "position": [
+              1060,
+              1920
+            ],
+            "type": 4001,
+            "values": {}
+          },
+          {
+            "id": "pitch_initial",
+            "position": [
+              1060,
+              2080
+            ],
+            "type": 4070,
+            "values": {}
+          },
+          {
+            "id": "pitch_result",
+            "position": [
+              1325,
+              1920
+            ],
+            "type": 4001,
+            "values": {}
+          },
+          {
+            "id": "pitch_limit",
+            "position": [
+              1590,
+              1920
+            ],
+            "type": 4007,
+            "values": {
+              "Max": 80.0,
+              "Min": -80.0
+            }
+          },
+          {
+            "id": "roll",
+            "position": [
+              1325,
+              2240
+            ],
+            "type": 4072,
+            "values": {}
+          },
+          {
+            "id": "new_angles",
+            "position": [
+              1855,
+              1440
+            ],
+            "type": 4020,
+            "values": {}
+          },
+          {
+            "id": "turn",
+            "position": [
+              2120,
+              960
+            ],
+            "type": 9007,
+            "values": {}
+          },
+          {
+            "id": "strafe",
+            "position": [
+              0,
+              3200
+            ],
+            "type": 10007,
+            "values": {
+              "Axis": "strafe"
+            }
+          },
+          {
+            "id": "walk",
+            "position": [
+              0,
+              3360
+            ],
+            "type": 10007,
+            "values": {
+              "Axis": "walk"
+            }
+          },
+          {
+            "id": "wish",
+            "position": [
+              265,
+              3200
+            ],
+            "type": 4020,
+            "values": {}
+          },
+          {
+            "id": "speed_check",
+            "position": [
+              530,
+              3040
+            ],
+            "type": 4024,
+            "values": {}
+          },
+          {
+            "id": "walking",
+            "position": [
+              795,
+              3040
+            ],
+            "type": 4013,
+            "values": {
+              "B": 0.001
+            }
+          },
+          {
+            "id": "if_walk",
+            "position": [
+              2385,
+              960
+            ],
+            "type": 2001,
+            "values": {}
+          },
+          {
+            "id": "normalise",
+            "position": [
+              530,
+              3360
+            ],
+            "type": 4023,
+            "values": {}
+          },
+          {
+            "id": "heading",
+            "position": [
+              265,
+              3680
+            ],
+            "type": 4071,
+            "values": {}
+          },
+          {
+            "id": "yaw_only",
+            "position": [
+              530,
+              3680
+            ],
+            "type": 4020,
+            "values": {}
+          },
+          {
+            "id": "world_dir",
+            "position": [
+              795,
+              3360
+            ],
+            "type": 4076,
+            "values": {}
+          },
+          {
+            "id": "stride",
+            "position": [
+              795,
+              3680
+            ],
+            "type": 4003,
+            "values": {}
+          },
+          {
+            "id": "world_step",
+            "position": [
+              1060,
+              3360
+            ],
+            "type": 4022,
+            "values": {}
+          },
+          {
+            "id": "current",
+            "position": [
+              1060,
+              3680
+            ],
+            "type": 9001,
+            "values": {}
+          },
+          {
+            "id": "candidate",
+            "position": [
+              1325,
+              3360
+            ],
+            "type": 4021,
+            "values": {}
+          },
+          {
+            "id": "nx",
+            "position": [
+              1590,
+              3200
+            ],
+            "type": 4070,
+            "values": {}
+          },
+          {
+            "id": "nz",
+            "position": [
+              1590,
+              3520
+            ],
+            "type": 4072,
+            "values": {}
+          },
+          {
+            "id": "limit_min_x",
+            "position": [
+              1325,
+              4000
+            ],
+            "type": 3004,
+            "values": {
+              "Name": "walk_min_x"
+            }
+          },
+          {
+            "id": "limit_max_x",
+            "position": [
+              1325,
+              4160
+            ],
+            "type": 3004,
+            "values": {
+              "Name": "walk_max_x"
+            }
+          },
+          {
+            "id": "limit_min_z",
+            "position": [
+              1325,
+              4320
+            ],
+            "type": 3004,
+            "values": {
+              "Name": "walk_min_z"
+            }
+          },
+          {
+            "id": "limit_max_z",
+            "position": [
+              1325,
+              4480
+            ],
+            "type": 3004,
+            "values": {
+              "Name": "walk_max_z"
+            }
+          },
+          {
+            "id": "bound_x",
+            "position": [
+              1855,
+              3200
+            ],
+            "type": 4007,
+            "values": {}
+          },
+          {
+            "id": "bound_z",
+            "position": [
+              1855,
+              3520
+            ],
+            "type": 4007,
+            "values": {}
+          },
+          {
+            "id": "cast_origin",
+            "position": [
+              2120,
+              3200
+            ],
+            "type": 4020,
+            "values": {
+              "Y": 64.0
+            }
+          },
+          {
+            "id": "feet",
+            "position": [
+              1855,
+              4160
+            ],
+            "type": 4027,
+            "values": {}
+          },
+          {
+            "id": "eye_vector",
+            "position": [
+              1590,
+              4320
+            ],
+            "type": 4020,
+            "values": {}
+          },
+          {
+            "id": "shin",
+            "position": [
+              2120,
+              4160
+            ],
+            "type": 4021,
+            "values": {
+              "B": [
+                0,
+                0.32,
+                0
+              ]
+            }
+          },
+          {
+            "id": "obstacle",
+            "position": [
+              2385,
+              4320
+            ],
+            "type": 11032,
+            "values": {
+              "Mask": 2,
+              "Radius": 0.25
+            }
+          },
+          {
+            "id": "blocked",
+            "position": [
+              2650,
+              4320
+            ],
+            "type": 2001,
+            "values": {}
+          },
+          {
+            "id": "sample_ground",
+            "position": [
+              2650,
+              2880
+            ],
+            "type": 11031,
+            "values": {
+              "Displacement": [
+                0,
+                -140,
+                0
+              ],
+              "Mask": 1
+            }
+          },
+          {
+            "id": "terrain_y",
+            "position": [
+              2915,
+              3360
+            ],
+            "type": 4071,
+            "values": {}
+          },
+          {
+            "id": "bank",
+            "position": [
+              3180,
+              3360
+            ],
+            "type": 4013,
+            "values": {}
+          },
+          {
+            "id": "walkable",
+            "position": [
+              3445,
+              3200
+            ],
+            "type": 4015,
+            "values": {}
+          },
+          {
+            "id": "allow",
+            "position": [
+              3710,
+              2880
+            ],
+            "type": 2001,
+            "values": {}
+          },
+          {
+            "id": "surface_eye",
+            "position": [
+              3445,
+              3680
+            ],
+            "type": 4001,
+            "values": {}
+          },
+          {
+            "id": "destination",
+            "position": [
+              3710,
+              3520
+            ],
+            "type": 4020,
+            "values": {}
+          },
+          {
+            "id": "move",
+            "position": [
+              3975,
+              2880
+            ],
+            "type": 9002,
+            "values": {}
+          },
+          {
+            "id": "return_0",
+            "position": [
+              4400,
+              2900
+            ],
+            "type": 6002,
+            "values": {}
+          },
+          {
+            "id": "return_1",
+            "position": [
+              4400,
+              3160
+            ],
+            "type": 6002,
+            "values": {}
+          },
+          {
+            "id": "return_2",
+            "position": [
+              4400,
+              3420
+            ],
+            "type": 6002,
+            "values": {}
+          },
+          {
+            "id": "return_3",
+            "position": [
+              4400,
+              3680
+            ],
+            "type": 6002,
+            "values": {}
+          },
+          {
+            "id": "look_enabled",
+            "position": [
+              265,
+              2240
+            ],
+            "type": 4016,
+            "values": {}
+          }
+        ],
+        "version": 1
+      },
+      "id": 1137100,
+      "inputs": [
+        {
+          "default": "camera",
+          "name": "Camera",
+          "type": "entity"
+        },
+        {
+          "default": 3.5,
+          "name": "Speed",
+          "type": "float"
+        },
+        {
+          "default": 1.58,
+          "name": "EyeHeight",
+          "type": "float"
+        },
+        {
+          "default": -10000.0,
+          "name": "MinGround",
+          "type": "float"
+        },
+        {
+          "default": false,
+          "name": "FreeLook",
+          "type": "bool"
+        }
+      ],
+      "name": "Explore on foot",
+      "outputs": [],
+      "pure": false
+    }
+  ],
+  "links": [
+    {
+      "from": [
+        "above_camera",
+        "Value"
+      ],
+      "to": [
+        "ground_start",
+        "Origin"
+      ]
+    },
+    {
+      "from": [
+        "activate",
+        "Out"
+      ],
+      "to": [
+        "blossom",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "advance_sky",
+        "Value"
+      ],
+      "to": [
+        "wrap_sky",
+        "A"
+      ]
+    },
+    {
+      "from": [
+        "attach",
+        "Out"
+      ],
+      "to": [
+        "ground_start",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "blossom",
+        "Entity"
+      ],
+      "to": [
+        "attach",
+        "Child"
+      ]
+    },
+    {
+      "from": [
+        "blossom",
+        "Out"
+      ],
+      "to": [
+        "attach",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "chord",
+        "True"
+      ],
+      "to": [
+        "store_lock",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "flip_lock",
+        "Value"
+      ],
+      "to": [
+        "store_lock",
+        "Value"
+      ]
+    },
+    {
+      "from": [
+        "floor_y",
+        "Value"
+      ],
+      "to": [
+        "offset",
+        "B"
+      ]
+    },
+    {
+      "from": [
+        "found_ground",
+        "True"
+      ],
+      "to": [
+        "remember_height",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "ground_start",
+        "Hit"
+      ],
+      "to": [
+        "found_ground",
+        "Condition"
+      ]
+    },
+    {
+      "from": [
+        "ground_start",
+        "Out"
+      ],
+      "to": [
+        "found_ground",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "ground_start",
+        "Point"
+      ],
+      "to": [
+        "floor_y",
+        "Vector"
+      ]
+    },
+    {
+      "from": [
+        "gust",
+        "Out"
+      ],
+      "to": [
+        "start_gust",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "gust_clock",
+        "Value"
+      ],
+      "to": [
+        "start_gust",
+        "Value"
+      ]
+    },
+    {
+      "from": [
+        "height",
+        "Value"
+      ],
+      "to": [
+        "explore",
+        "EyeHeight"
+      ]
+    },
+    {
+      "from": [
+        "left_shift",
+        "Value"
+      ],
+      "to": [
+        "shift",
+        "A"
+      ]
+    },
+    {
+      "from": [
+        "look_active",
+        "Value"
+      ],
+      "to": [
+        "explore",
+        "FreeLook"
+      ]
+    },
+    {
+      "from": [
+        "look_latch",
+        "Value"
+      ],
+      "to": [
+        "look_active",
+        "A"
+      ]
+    },
+    {
+      "from": [
+        "next_sky",
+        "Out"
+      ],
+      "to": [
+        "apply_sky",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "offset",
+        "Value"
+      ],
+      "to": [
+        "remember_height",
+        "Value"
+      ]
+    },
+    {
+      "from": [
+        "previous_latch",
+        "Value"
+      ],
+      "to": [
+        "flip_lock",
+        "B"
+      ]
+    },
+    {
+      "from": [
+        "right_click",
+        "Down"
+      ],
+      "to": [
+        "shift_press",
+        "B"
+      ]
+    },
+    {
+      "from": [
+        "right_click",
+        "Out"
+      ],
+      "to": [
+        "chord",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "right_shift",
+        "Value"
+      ],
+      "to": [
+        "shift",
+        "B"
+      ]
+    },
+    {
+      "from": [
+        "shift",
+        "Value"
+      ],
+      "to": [
+        "shift_press",
+        "A"
+      ]
+    },
+    {
+      "from": [
+        "shift_press",
+        "Value"
+      ],
+      "to": [
+        "chord",
+        "Condition"
+      ]
+    },
+    {
+      "from": [
+        "sky_step",
+        "Value"
+      ],
+      "to": [
+        "advance_sky",
+        "A"
+      ]
+    },
+    {
+      "from": [
+        "start",
+        "Out"
+      ],
+      "to": [
+        "activate",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "start_pos",
+        "Value"
+      ],
+      "to": [
+        "above_camera",
+        "A"
+      ]
+    },
+    {
+      "from": [
+        "start_pos",
+        "Value"
+      ],
+      "to": [
+        "start_y",
+        "Vector"
+      ]
+    },
+    {
+      "from": [
+        "start_y",
+        "Value"
+      ],
+      "to": [
+        "offset",
+        "A"
+      ]
+    },
+    {
+      "from": [
+        "store_lock",
+        "Out"
+      ],
+      "to": [
+        "capture_pointer",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "stored_lock",
+        "Value"
+      ],
+      "to": [
+        "want_lock",
+        "A"
+      ]
+    },
+    {
+      "from": [
+        "update",
+        "Out"
+      ],
+      "to": [
+        "explore",
+        "In"
+      ]
+    },
+    {
+      "from": [
+        "want_lock",
+        "Value"
+      ],
+      "to": [
+        "capture_pointer",
+        "Locked"
+      ]
+    },
+    {
+      "from": [
+        "wrap_sky",
+        "Value"
+      ],
+      "to": [
+        "apply_sky",
+        "Value"
+      ]
+    }
+  ],
+  "name": "Lakeshore walk",
+  "nodes": [
+    {
+      "id": "above_camera",
+      "label": "Vector Add",
+      "position": [
+        795.0,
+        480.0
+      ],
+      "type": 4021,
+      "values": {
+        "A": [
+          0,
+          0,
+          0
+        ],
+        "B": [
+          0,
+          64,
+          0
+        ]
+      }
+    },
+    {
+      "id": "activate",
+      "label": "Set Active Camera",
+      "position": [
+        265.0,
+        0.0
+      ],
+      "type": 15003,
+      "values": {
+        "Camera": "camera"
+      }
+    },
+    {
+      "id": "advance_sky",
+      "label": "Add",
+      "position": [
+        265.0,
+        2080.0
+      ],
+      "type": 4001,
+      "values": {
+        "A": 0.0,
+        "B": 1.0
+      }
+    },
+    {
+      "id": "apply_sky",
+      "label": "Set Variable 1",
+      "position": [
+        795.0,
+        1760.0
+      ],
+      "type": 3005,
+      "values": {
+        "Name": "sky_step",
+        "Value": 0.0
+      }
+    },
+    {
+      "id": "attach",
+      "label": "Set Parent",
+      "position": [
+        795.0,
+        0.0
+      ],
+      "type": 8020,
+      "values": {
+        "Child": "player",
+        "Parent": "lily_marker"
+      }
+    },
+    {
+      "id": "blossom",
+      "label": "Spawn Entity",
+      "position": [
+        530.0,
+        0.0
+      ],
+      "type": 8010,
+      "values": {
+        "Mesh": "assets/models/lily-blossom.glb",
+        "Name": "Spawned water lily",
+        "Position": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "capture_pointer",
+      "label": "Lock Cursor",
+      "position": [
+        1590.0,
+        3200.0
+      ],
+      "type": 10017,
+      "values": {
+        "Locked": true
+      }
+    },
+    {
+      "id": "chord",
+      "label": "Branch 1",
+      "position": [
+        530.0,
+        3200.0
+      ],
+      "type": 2001,
+      "values": {
+        "Condition": true
+      }
+    },
+    {
+      "id": "explore",
+      "label": "Explore on foot",
+      "position": [
+        265.0,
+        960.0
+      ],
+      "type": 1137100,
+      "values": {
+        "Camera": "camera",
+        "EyeHeight": 1.58,
+        "FreeLook": false,
+        "MinGround": 0.024,
+        "Speed": 3.5
+      }
+    },
+    {
+      "id": "flip_lock",
+      "label": "Subtract 1",
+      "position": [
+        795.0,
+        3520.0
+      ],
+      "type": 4002,
+      "values": {
+        "A": 1.0,
+        "B": 0.0
+      }
+    },
+    {
+      "id": "floor_y",
+      "label": "Vector Y 1",
+      "position": [
+        1325.0,
+        320.0
+      ],
+      "type": 4071,
+      "values": {
+        "Vector": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "found_ground",
+      "label": "Branch",
+      "position": [
+        1325.0,
+        0.0
+      ],
+      "type": 2001,
+      "values": {
+        "Condition": true
+      }
+    },
+    {
+      "id": "ground_start",
+      "label": "Physics Raycast",
+      "position": [
+        1060.0,
+        0.0
+      ],
+      "type": 11031,
+      "values": {
+        "Displacement": [
+          0,
+          -160,
+          0
+        ],
+        "Exclude": "",
+        "Mask": 1,
+        "Origin": [
+          0,
+          5,
+          0
+        ],
+        "Sensors": false
+      }
+    },
+    {
+      "id": "gust",
+      "label": "On Key Pressed 1",
+      "position": [
+        0.0,
+        2560.0
+      ],
+      "type": 10008,
+      "values": {
+        "Filter": "G"
+      }
+    },
+    {
+      "id": "gust_clock",
+      "label": "Get Game Time",
+      "position": [
+        0.0,
+        2720.0
+      ],
+      "type": 5002,
+      "values": {}
+    },
+    {
+      "id": "height",
+      "label": "Get Variable",
+      "position": [
+        0.0,
+        1280.0
+      ],
+      "type": 3004,
+      "values": {
+        "Name": "eye_height"
+      }
+    },
+    {
+      "id": "left_shift",
+      "label": "Is Key Held",
+      "position": [
+        0.0,
+        3520.0
+      ],
+      "type": 10001,
+      "values": {
+        "Key": "Left Shift"
+      }
+    },
+    {
+      "id": "look_active",
+      "label": "Greater",
+      "position": [
+        265.0,
+        1440.0
+      ],
+      "type": 4013,
+      "values": {
+        "A": 0.0,
+        "B": 0.5
+      }
+    },
+    {
+      "id": "look_latch",
+      "label": "Get Variable 2",
+      "position": [
+        0.0,
+        1440.0
+      ],
+      "type": 3004,
+      "values": {
+        "Name": "look_lock"
+      }
+    },
+    {
+      "id": "next_sky",
+      "label": "On Key Pressed",
+      "position": [
+        0.0,
+        1760.0
+      ],
+      "type": 10008,
+      "values": {
+        "Filter": "T"
+      }
+    },
+    {
+      "id": "offset",
+      "label": "Subtract",
+      "position": [
+        1590.0,
+        320.0
+      ],
+      "type": 4002,
+      "values": {
+        "A": 0.0,
+        "B": 0.0
+      }
+    },
+    {
+      "id": "previous_latch",
+      "label": "Get Variable 3",
+      "position": [
+        530.0,
+        3520.0
+      ],
+      "type": 3004,
+      "values": {
+        "Name": "look_lock"
+      }
+    },
+    {
+      "id": "remember_height",
+      "label": "Set Variable",
+      "position": [
+        1855.0,
+        0.0
+      ],
+      "type": 3005,
+      "values": {
+        "Name": "eye_height",
+        "Value": 0.0
+      }
+    },
+    {
+      "id": "right_click",
+      "label": "On Mouse Button",
+      "position": [
+        0.0,
+        3200.0
+      ],
+      "type": 10010,
+      "values": {
+        "Filter": "MouseRight"
+      }
+    },
+    {
+      "id": "right_shift",
+      "label": "Is Key Held 1",
+      "position": [
+        0.0,
+        3680.0
+      ],
+      "type": 10001,
+      "values": {
+        "Key": "Right Shift"
+      }
+    },
+    {
+      "id": "shift",
+      "label": "OR",
+      "position": [
+        265.0,
+        3520.0
+      ],
+      "type": 4016,
+      "values": {
+        "A": false,
+        "B": false
+      }
+    },
+    {
+      "id": "shift_press",
+      "label": "AND",
+      "position": [
+        530.0,
+        3520.0
+      ],
+      "type": 4015,
+      "values": {
+        "A": true,
+        "B": true
+      }
+    },
+    {
+      "id": "sky_step",
+      "label": "Get Variable 1",
+      "position": [
+        0.0,
+        2080.0
+      ],
+      "type": 3004,
+      "values": {
+        "Name": "sky_step"
+      }
+    },
+    {
+      "id": "start",
+      "label": "On Game Start",
+      "position": [
+        0.0,
+        0.0
+      ],
+      "type": 1001,
+      "values": {}
+    },
+    {
+      "id": "start_gust",
+      "label": "Set Variable 2",
+      "position": [
+        265.0,
+        2560.0
+      ],
+      "type": 3005,
+      "values": {
+        "Name": "gust_time",
+        "Value": 0.0
+      }
+    },
+    {
+      "id": "start_pos",
+      "label": "Get Position",
+      "position": [
+        530.0,
+        320.0
+      ],
+      "type": 9001,
+      "values": {
+        "Entity": "camera"
+      }
+    },
+    {
+      "id": "start_y",
+      "label": "Vector Y",
+      "position": [
+        795.0,
+        320.0
+      ],
+      "type": 4071,
+      "values": {
+        "Vector": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "store_lock",
+      "label": "Set Variable 3",
+      "position": [
+        1060.0,
+        3200.0
+      ],
+      "type": 3005,
+      "values": {
+        "Name": "look_lock",
+        "Value": 0.0
+      }
+    },
+    {
+      "id": "stored_lock",
+      "label": "Get Variable 4",
+      "position": [
+        1060.0,
+        3520.0
+      ],
+      "type": 3004,
+      "values": {
+        "Name": "look_lock"
+      }
+    },
+    {
+      "id": "update",
+      "label": "On Update",
+      "position": [
+        0.0,
+        960.0
+      ],
+      "type": 1002,
+      "values": {}
+    },
+    {
+      "id": "want_lock",
+      "label": "Greater 1",
+      "position": [
+        1325.0,
+        3520.0
+      ],
+      "type": 4013,
+      "values": {
+        "A": 0.0,
+        "B": 0.5
+      }
+    },
+    {
+      "id": "wrap_sky",
+      "label": "Modulo",
+      "position": [
+        530.0,
+        2080.0
+      ],
+      "type": 4040,
+      "values": {
+        "A": 0.0,
+        "B": 7.0
+      }
+    }
+  ],
+  "version": 1
+}

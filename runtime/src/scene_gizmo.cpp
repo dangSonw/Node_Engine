@@ -4,40 +4,11 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/euler_angles.hpp>
 #include <imgui.h>
-#include <imgui_impl_sdl3.h>
-#include <imgui_impl_sdlgpu3.h>
 #include <ImGuizmo.h>
 
 namespace rt {
-SceneGizmo::SceneGizmo(SDL_GPUDevice* device,SDL_Window* window):gpu(device) {
-    IMGUI_CHECKVERSION();
-    imgui=ImGui::CreateContext();
-    ImGui::GetIO().IniFilename=nullptr;
-    ImGui::GetIO().LogFilename=nullptr;
-    ImGui::GetIO().ConfigFlags|=ImGuiConfigFlags_NoMouseCursorChange;
-    ImGui_ImplSDLGPU3_InitInfo info{};
-    info.Device=gpu;
-    info.ColorTargetFormat=SDL_GetGPUSwapchainTextureFormat(gpu,window);
-    if(!ImGui_ImplSDL3_InitForSDLGPU(window)) {
-        ImGui::DestroyContext(imgui);
-        throw std::runtime_error("Cannot initialize editor pointer input");
-    }
-    if(!ImGui_ImplSDLGPU3_Init(&info)) {
-        ImGui_ImplSDL3_Shutdown();
-        ImGui::DestroyContext(imgui);
-        throw std::runtime_error("Cannot initialize GPU transform handles");
-    }
+SceneGizmo::SceneGizmo(SDL_GPUDevice* device,SDL_Window* window):ImGuiLayer(device,window) {
     ImGuizmo::SetImGuiContext(imgui);
-}
-SceneGizmo::~SceneGizmo() {
-    ImGui::SetCurrentContext(imgui);
-    ImGui_ImplSDLGPU3_Shutdown();
-    ImGui_ImplSDL3_Shutdown();
-    ImGui::DestroyContext(imgui);
-}
-void SceneGizmo::input(const SDL_Event& event) {
-    ImGui::SetCurrentContext(imgui);
-    ImGui_ImplSDL3_ProcessEvent(&event);
 }
 void SceneGizmo::cancel(Ctx& ctx) {
     if(dragging && EntityExists(ctx,entity)) {
@@ -45,6 +16,8 @@ void SceneGizmo::cancel(Ctx& ctx) {
         SetRotation(ctx,entity,before.rotation);
         SetScale(ctx,entity,before.scale);
     }
+    if(lens_drag && HasCamera(ctx,entity)) SetCameraFOV(ctx,entity,initial_fov);
+    lens_drag=false;
     dragging=false;
     over=false;
     ImGuizmo::Enable(false);
@@ -53,16 +26,78 @@ void SceneGizmo::cancel(Ctx& ctx) {
 void SceneGizmo::configure(Ctx& ctx,const Json& settings) {
     cancel(ctx);
     entity={settings.value("entity",std::string{})};
+    camera_aspect=settings.value("camera_aspect",0.);
+    cameras=settings.value("cameras",std::vector<std::string>{});
+    lines=settings.value("lines",Json::array());
+    wire_entity=settings.value("wire_entity",std::string{});
     tool=settings.value("tool",std::string("Select"));
     local=settings.value("local",false); grid=settings.value("grid",false);
     snap=settings.value("snap",false); step=std::clamp(settings.value("step",1.),.001,10000.);
 }
+void SceneGizmo::overlays(Ctx& ctx,const glm::mat4& view,const glm::mat4& projection) {
+    auto* draw=ImGui::GetForegroundDrawList();
+    const auto size=ImGui::GetIO().DisplaySize;
+    const glm::dmat4 vp=glm::dmat4(projection)*glm::dmat4(view);
+    auto screen=[&](Vec3 world,ImVec2& pixel) {
+        auto h=vp*glm::dvec4(world,1);
+        if(h.w<=.001 || h.z<0 || h.z>h.w) return false;
+        pixel={float((.5+.5*h.x/h.w)*size.x),float((.5-.5*h.y/h.w)*size.y)};
+        return true;
+    };
+    auto line=[&](Vec3 a,Vec3 b,ImU32 color) {
+        ImVec2 p,q;
+        if(screen(a,p) && screen(b,q)) draw->AddLine(p,q,color,1.5f);
+    };
+    if(!lines.empty() && (wire_entity.empty() || EntityExists(ctx,{wire_entity}))) {
+        const auto world=wire_entity.empty()?glm::dmat4(1):GetWorldMatrix(ctx,{wire_entity});
+        for(const auto& pair:lines) {
+            auto vertex=[&](int i){const auto& p=pair[i]; return Vec3(world*glm::dvec4(double(p[0]),double(p[1]),double(p[2]),1));};
+            line(vertex(0),vertex(1),IM_COL32(75,245,165,200));
+        }
+    }
+    for(const auto& id:cameras) {
+        EntityRef cam{id};
+        if(!HasCamera(ctx,cam)) continue;
+        const double aspect=camera_aspect>0?camera_aspect:size.x/std::max(size.y,1.f);
+        auto lens=CameraMatrices(ctx,cam,aspect);
+        if(!lens) continue;
+        const auto pose=glm::inverse(lens->first);
+        const Vec3 eye(pose[3]);
+        const bool ortho=lens->second[3][3]!=0;
+        const double half=ortho?GetCameraSize(ctx,cam)*.5:std::tan(glm::radians(GetCameraFOV(ctx,cam)*.5));
+        Vec3 corners[4];
+        const ImU32 amber=IM_COL32(255,183,67,255);
+        for(int i=0;i<4;++i) {
+            const double x=(i==0 || i==3?-1:1)*half*aspect, y=(i<2?-1:1)*half;
+            corners[i]=Vec3(pose*glm::dvec4(x,y,-1,1));
+            line(ortho?Vec3(pose*glm::dvec4(x,y,0,1)):eye,corners[i],amber);
+        }
+        for(int i=0;i<4;++i) line(corners[i],corners[(i+1)%4],amber);
+        ImVec2 pos;
+        auto near_mouse=[&](){auto m=ImGui::GetIO().MousePos;return std::hypot(m.x-pos.x,m.y-pos.y)<8;};
+        if(screen(eye,pos) && near_mouse() && !over && id!=entity.id && ImGui::IsMouseClicked(0)) {
+            over=true; result={{"event","entity_picked"},{"entity",id},{"x",pos.x/size.x},{"y",pos.y/size.y}};
+        }
+        if(id!=entity.id || ortho || !screen((corners[2]+corners[3])*.5,pos)) continue;
+        draw->AddCircleFilled(pos,5,amber);
+        if(!dragging && near_mouse()) {
+            over=true;
+            if(ImGui::IsMouseClicked(0)) {initial_fov=GetCameraFOV(ctx,cam);lens_drag=true;}
+        }
+        if(lens_drag) {
+            over=true;
+            double angle=std::clamp(initial_fov-ImGui::GetMouseDragDelta(0,0).y*.3,1.,179.);
+            if(ImGui::IsMouseDown(0)) SetCameraFOV(ctx,cam,angle);
+            else {
+                result={{"event","camera_fov"},{"entity",id},{"fov",GetCameraFOV(ctx,cam)}};
+                lens_drag=false;
+            }
+        }
+    }
+}
 void SceneGizmo::render(Ctx& ctx,SDL_GPUCommandBuffer* command,SDL_GPUTexture* target,
                         const glm::mat4& view,const glm::mat4& projection) {
-    ImGui::SetCurrentContext(imgui);
-    ImGui_ImplSDLGPU3_NewFrame();
-    ImGui_ImplSDL3_NewFrame();
-    ImGui::NewFrame();
+    begin_frame();
     ImGuizmo::BeginFrame();
     ImGuizmo::SetDrawlist(ImGui::GetForegroundDrawList());
     const auto size=ImGui::GetIO().DisplaySize;
@@ -70,7 +105,7 @@ void SceneGizmo::render(Ctx& ctx,SDL_GPUCommandBuffer* command,SDL_GPUTexture* t
     ImGuizmo::SetOrthographic(projection[3][3]!=0);
     const auto v=glm::value_ptr(view),p=glm::value_ptr(projection);
     over=false;
-    if(tool!="Select" && EntityExists(ctx,entity)) {
+    if(!lens_drag && tool!="Select" && EntityExists(ctx,entity)) {
         glm::mat4 world(GetWorldMatrix(ctx,entity));
         const auto operation=tool=="Move"?ImGuizmo::TRANSLATE:tool=="Rotate"?ImGuizmo::ROTATE:ImGuizmo::SCALE;
         const float unit=tool=="Rotate"?15.f:tool=="Scale"?.1f:float(step);
@@ -111,15 +146,7 @@ void SceneGizmo::render(Ctx& ctx,SDL_GPUCommandBuffer* command,SDL_GPUTexture* t
             dragging=false;
         }
     }
-    ImGui::Render();
-    auto* data=ImGui::GetDrawData();
-    if(!data || !data->TotalVtxCount) return;
-    ImGui_ImplSDLGPU3_PrepareDrawData(data,command);
-    SDL_GPUColorTargetInfo color{};
-    color.texture=target; color.load_op=SDL_GPU_LOADOP_LOAD; color.store_op=SDL_GPU_STOREOP_STORE;
-    auto* pass=SDL_BeginGPURenderPass(command,&color,1,nullptr);
-    if(!pass) throw std::runtime_error(SDL_GetError());
-    ImGui_ImplSDLGPU3_RenderDrawData(data,command,pass);
-    SDL_EndGPURenderPass(pass);
+    overlays(ctx,view,projection);
+    draw(command,target);
 }
 }

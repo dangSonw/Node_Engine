@@ -1,5 +1,7 @@
 #include "display.hpp"
 #include "reflections.hpp"
+#include "water.hpp"
+#include "atmosphere.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 namespace rt {
 namespace {
@@ -13,7 +15,7 @@ SDL_GPUTexture* target(SDL_GPUDevice* gpu,int w,int h,SDL_GPUTextureFormat forma
 }
 SDL_GPUGraphicsPipeline* pipeline(SDL_GPUDevice* gpu,const char* frag,int samplers,SDL_GPUTextureFormat format,bool mesh) {
     auto* vs=LoadDisplayShader(gpu,mesh?"Mirror.vert.spv":"UiComposite.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,mesh?1:0);
-    auto* fs=LoadDisplayShader(gpu,frag,SDL_GPU_SHADERSTAGE_FRAGMENT,1,samplers);
+    auto* fs=LoadDisplayShader(gpu,frag,SDL_GPU_SHADERSTAGE_FRAGMENT,samplers==7?2:1,samplers);
     SDL_GPUColorTargetDescription color{}; color.format=format;
     SDL_GPUGraphicsPipelineCreateInfo p{};
     p.vertex_shader=vs; p.fragment_shader=fs; p.primitive_type=SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
@@ -55,53 +57,69 @@ Reflections::~Reflections() {
     for(auto* p:{mirror,downsample,resolve}) if(p) SDL_ReleaseGPUGraphicsPipeline(gpu,p);
     for(auto* s:{nearest,linear}) if(s) SDL_ReleaseGPUSampler(gpu,s);
 }
-void Reflections::resize(Uint32 w,Uint32 h) {
-    if(w==width && h==height) return;
+void Reflections::resize(Uint32 w,Uint32 h,Uint32 divisor) {
+    if(w==width && h==height && divisor==mirror_divisor) return;
+    mirror_divisor=divisor;
     release_targets(); width=w; height=h;
     auto halfw=(w+1)/2,halfh=(h+1)/2;
-    planar=target(gpu,halfw,halfh,SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
-    mirror_depth=target(gpu,halfw,halfh,SDL_GPU_TEXTUREFORMAT_D32_FLOAT,true);
+    const auto mw=(w+divisor-1)/divisor,mh=(h+divisor-1)/divisor;
+    planar=target(gpu,mw,mh,SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+    mirror_depth=target(gpu,mw,mh,SDL_GPU_TEXTUREFORMAT_D32_FLOAT,true);
     for(auto& t:history) t=target(gpu,w,h,SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
     pyramid[0]=target(gpu,halfw,halfh,SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
     pyramid[1]=target(gpu,(halfw+1)/2,(halfh+1)/2,SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
 }
 SDL_GPUTexture* Reflections::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* color,
-        const Json& settings,const Json& env,const std::vector<RenderEntity>& entities,glm::mat4 view,glm::mat4 projection) {
+        const Json& settings,const Json& env,const Atmosphere& air,const WaterUniforms& water,const std::vector<RenderEntity>& entities,glm::mat4 view,glm::mat4 projection,double time) {
     auto id=settings.value("entity",std::string{});
     auto surface=std::find_if(entities.begin(),entities.end(),[&](const auto& e){return e.id==id;});
     if(surface==entities.end() || std::abs(glm::determinant(surface->matrix))<1e-9f) { valid=false; return color; }
-    resize(d.scene_width,d.scene_height);
     const auto& mesh=*d.meshes.at(surface->mesh);
     auto n=glm::normalize(glm::mat3(glm::transpose(glm::inverse(surface->matrix)))*glm::vec3(0,1,0));
     auto point=glm::vec3(surface->matrix*glm::vec4(0,float(mesh.maximum.y),0,1));
     auto plane=glm::vec4(n,-glm::dot(n,point));
     glm::mat4 reflection=glm::mat4(1)-2.f*glm::outerProduct(glm::vec4(n,0),plane);
     auto vp=projection*view;
-    auto* p=begin(cmd,planar,mirror_depth);
-    if(settings.value("planar",true)) {
+    // Resolve accepts fragments within a world-space slab surrounding the plane.
+    const float slab=settings.value("thickness",.08f)*glm::length(glm::vec3(glm::transpose(glm::inverse(surface->matrix))[1]));
+    if(mesh.outside_view(vp*surface->matrix,{0,slab,0})) { valid=false; return color; }
+    resize(d.scene_width,d.scene_height,std::clamp(settings.value("mirror_divisor",2),1,4));
+    SDL_GPURenderPass* p=nullptr;
+    const bool enabled=settings.value("planar",true);
+    const int hz=settings.value("refresh_hz",0);
+    const bool reuse=valid && hz>0 && time>mirror_time && time-mirror_time<1./hz && vp==mirror_vp &&
+                     plane==mirror_plane && id==last_id && enabled==mirror_enabled;
+    if(!reuse) p=begin(cmd,planar,mirror_depth);
+    if(!reuse && enabled) {
         SDL_BindGPUGraphicsPipeline(p,mirror);
         for(const auto& e:entities) {
             if(e.id==id) continue;
             const auto& m=*d.meshes.at(e.mesh);
+            if(m.outside_view(vp*reflection*e.matrix,m.wind_padding(e.wind.x))) continue;
             auto* deform=m.animation?d.deformations.at({e.id,e.mesh}).get():nullptr;
             SDL_GPUBufferBinding vb{deform?deform->vertex:m.vertex,0},ib{m.index,0};
             SDL_BindGPUVertexBuffers(p,0,&vb,1); SDL_BindGPUIndexBuffer(p,&ib,SDL_GPU_INDEXELEMENTSIZE_32BIT);
-            glm::mat4 transforms[]={vp*reflection,e.matrix};
-            SDL_PushGPUVertexUniformData(cmd,0,transforms,sizeof(transforms));
+            struct {glm::mat4 vp,model; glm::vec4 wind;} transforms{vp*reflection,e.matrix,{e.wind,0,0}};
+            SDL_PushGPUVertexUniformData(cmd,0,&transforms,sizeof(transforms));
             for(const auto& part:deform?deform->parts:m.parts) {
                 const auto& mat=m.materials[part.material];
                 if((e.material && e.material->alpha_mode=="blend") || (!e.material && mat.alpha_mode==2)) continue;
                 glm::vec4 values[]={plane,e.material?glm::vec4(e.material->color,float(e.material->opacity)):mat.base_color};
                 SDL_PushGPUFragmentUniformData(cmd,0,values,sizeof(values));
                 SDL_GPUTextureSamplerBinding b{m.textures[mat.image],m.samplers[part.material]};
-                SDL_BindGPUFragmentSamplers(p,0,&b,1); SDL_DrawGPUIndexedPrimitives(p,part.count,1,part.first,0,0);
+                SDL_BindGPUFragmentSamplers(p,0,&b,1);
+                uint64_t calls=0;
+                d.mirror_triangles+=part.submit(p,vp*reflection*e.matrix,m.wind_padding(e.wind.x),1,calls);
             }
         }
     }
-    SDL_EndGPURenderPass(p);
+    if(!reuse) {
+        SDL_EndGPURenderPass(p);
+        mirror_vp=vp; mirror_plane=plane; mirror_time=time; mirror_enabled=enabled;
+    }
     SDL_GPUTexture* input=d.depth;
     int w=width,h=height;
-    for(auto* level:pyramid) {
+    if(settings.value("ssr",true)) for(auto* level:pyramid) {
         p=begin(cmd,level);
         SDL_BindGPUGraphicsPipeline(p,downsample);
         SDL_GPUTextureSamplerBinding b{input,nearest};
@@ -119,14 +137,15 @@ SDL_GPUTexture* Reflections::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPU
     SDL_GPUTextureSamplerBinding inputs[]={{color,linear},{d.depth,nearest},{pyramid[0],nearest},{pyramid[1],nearest},
         {planar,linear},{history[1-output],linear},{probeTex,probeSampler}};
     SDL_BindGPUFragmentSamplers(p,0,inputs,7);
-    struct Params {glm::mat4 inv,vp,old,local; glm::vec4 eye,plane,bounds,options,environment;};
+    struct Params {glm::mat4 inv,vp,old,local; glm::vec4 eye,plane,bounds,options,environment; Atmosphere air;};
     Params data{glm::inverse(vp),vp,previous,glm::inverse(surface->matrix),glm::inverse(view)[3],plane,
         {mesh.minimum.x,mesh.minimum.z,mesh.maximum.x,mesh.maximum.z},
         {settings.value("strength",.85f),settings.value("ssr",true)?1.f:0.f,
          valid && last_id==id && glm::length(last_plane-plane)<.01f?settings.value("temporal",.75f):0.f,
          settings.value("thickness",.08f)},
         {probe==d.meshes.end()?0.f:env.value("intensity",1.f)*env.value("scale",1.f),
-         probe==d.meshes.end()?0.f:probe->second->texels[0].y*7.f,0,0}};
+         probe==d.meshes.end()?0.f:probe->second->texels[0].y*7.f,settings.value("water_fresnel",false) && water.parameters.y>0?1.f:0.f,0},air};
+    SDL_PushGPUFragmentUniformData(cmd,1,&water,water.parameters.x>0?sizeof(water):sizeof(glm::vec4));
     SDL_PushGPUFragmentUniformData(cmd,0,&data,sizeof(data)); SDL_DrawGPUPrimitives(p,3,1,0,0); SDL_EndGPURenderPass(p);
     valid=true; previous=vp; last_plane=plane; last_id=id; output=1-output; return history[1-output];
 }

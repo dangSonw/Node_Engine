@@ -22,6 +22,20 @@ def client_command(endpoint):
     return shlex.join(args)
 
 
+MOUSE_DEFAULTS = dict(select=1, orbit=3, pan=2, invert_x=True, invert_y=True,
+                      cursor_zoom=True, reverse_wheel=False, zoom_modifier=2)
+MOUSE_BUTTONS = ('Left', 'Middle', 'Right', 'Back', 'Forward')
+
+
+def mouse_preferences(settings):
+    result = {k: settings.value('viewport/' + k, v, type=type(v)) for k, v in MOUSE_DEFAULTS.items()}
+    buttons = [result[k] for k in ('select', 'orbit', 'pan')]
+    if len(set(buttons)) != 3 or any(b < 1 or b > 5 for b in buttons):
+        result.update(select=1, orbit=3, pan=2)
+    if result["zoom_modifier"] not in range(1,5): result["zoom_modifier"]=2
+    return result
+
+
 class EditorSettings(QDialog):
     def __init__(self, window):
         super().__init__(window)
@@ -47,6 +61,16 @@ class EditorSettings(QDialog):
             self.scale.addItem(f'{value:.0%}', value)
         self.scale.setCurrentIndex(self.scale.findData(window.preview_scale))
         form.addRow('3D render scale', self.scale)
+        self.fps = {}
+        for key,label,default in [('editor_fps','Editor FPS while navigating',30),('play_fps','Play FPS limit',30)]:
+            field=QSpinBox()
+            field.setRange(1,240)
+            field.setValue(window.settings.value('preview/'+key,default,type=int))
+            form.addRow(label,field)
+            self.fps[key]=field
+        self.vsync=QCheckBox('Synchronize presentation with display (VSync)')
+        self.vsync.setChecked(window.settings.value('preview/vsync',True,type=bool))
+        form.addRow(self.vsync)
         self.mute = QCheckBox('Mute preview audio')
         self.mute.setChecked(window.preview_muted)
         form.addRow(self.mute)
@@ -62,6 +86,29 @@ class EditorSettings(QDialog):
             limits.addRow(label, field)
             self.budgets[key] = (field, default)
         general_layout.addStretch()
+        mouse = QWidget()
+        self.tabs.addTab(mouse, 'Viewport mouse')
+        controls = QFormLayout(mouse)
+        self.mouse_fields = {}
+        values = mouse_preferences(window.settings)
+        for key, label in [('select', 'Select / transform handle'), ('orbit', 'Hold to orbit (3D)'),
+                           ('pan', 'Hold to grab and pan')]:
+            combo = QComboBox()
+            combo.addItems(MOUSE_BUTTONS)
+            combo.setCurrentIndex(values[key] - 1)
+            controls.addRow(label, combo)
+            self.mouse_fields[key] = combo
+        chord = QComboBox()
+        chord.addItems(['Disabled','Ctrl','Shift','Alt'])
+        chord.setCurrentIndex(values['zoom_modifier'] - 1)
+        controls.addRow('Hold with pan button to drag-zoom', chord)
+        self.mouse_fields['zoom_modifier'] = chord
+        for key, label in [('invert_x', 'Reverse horizontal orbit'), ('invert_y', 'Reverse vertical orbit'),
+                           ('cursor_zoom', 'Zoom toward the pointer'), ('reverse_wheel', 'Reverse scroll direction')]:
+            field = QCheckBox(label)
+            field.setChecked(values[key])
+            controls.addRow(field)
+            self.mouse_fields[key] = field
         plugins = QWidget()
         self.tabs.addTab(plugins, 'Plugins')
         row = QHBoxLayout(plugins)
@@ -130,8 +177,17 @@ class EditorSettings(QDialog):
         self.copy.setVisible(bool(endpoint))
 
     def defaults(self):
+        for key, value in MOUSE_DEFAULTS.items():
+            widget = self.mouse_fields[key]
+            if isinstance(widget, QComboBox):
+                widget.setCurrentIndex(value - 1)
+            else:
+                widget.setChecked(value)
         self.remember.setChecked(True)
         self.scale.setCurrentIndex(0)
+        self.fps["editor_fps"].setValue(30)
+        self.fps["play_fps"].setValue(30)
+        self.vsync.setChecked(True)
         self.mute.setChecked(False)
         for field, default in self.budgets.values():
             field.setValue(default)
@@ -141,6 +197,12 @@ class EditorSettings(QDialog):
     def apply(self):
         w = self.window
         manager = w.plugins
+        mouse = {k: widget.currentIndex() + 1 if isinstance(widget, QComboBox) else widget.isChecked()
+                 for k, widget in self.mouse_fields.items()}
+        if len({mouse['select'], mouse['orbit'], mouse['pan']}) != 3:
+            self.error.setText('Choose a different mouse button for select, orbit and pan.')
+            self.error.show()
+            return False
         applied = []
         try:
             for key, enabled in self.desired.items():
@@ -164,6 +226,12 @@ class EditorSettings(QDialog):
         for key, (field, _) in self.budgets.items():
             w.settings.setValue('budget/' + key, field.value())
         w.apply_preview_preferences(self.scale.currentData(), self.mute.isChecked())
+        for key, value in mouse.items():
+            w.settings.setValue('viewport/' + key, value)
+        for key,field in self.fps.items(): w.settings.setValue('preview/'+key,field.value())
+        w.settings.setValue('preview/vsync',self.vsync.isChecked())
+        w.apply_render_preferences()
+        w.apply_mouse_preferences()
         w.settings.sync()
         if w.settings.status() != QSettings.NoError:
             self.error.setText('The settings store could not be written. Check its permissions and try Apply again.')

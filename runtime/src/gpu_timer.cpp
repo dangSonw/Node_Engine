@@ -47,11 +47,10 @@ struct GpuTimer::Impl {
 };
 GpuTimer::GpuTimer(SDL_GPUDevice* gpu):impl(std::make_unique<Impl>(gpu)) {}
 GpuTimer::~GpuTimer()=default;
-bool GpuTimer::begin(SDL_GPUCommandBuffer* command) {
+void GpuTimer::collect() {
     auto& i=*impl;
-    if(!i.pool) return false;
     if(i.fence) {
-        if(!SDL_QueryGPUFence(i.gpu,i.fence)) return false;
+        if(!SDL_QueryGPUFence(i.gpu,i.fence)) return;
         uint64_t values[4]{};
         if(i.results(i.device,i.pool,0,4,sizeof(values),values,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)==VK_SUCCESS) {
             std::array<double,3> ms;
@@ -61,7 +60,11 @@ bool GpuTimer::begin(SDL_GPUCommandBuffer* command) {
         }
         SDL_ReleaseGPUFence(i.gpu,i.fence); i.fence=nullptr;
     }
-    if(i.frames++%8!=0) return false;
+}
+bool GpuTimer::begin(SDL_GPUCommandBuffer* command) {
+    auto& i=*impl;
+    collect();
+    if(!i.pool || i.fence || i.frames++%8!=0) return false;
     const auto native=i.command(command);
     i.reset(native,i.pool,0,4);
     i.timestamp(native,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,i.pool,0);
