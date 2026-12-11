@@ -42,6 +42,25 @@ def copy(source, target):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
 
+def stage_manifold_libraries(stage, output):
+    # Setup extracts wheels as ZIP files. Wheel installers also move platlib
+    # payloads beside the extension. Include those DLLs in Setup's file list.
+    wheels = json.loads((HERE / "wheels.json").read_text("utf-8"))
+    package = next(p for p in wheels if p["name"] == "manifold3d")
+    archive = output / "downloads" / Path(package["filename"]).with_suffix(".zip")
+    if not archive.is_file():
+        archive.parent.mkdir(exist_ok=True)
+        urllib.request.urlretrieve(package["url"], archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != package["sha256"]:
+        raise ValueError("Unexpected hash for the manifold3d wheel")
+    with ZipFile(archive) as wheel:
+        for name in wheel.namelist():
+            path = Path(name)
+            if len(path.parts) == 3 and path.parts[1] == "platlib" and path.suffix.lower() == ".dll":
+                target = stage / "python/Lib/site-packages" / path.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(wheel.read(name))
+
 def sdk(stage, output):
     for library, parts in SDK.items():
         source = ROOT / "deps" / library
@@ -84,6 +103,7 @@ def stage_files(stage, output):
     with ZipFile(archive) as package:
         package.extractall(py)
     (py / "python313._pth").write_text("python313.zip\n.\n..\nLib/site-packages\nimport site\n", "ascii")
+    stage_manifold_libraries(stage, output)
     compiler = shutil.which("clang++") or str(sorted((Path.home() / "AppData/Local/Programs").glob("llvm-mingw-*/bin/clang++.exe"))[-1])
     bindir = Path(compiler).parent
     resource = output / "icon.rc"
