@@ -194,6 +194,15 @@ S/L save/load. The HUD shows absolute position, frame impulses and accumulated
 motion/scroll. Author it with `tools/create_pointer_demo.py` or run the native
 `artifacts/demos/pointer-playground/Play.cmd`.
 
+## Tracing walking input on Windows
+
+Run `node_game_view.exe --trace-walk` or add `--trace-walk` to a
+`node_view.exe --ir <path>` command. The `walk_input` JSON events include the
+frame, focus, relative mouse mode, settings menu, replay state, W key edges,
+the `walk` axis when defined and the active camera position. Compare the same
+starting point before and after closing the Tab menu or releasing focus.
+Use `--input-replay` to repeat the motion with a fixed sequence.
+
 ## Verification on Windows
 
 `tests/test_input.py` checks malformed bindings, the actual dialog's scene history,

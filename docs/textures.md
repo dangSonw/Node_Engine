@@ -18,8 +18,9 @@ The board has ten panels, left to right:
 ## Implemented
 
 - PNG and JPEG in external relative URIs (including percent-encoded filenames),
-  data URIs and bufferViews in glTF/GLB. Image resources are reused within a mesh;
-  entities sharing a mesh share its GPU allocations.
+  data URIs and bufferViews in glTF/GLB. Entities sharing a mesh share its GPU
+  allocations. Normal maps use linear data, even when the same glTF image also
+  supplies sRGB base color.
 - Per-primitive baseColorFactor, baseColorTexture, COLOR_0 (VEC3/VEC4), arbitrary
   referenced TEXCOORD_n, and KHR_texture_transform scale/rotation/offset/channel.
   Missing UV channels, non-finite values and malformed textures fail explicitly.
@@ -34,13 +35,44 @@ The board has ten panels, left to right:
 - KHR_materials_unlit disables the existing fixed directional face lighting.
   An absent material now uses the glTF default white instead of the old purple.
 - Failed asset decode/upload preserves the previous live scene and GPU resources.
-  Texture resources are released with their mesh.
+  A shared texture is released with its last owning mesh.
 
 The renderer limits source vertices per primitive to one million and expanded
 triangle vertices per model to three million. Each image is capped at 64 MiB
 encoded/decoded and 8192 per axis; PNG/JPEG dimensions are checked before decoding.
 The retained decoded images per model are capped at 256 MiB. Mipmaps and temporary
 upload buffers add GPU memory beyond the decoded-pixel budget.
+
+The loader streams the GLB binary chunk directly into the parser's buffer.
+On hosts with at least four logical processors, foreground loads and world
+prefetch share up to two decoder threads. They start on demand and handle
+embedded images with at least 32 KiB encoded and at most 8 MiB decoded.
+When both are busy, the loader decodes inline. External images and larger
+surfaces also use the loading thread.
+
+During a full scene load, models can reuse decoded pixels when their encoded
+image bytes match. The temporary lookup table holds up to 4 MiB of keys and
+4,096 entries. Images outside that budget follow the usual decode path. Each
+model still checks its own decoded-pixel budget. Reloading builds a fresh table,
+so editing an image in place takes effect even if its size and timestamp match.
+Background prefetch and synchronous loads during a
+[cell transition](feature-pipeline.md) each use a separate table with the
+same limits on encoded keys and entries. The table keeps a weak reference to each
+surface. Once the last mesh releases its pixels, the loader can still identify
+a matching GPU texture by the original surface's ownership identity. A new
+format or mip count can require decoding the retained source again. Staged
+models and models uploaded on entry from the same prefetch batch share
+matching GPU textures. Evicting the last owner releases the texture.
+
+The renderer shares uploads for the same surface, GPU format and mip count.
+For example, two materials can use different wrap modes on a shared texture.
+Using one image for both base color and normals requires two GPU formats.
+
+For sRGB surfaces that need neither locking nor color-key conversion, the
+loader keeps RGB24 or RGBA32 rows until upload. Opaque RGB expands directly
+into the RGBA transfer buffer. Prefetch accounts for the actual row pitch.
+The image and model limits above still count four bytes per pixel. See the
+[sprite budget](sprites.md) for shared atlases.
 
 ## Validation and limits
 
@@ -51,11 +83,12 @@ save/reopen, editor Build Game and a relocated runtime package. Evidence is reco
 in `artifacts/validation/texture-*`; details are in validation-report.md.
 
 Reusable assets, instance parameter nodes and Inspector authoring now build on
-this renderer; see [materials.md](materials.md). Scene-feature PBR now covers
-metallic/roughness, emissive color, imported normal textures and up to four directional
-or up to four directional/point lights. Runtime texture/UV replacement, Shader Graph/SDL_shadercross,
-multi-light clustering, authored normal-map UV transforms, sprites and animation
-remain pending. Non-PBR meshes retain fixed face lighting; all faces are rendered
+this renderer. See [materials](materials.md), [sprites](sprites.md) and
+[animation](animation.md). Scene-feature PBR covers metallic/roughness, emissive
+color, imported normal textures and directional/point lights. Runtime texture/UV
+replacement, Shader Graph/SDL_shadercross, multi-light clustering and authored
+normal-map UV transforms remain pending. Non-PBR meshes retain fixed face lighting.
+All faces are rendered
 without backface culling. Transparent primitives are sorted by their centers;
 intersecting transparent triangles can still have ordering artifacts. These limits
 apply equally to preview and export.

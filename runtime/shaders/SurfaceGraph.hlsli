@@ -1,7 +1,18 @@
 cbuffer SurfaceProgram : register(b1,space3) {
-    int4 programHeader;
-    float4 programData[48];
+    int4 programHeader; // Op count, output register, weather zone count, level offset.
+    float4 programData[48 + 8 + 3]; // Instructions, then XZ bounds and packed levels.
 };
+float surfaceLevelAt(float2 position) {
+    int slot=0; // The background level precedes all zone levels.
+    [loop] for(int i=0;i<programHeader.z;++i) {
+        float4 bounds=programData[2*programHeader.x+i];
+        if(all(position>=bounds.xy) && all(position<bounds.zw)) {
+            slot=i+1;
+            break;
+        }
+    }
+    return programData[programHeader.w+slot/4][slot%4];
+}
 float3 surfaceColor(float3 source, float2 uv, float3 normal) {
     if(programHeader.x==0) return source;
     float3 r[24];

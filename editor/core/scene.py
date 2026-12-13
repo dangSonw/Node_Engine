@@ -56,12 +56,17 @@ def validate_scene(scene):
     if not isinstance(scene.get('entities'), list) or not isinstance(scene.get('variables'), dict):
         raise ValueError('Scene requires entities array and variables object')
     validate_feature_document(scene)
+    three_d = scene.get('features', {}).get('3d', {})
+    if 'cutscene' in three_d:
+        from .cutscene import validate_cues
+        validate_cues(three_d['cutscene'])
     ids = set()
     materials = validate_assets(scene_assets(scene))
     sprite_assets = sprites.validate_assets(sprites.scene_assets(scene))
     state_assets = sprite_states.scene_assets(scene, sprite_assets)
     tilemaps.validate_assets(tilemaps.scene_assets(scene, sprite_assets), sprite_assets)
-    audio.validate_assets(scene.get('audio_assets', []))
+    sounds = audio.validate_assets(scene.get('audio_assets', []))
+    audio.validate_contact_sounds(audio.contact_sounds(scene), sounds)
     ui.validate_assets(scene.get('ui_assets', []))
     if 'input' in scene:
         from .input import validate_input

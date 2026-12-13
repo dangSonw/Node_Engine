@@ -91,5 +91,7 @@ class Profiler(QWidget):
         samples=message.get('gpu_pass_ms')
         timing=('    GPU  '+'   '.join(f'{name} {value:.3f} ms' for name,value in zip(('Scene','Post / scale','UI / gizmos'),samples))
                 if samples else '    GPU pass timing unavailable')
+        if message.get('gpu_animation_ms'):
+            timing+=f"   Animation {message['gpu_animation_ms']:.3f} ms"
         self.frame.setText(f"Frame {message['frame']}    {message['frame_ms']:.2f} ms    "
                            f"{message.get('scene_draws',0)} mesh draws    {message.get('scene_triangles',0):,} triangles"+timing)

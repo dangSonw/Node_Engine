@@ -78,6 +78,37 @@ Material, Set Collision Mask, Ignore Collision Pair, Set Physics Gravity, Raycas
 Entity, Overlap Sphere and Move Kinematic Body. Raycast Entity returns an empty
 entity on a miss; Overlap Sphere returns sorted unique entity references.
 
+## Physical materials
+
+Select an entity and open **Add Rigid Body…** or **Edit Rigid Body…** in the
+Inspector. Choose a **Physical material** to fill in both coefficients, then
+adjust either number and press **OK**. These values are game tuning presets.
+
+| Preset | Friction | Restitution |
+| --- | ---: | ---: |
+| Default | 0.5 | 0 |
+| Ice | 0.02 | 0.05 |
+| Wood | 0.55 | 0.25 |
+| Rubber | 1 | 0.8 |
+
+Higher friction (0–10) slows sliding. Higher restitution (0–1) produces a
+stronger bounce. Jolt uses the geometric mean of the two friction values and
+the larger restitution at contact. For example, a rubber floor can also make
+a wood ball bounce high. Sensors report contact events without a physical response.
+
+[Weather zones](weather.md) blend the exposed friction multiplier into this
+combined value using the first contact point's world X/Z coordinates. The
+solver samples the level again during sustained contact, so a sliding body
+can cross onto a wet patch or slow down as it dries. A solid roof along the
+precipitation path keeps the contact at the dry setting.
+
+**Manual** keeps the current numbers for editing. The scene stores only the
+body's `friction` and `restitution`. Reopening the dialog matches the exact
+pair to a preset or shows **Manual**. A preset applies to the entire collider,
+including every part of a compound or mesh. Mass, geometry and the visual
+material are independent. Use **Set Physics Material** to change the live
+coefficients from a graph.
+
 ## Raycast and shape casts
 
 **Physics Raycast**, **Physics Sphere Cast**, **Physics Box Cast** and

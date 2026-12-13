@@ -42,7 +42,7 @@ def model_url(root, reference):
             from urllib.parse import unquote
             resource = local_asset(root, path.parent/unquote(uri))
             entry['uri'] = data_url(resource.read_bytes(), mimetypes.guess_type(resource.name)[0] or 'application/octet-stream')
-    return data_url(json.dumps(model).encode(), 'model/gltf+json')
+    return data_url(json.dumps(model, separators=(',', ':')).encode(), 'model/gltf+json')
 
 
 def layout_html(markup, name, root, *, sources=None):
@@ -56,6 +56,9 @@ def layout_html(markup, name, root, *, sources=None):
     if document.find('.//link') is not None:
         raise ValueError('Inline external stylesheets in <style> before exporting.')
     uses_model = False
+    catalog = None
+    images = {}
+    models = {}
     if body.attrib.keys() - {'id','class','style'}:
         raise ValueError('The portable body supports id, class and style attributes.')
     for element in list(body.iter()):
@@ -69,7 +72,8 @@ def layout_html(markup, name, root, *, sources=None):
             if attr not in ATTRS:
                 raise ValueError(f'Unsupported portable attribute: {attr}')
         if icon:
-            catalog=json.loads((ASSETS/'app-icons.json').read_text('utf8'))
+            if catalog is None:
+                catalog=json.loads((ASSETS/'app-icons.json').read_text('utf8'))
             if icon not in catalog:
                 raise ValueError(f'Unknown app icon: {icon}')
             element.text=None
@@ -77,10 +81,14 @@ def layout_html(markup, name, root, *, sources=None):
             element.append(svg)
         elif element.tag == 'img':
             path = local_asset(root, element.get('src',''))
-            element.set('src', data_url(path.read_bytes(), mimetypes.guess_type(path.name)[0] or 'application/octet-stream'))
+            if path not in images:
+                images[path] = data_url(path.read_bytes(), mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
+            element.set('src', images[path])
         elif model:
             element.tag = 'model-viewer'
-            element.set('src', model_url(root,model))
+            if model not in models:
+                models[model] = model_url(root,model)
+            element.set('src', models[model])
             element.set('camera-controls','')
             element.set('camera-orbit','35deg 65deg auto')
             element.set('touch-action','pan-y')
@@ -122,8 +130,8 @@ def layout_html(markup, name, root, *, sources=None):
             f'<style id="ne-design">{design}</style></head>{content[:-7]}{scripts}</body></html>')
 
 
-def export_android(destination, html, name, identity, *, project=None, root=None):
-    """Stage a complete project before replacing the chosen zip file."""
+def android_files(html, name, identity, *, project=None, root=None):
+    """Produce the same source files for the Studio export and the direct APK build."""
     import hashlib
     package = 'app.nodeengine.layout' + hashlib.sha256(identity.encode()).hexdigest()[:16]
     template = ASSETS/'android-layout'
@@ -142,22 +150,28 @@ def export_android(destination, html, name, identity, *, project=None, root=None
             'super.onActivityResult(request, result, data);\n        if(request==RecordFiles.REQUEST){records.finish(result,data); return;}')
         overrides[main]=java.encode()
         overrides['app/src/main/java/RecordFiles.java']=(ASSETS/'record-files.java').read_bytes().replace(b'APP_PACKAGE',package.encode())
+    for source in template.rglob('*'):
+        member = source.relative_to(template).as_posix()
+        if source.is_file() and member not in overrides:
+            data = source.read_bytes()
+            if source.suffix in ('.gradle','.java','.xml'):
+                data = data.replace(b'APP_PACKAGE',package.encode())
+            yield member, data
+    yield from overrides.items()
+    label = name.replace('\\','\\\\').replace('"','\\"')
+    strings = '<resources><string name="app_name">"' + escape(label) + '"</string></resources>'
+    yield 'app/src/main/res/values/strings.xml', strings.encode('utf-8')
+    yield 'app/src/main/assets/index.html', html.encode('utf-8')
+
+
+def export_android(destination, html, name, identity, *, project=None, root=None):
+    """Stage a complete project before replacing the chosen zip file."""
     with NamedTemporaryFile(dir=Path(destination).parent,delete=False) as temp:
         stage = Path(temp.name)
     try:
         with ZipFile(stage,'w',ZIP_DEFLATED) as archive:
-            for source in template.rglob('*'):
-                if source.is_file() and source.relative_to(template).as_posix() not in overrides:
-                    data = source.read_bytes()
-                    if source.suffix in ('.gradle','.java','.xml'):
-                        data = data.replace(b'APP_PACKAGE',package.encode())
-                    archive.writestr(source.relative_to(template).as_posix(),data)
-            for member,data in overrides.items():
+            for member,data in android_files(html,name,identity,project=project,root=root):
                 archive.writestr(member,data)
-            label = name.replace('\\','\\\\').replace('"','\\"')
-            archive.writestr('app/src/main/res/values/strings.xml',
-                             '<resources><string name="app_name">"' + escape(label) + '"</string></resources>')
-            archive.writestr('app/src/main/assets/index.html',html)
         os.replace(stage,destination)
     finally:
         stage.unlink(missing_ok=True)

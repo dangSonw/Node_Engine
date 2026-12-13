@@ -8,9 +8,12 @@ from time import monotonic, sleep
 
 import pytest
 from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
 from editor.core.document import create_project, load_project
+from editor.core.app_starters import create_starter_project
+from editor.core.primitives import SHAPES, primitive_asset, primitive_settings
 from editor.core.registry import ROOT
 from editor.ui.main_window import MainWindow
 from editor.ui.settings import EditorSettings
@@ -51,6 +54,157 @@ def score_edits():
     ]
 
 
+def test_external_scene_assets_undo_and_reopen(app, tmp_path):
+    path = create_starter_project(tmp_path/'World', 'World', 'sandbox')
+    prefs = QSettings(str(tmp_path/'prefs.ini'), QSettings.IniFormat)
+    window = MainWindow(path, prefs)
+
+    def call(method, **params):
+        endpoint = window.plugins.plugins['nodescp'].instance.endpoint
+        reply = request(app, endpoint, method, **params)
+        assert 'result' in reply, reply
+        return reply['result']
+
+    try:
+        window.plugins.enable('nodescp')
+        schema = call('describe')
+        assert schema['methods']['edit.preview'] == schema['methods']['edit.apply']
+        assert schema['primitives']['shapes'] == list(SHAPES)
+        assert {'primitive.add', 'sprite.add'} <= schema['operations'].keys()
+        initial = call('project.read', section='scene')
+        material = initial['scene']['material_assets'][0]['id']
+        texture = 'assets/models/grid.png'
+        assert texture in call('project.read', section='textures')['textures']
+        edits = [
+            dict(op='primitive.add', id='post', shape='Cylinder', segments=17, material=material,
+                 solid=True, position=[2, 1, 0], scale=[1, 2, 1]),
+            dict(op='sprite.add', id='sign', name='Sign', texture=texture, asset='sign_atlas',
+                 columns=2, rows=2, frame=3, width=2, height=1, filter='linear', flip_x=True,
+                 pivot=[.5, 0], sorting_order=3, parent='post', position=[0, .5, 0]),
+            *score_edits(),
+        ]
+        def project_files():
+            return {p: p.read_bytes() if p.is_file() else None for p in path.parent.rglob('*')}
+
+        files = project_files()
+        preview = call('edit.preview', revision=initial['revision'], operations=edits)
+        assert preview['valid'] and preview['revision'] == initial['revision']
+        assert preview['changes'] == {
+            'entities': dict(added=['post', 'sign'], updated=[], removed=[]),
+            'sprite_assets': dict(added=['sign_atlas'], updated=[], removed=[]),
+            'nodes': dict(added=['award'], updated=[], removed=[]),
+            'variables': dict(added=['score'], updated=[], removed=[]),
+            'wires': dict(added=[{'from': ['start', 'Out'], 'to': ['award', 'In']}], removed=[]),
+            'files': dict(added=[preview['elements']['0']['mesh']]),
+        }
+        assert call('project.read', section='scene') == initial
+        assert window.adapter.graph.undo_stack().count() == 0 and not window.dirty
+        assert project_files() == files
+        edited = call('edit.apply', revision=initial['revision'], operations=edits)
+        assert edited['elements'] == preview['elements']
+        mesh = edited['elements']['0']['mesh']
+        assert primitive_settings(path.parent, mesh) == ('Cylinder', 17)
+        assert edited['elements']['1'] == dict(id='sign', asset='sign_atlas')
+        assert window.adapter.graph.undo_stack().count() == 1
+        stale = request(app, window.plugins.plugins['nodescp'].instance.endpoint, 'edit.apply',
+                        revision=initial['revision'], operations=[dict(op='primitive.add', id='late', shape='Cone')])
+        assert 'revision' in stale['error']
+        assert not list((path.parent/'assets/primitives').glob('cone-*.gltf'))
+        window.actions['Undo'].trigger()
+        assert call('project.read')['revision'] == initial['revision']
+        assert not window.dirty
+        retry = call('edit.preview', revision=initial['revision'], operations=edits)
+        assert 'files' not in retry['changes']  # Undo retains reusable meshes.
+        assert window.adapter.graph.undo_stack().canRedo()
+        window.actions['Redo'].trigger()
+        assert call('project.validate')['valid']
+        assert call('project.save', revision=edited['revision'])['saved']
+        window.close()
+        window = MainWindow(path, prefs)
+        window.plugins.enable('nodescp')
+        saved = call('project.read', section='scene')['scene']
+        assert call('project.validate')['valid']
+        post, sign = saved['entities'][-2:]
+        assert post['mesh'] == mesh and (path.parent/mesh).is_file()
+        assert post['material']['asset'] == material and post['rigid_body']['motion'] == 'static'
+        assert post['scale'] == [1, 2, 1] and post['position'] == [2, 1, 0]
+        assert sign['sprite'] == dict(asset='sign_atlas', frame=3, flip_x=True, flip_y=False)
+        assert sign['parent'] == 'post' and sign['sorting_order'] == 3
+        atlas = saved['sprite_assets'][0]
+        assert atlas['texture'] == texture and atlas['pivot'] == [.5, 0] and atlas['filter'] == 'linear'
+        assert saved['variables']['score'] == 0
+    finally:
+        window.dirty = False
+        window.close()
+
+
+def test_scene_asset_batch_failures_are_atomic(app, tmp_path, monkeypatch):
+    path = create_starter_project(tmp_path/'Game', 'Game', '2d')
+    root = path.parent
+    texture = 'assets/textures/sheet.png'
+    image = QImage(16, 8, QImage.Format_RGB32)
+    image.fill(0)
+    assert image.save(str(root/texture))
+    (root/'assets/broken.png').write_bytes(b'bad')
+    original = primitive_asset(root, 'Box')
+    modified = primitive_asset(root, 'Torus')
+    (root/modified).write_bytes(b'custom')
+    files = {p: p.read_bytes() for p in (root/'assets').rglob('*') if p.is_file()}
+    window = MainWindow(path, QSettings(str(tmp_path/'prefs.ini'), QSettings.IniFormat))
+    try:
+        window.plugins.enable('nodescp')
+        service = window.plugins.plugins['nodescp'].instance
+        revision = service.revision()
+        create = dict(op='primitive.add', id='new', shape='Sphere')
+        sprite = dict(op='sprite.add', id='ship', texture=texture)
+        edits = [dict(op='primitive.add', id='existing', shape='Box'), create, sprite]
+        for invalid in [
+            dict(create, id='extra', segments=True), dict(create, id='extra', segments=129),
+            dict(create, id='extra', shape='Unknown'), dict(create, id='extra', solid=1),
+            dict(create, id='extra', position=[1]), dict(create, id='player'),
+            dict(create, id='extra', scale=[0, 1, 1]), dict(create, id='extra', material='missing'),
+            dict(sprite, id='bad', texture='assets/../sheet.png'),
+            dict(sprite, id='bad', texture='assets/missing.png'),
+            dict(sprite, id='bad', texture='assets/broken.png'),
+            dict(sprite, id='bad', frame=1), dict(sprite, id='bad', columns=3),
+            dict(create, id='extra', shape='Torus'),
+        ]:
+            for method in ('edit.preview', 'edit.apply'):
+                with pytest.raises(ValueError):
+                    service.dispatch(method, dict(revision=revision, operations=[*edits, invalid]))
+            assert service.revision() == revision and not window.dirty
+            assert window.adapter.graph.undo_stack().count() == 0
+            assert {p: p.read_bytes() for p in (root/'assets').rglob('*') if p.is_file()} == files
+
+        bad_wire = {'op':'wire.connect', 'from':['start','wrong'], 'to':['award','In']}
+        for method in ('edit.preview', 'edit.apply'):
+            reply = request(app, service.endpoint, method, revision=revision,
+                            operations=[*edits, *score_edits(), bad_wire])
+            assert 'problems' in reply and service.revision() == revision
+
+        def fail_commit(*args):
+            raise RuntimeError('Simulated failure after mesh installation')
+
+        with monkeypatch.context() as patch:
+            patch.setattr(window, 'push_scene', fail_commit)
+            with pytest.raises(RuntimeError, match='Simulated failure'):
+                service.dispatch('edit.apply', dict(revision=revision, operations=[*edits, *score_edits()]))
+        assert service.revision() == revision and not window.dirty
+        assert window.adapter.graph.undo_stack().count() == 0
+        assert {p: p.read_bytes() for p in (root/'assets').rglob('*') if p.is_file()} == files
+        assert service.dispatch('project.read', dict(section='textures'))['textures'] == ['assets/broken.png', texture]
+        repeated = [dict(create, id='second'), dict(sprite, id='other')]
+        result = service.dispatch('edit.apply', dict(revision=revision, operations=[*edits, *repeated]))
+        assert result['elements']['0']['mesh'] == original
+        assert result['elements']['2']['asset'] == window.scene['sprite_assets'][0]['id']
+        assert result['elements']['1']['mesh'] == result['elements']['3']['mesh']
+        assert len(list((root/'assets/primitives').glob('sphere-*.gltf'))) == 1
+        assert result['elements']['2']['asset'] != result['elements']['4']['asset']
+    finally:
+        window.dirty = False
+        window.close()
+
+
 def test_edit_existing_flappy_function(app, tmp_path):
     sample = ROOT / 'templates/games/flappy_bird'
     path = tmp_path / 'Flappy' / 'flappy_bird.nen'
@@ -63,8 +217,11 @@ def test_edit_existing_flappy_function(app, tmp_path):
         fid = next(f['id'] for f in info['functions'] if f['name'] == 'Flap')
         graph = service.dispatch('project.read', dict(section='graph', function=fid))['graph']
         node = next(n for n in graph['nodes'] if n['values'].get('Name') == 'velocity')
-        service.dispatch('edit.apply', dict(revision=info['revision'], function=fid,
-                         operations=[dict(op='node.set', id=node['id'], values={'Value':8.0})]))
+        params = dict(revision=info['revision'], function=fid,
+                      operations=[dict(op='node.set', id=node['id'], values={'Value':8.0})])
+        assert service.dispatch('edit.preview', params)['changes']['nodes']['updated'] == [node['id']]
+        assert service.revision() == info['revision']
+        service.dispatch('edit.apply', params)
         changed = service.dispatch('project.read', dict(section='graph', function=fid))['graph']
         assert next(n for n in changed['nodes'] if n['id'] == node['id'])['values']['Value'] == 8.0
         w.actions['Undo'].trigger()
@@ -106,6 +263,14 @@ def test_settings_and_external_authoring(app, tmp_path):
     assert not w.dirty and w.adapter.graph.undo_stack().count() == 0
     after = call('edit.apply', revision=before, operations=score_edits())['result']['revision']
     assert w.dirty
+    remove = [dict(op='node.remove', id='award')]
+    assert 'revision' in call('edit.preview', revision=before, operations=remove)['error']
+    changes = call('edit.preview', revision=after, operations=remove)['result']['changes']
+    assert changes['nodes']['removed'] == ['award']
+    assert changes['wires']['removed'] == [{'from': ['start', 'Out'], 'to': ['award', 'In']}]
+    cancel = [dict(op='variable.set', name='score', value=3), score_edits()[0]]
+    assert call('edit.preview', revision=after, operations=cancel)['result']['changes'] == {}
+    assert w.dirty and w.adapter.graph.undo_stack().count() == 1
     assert 'error' in call('project.save', revision=before)
     w.actions['Undo'].trigger()
     assert not w.dirty
@@ -117,6 +282,8 @@ def test_settings_and_external_authoring(app, tmp_path):
     current = call('project.read')['result']
     layout = current['layouts'][0]['id']
     edits = [dict(op='widget.add', template=layout, widget='Button')]
+    preview = call('edit.preview', revision=current['revision'], operations=edits)['result']
+    assert preview['changes']['ui_assets']['updated'] == [layout]
     result = call('edit.apply', revision=current['revision'], operations=edits)['result']
     assert result['elements']['0'] in w.scene['ui_assets'][0]['rml']
     assert call('project.validate')['result']['valid']

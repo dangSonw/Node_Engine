@@ -4,9 +4,10 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import uuid
-from .scene import asset_path, entity_text
+from .scene import asset_path, entity_text, finite_number
 
 EXTENSIONS = ('.wav', '.ogg', '.mp3', '.flac')
+MAX_CONTACT_SOUNDS = 32
 
 
 def new_asset(file, name='Sound'):
@@ -36,6 +37,38 @@ def validate_assets(values):
 
 def scene_assets(scene):
     return list(validate_assets(scene.get('audio_assets',[])).values())
+
+
+def contact_sounds(scene):
+    return scene.get('features', {}).get('gameplay', {}).get('contact_sounds', [])
+
+
+def validate_contact_sounds(rules, assets):
+    if not isinstance(rules, list) or len(rules) > MAX_CONTACT_SOUNDS:
+        raise ValueError(f'At most {MAX_CONTACT_SOUNDS} contact sounds are allowed')
+    pairs = set()
+    for rule in rules:
+        if not isinstance(rule, dict) or set(rule) != {'first', 'second', 'dry', 'wet', 'min_speed', 'volume'}:
+            raise ValueError('Invalid contact sound fields')
+        for surface in (rule['first'], rule['second']):
+            if surface is None:
+                continue
+            if (not isinstance(surface, list) or len(surface) != 2 or
+                    not all(finite_number(n) for n in surface) or
+                    not 0 <= surface[0] <= 10 or not 0 <= surface[1] <= 1):
+                raise ValueError('Contact surface requires friction 0–10 and restitution 0–1')
+        pair = frozenset(tuple(rule[key] or ()) for key in ('first', 'second'))
+        if pair in pairs:
+            raise ValueError('Duplicate contact surface pair')
+        pairs.add(pair)
+        for key in ('dry', 'wet'):
+            sid = rule[key]
+            if not isinstance(sid, str) or (sid not in assets and (key == 'dry' or sid)):
+                raise ValueError(f'Choose a valid {key} contact sound')
+        if not finite_number(rule['min_speed']) or not .01 <= rule['min_speed'] <= 10000:
+            raise ValueError('Minimum contact speed must be between 0.01 and 10000')
+        if not finite_number(rule['volume']) or not 0 <= rule['volume'] <= 1:
+            raise ValueError('Contact volume must be between 0 and 1')
 
 
 def put_asset(scene, asset):

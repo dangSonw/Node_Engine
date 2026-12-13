@@ -3,9 +3,18 @@ from .scene import finite_number
 import math
 
 
+# Editor shortcuts. Scenes store the two coefficients directly on each body.
+SURFACE_PRESETS = {
+    'Default': dict(friction=.5, restitution=0.),
+    'Ice': dict(friction=.02, restitution=.05),
+    'Wood': dict(friction=.55, restitution=.25),
+    'Rubber': dict(friction=1., restitution=.8),
+}
+
+
 def default_body():
     return dict(shape='box', motion='dynamic', half_extents=[.5, .5, .5], radius=.5,
-                half_height=.5, mass=1., friction=.5, restitution=0., gravity_scale=1.,
+                half_height=.5, mass=1., **SURFACE_PRESETS['Default'], gravity_scale=1.,
                 linear_damping=.05, angular_damping=.05, mask=4294967295,
                 sensor=False, continuous=False, enabled=True)
 

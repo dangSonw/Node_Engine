@@ -4,7 +4,7 @@
 
 NodeEngine is a Windows editor for building 2D and 3D games with visual graphs and portable apps with interactive layouts. Preview a project as you edit, export a standalone C++ game, or package an app for the browser or Android.
 
-[Windows releases](https://github.com/dangSonw/Node_Engine/releases) · [Getting started](docs/getting-started.md) · [Documentation](docs/README.md) · [What's new in 1.7.0](docs/release-1.7.0.md)
+[Windows releases](https://github.com/dangSonw/Node_Engine/releases) · [Getting started](docs/getting-started.md) · [Documentation](docs/README.md) · [What's new in 1.8.2](docs/release-1.8.2.md)
 
 ## Willowmere
 

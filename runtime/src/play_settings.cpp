@@ -53,6 +53,11 @@ void PlaySettings::environment(const Ctx& ctx) {
         ImGui::EndDisabled();
         ImGui::TextDisabled("0 keeps the time of day fixed.");
     }
+    if(scene.contains("weather")) {
+        auto& weather=scene.at("weather");
+        slider(weather,"intensity","Weather intensity",1,0,1,"%.2f");
+        if(weather.value("kind","")=="storm") check(weather,"lightning","Lightning flashes",false);
+    }
     if(scene.contains("wind")) {
         slider(scene.at("wind"),"strength","Wind strength",.08f,0,2,"%.2f");
         slider(scene.at("wind"),"speed","Wind speed",2.4f,0,15,"%.1f");
@@ -71,7 +76,7 @@ void PlaySettings::quality() {
         const bool eco=i==0, ultra=i==2;
         scale=eco?.70f:ultra?1.5f:1.f;
         auto& post=scene["post_process"];
-        post["enabled"]=true; post["fxaa"]=true;
+        post["enabled"]=true; post["fxaa"]=true; post["taa"]=ultra;
         post["bloom"]=eco?0:.04;
         post["saturation"]=ultra?.94:1.;
         auto& shadows=scene["shadows"];
@@ -112,6 +117,7 @@ void PlaySettings::quality() {
     if(scene.contains("lod")) {
         auto& lod=scene.at("lod");
         slider(lod,"pixel_bias","LOD threshold",1,.25f,3.f,"%.2fx");
+        slider(lod,"hysteresis","LOD hysteresis",.08f,0,.4f,"%.2f");
         check(lod,"enhance_near","Use close-up meshes nearby",false);
     }
     ImGui::TextDisabled("Render scale   %d%%",int(std::lround(scale*100)));
@@ -121,7 +127,11 @@ void PlaySettings::graphics() {
     if(post.is_null()) post=Json::object();
     check(post,"enabled","HDR tone mapping",false);
     ImGui::BeginDisabled(!post.value("enabled",false));
-    ImGui::SameLine(); check(post,"fxaa","FXAA",true);
+    check(post,"taa","Temporal AA",false);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(post.value("taa",false));
+    check(post,"fxaa","FXAA",true);
+    ImGui::EndDisabled();
     slider(post,"exposure","Exposure (EV)",0,-4,4,"%+.2f");
     slider(post,"bloom","Bloom",.2f,0,2,"%.2f");
     ImGui::EndDisabled();

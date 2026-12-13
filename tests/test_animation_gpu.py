@@ -1,8 +1,9 @@
-"""Compare animated GPU pixels to independently baked glTF geometry."""
+"""Compare animated GPU pixels to baked glTF geometry and indexed draws."""
 from copy import deepcopy
 import json
 import math
-from pathlib import Path
+import os
+import shutil
 import struct
 import subprocess
 import pytest
@@ -15,6 +16,68 @@ from editor.core.runtime_build import current
 from tools.create_animated_robot import create
 from tools.animation_fixture import add_accessor,write
 from tests.test_physics_scene import chain
+
+
+def test_distinct_pose_batches_match_indexed_draws(tmp_path):
+    build = ROOT / 'build'
+    exe = build / ('node_view.exe' if os.name == 'nt' else 'node_view')
+    assert current(exe)
+    batch_shaders = ('SkinBatch.vert.spv', 'SkinMotion.vert.spv')
+    for shader in batch_shaders:
+        assert (build / 'shaders' / shader).is_file()
+
+    # Only the private runtime falls back to indexed draws. Both still skin on the GPU.
+    fallback = tmp_path / 'indexed'
+    fallback.mkdir()
+    for file in (exe, *build.glob('*.dll')):
+        shutil.copy2(file, fallback)
+    shutil.copytree(build / 'fonts', fallback / 'fonts')
+    shutil.copytree(build / 'shaders', fallback / 'shaders', ignore=shutil.ignore_patterns(*batch_shaders))
+
+    root = create(tmp_path / 'robots')
+    scene = default_scene()
+    actor = scene['entities'].pop()
+    scene['entities'].append(dict(actor, id='camera', position=[0, .8, 4], camera=default_camera()))
+    scene['active_camera'] = 'camera'
+    poses = [('left', -1, .1), ('right', 1, .4)]
+    for name, x, _ in poses:
+        scene['entities'].append(dict(actor, id=name, mesh='robot.glb', position=[x, 0, 0]))
+
+    def compare(label, frames, speed, taa=False):
+        graph = GraphBuilder()
+        graph.add('start', 'On Game Start')
+        source = 'start'
+        for name, _, time in poses:
+            source = chain(graph, source,
+                           (name + '_play', 'Play Animation', {'Entity': name, 'Clip': 'Wave', 'Speed': speed}),
+                           (name + '_seek', 'Set Animation Time', {'Entity': name, 'Time': time}))
+        scene['features'] = {'3d': {'post_process': {'enabled': taa, 'taa': taa}}}
+        ir = root / f'{label}.ir.json'
+        save_json(ir, graph.compile(scene))
+
+        images = []
+        for runtime, mode in ((exe, 'batch'), (fallback / exe.name, 'indexed')):
+            capture = root / f'{label}-{mode}.bmp'
+            result = subprocess.run(
+                [runtime, '--ir', ir, '--project-root', root, '--frames', str(frames), '--capture', capture],
+                capture_output=True, timeout=30)
+            assert result.returncode == 0 and b'node_error' not in result.stdout, (result.stderr, result.stdout)
+            if runtime == exe:
+                assert b'Using indexed animation draws' not in result.stderr, result.stderr
+            image = QImage(str(capture))
+            assert not image.isNull(), capture
+            images.append(image)
+        assert images[0] == images[1], label
+        return images[0]
+
+    still = compare('still', frames=3, speed=0)
+    moving = compare('moving', frames=15, speed=1)
+    # Check motion on each side before temporal jitter can cause pixel differences.
+    half = still.width() // 2
+    for x in (0, half):
+        assert still.copy(x, 0, half, still.height()) != moving.copy(x, 0, half, moving.height())
+    compare('taa', frames=15, speed=1, taa=True)
+
 
 @pytest.fixture(scope='module')
 def gpu(tmp_path_factory):
@@ -37,17 +100,21 @@ def rows(doc,binary,accessor):
     a=doc['accessors'][accessor]; v=doc['bufferViews'][a['bufferView']]
     return [struct.unpack_from('<fff',binary,v.get('byteOffset',0)+a.get('byteOffset',0)+i*v.get('byteStride',12)) for i in range(a['count'])]
 
-@pytest.mark.parametrize('weighted',[False,True])
-def test_skinned_pose_matches_independent_baked_geometry(gpu,weighted):
+@pytest.mark.parametrize('influences', [1, 2, 16])
+def test_skinned_pose_matches_independent_baked_geometry(gpu, influences):
     doc,raw,run=gpu; animated=deepcopy(doc); binary=bytearray(raw)
     primitive=animated['meshes'][3]['primitives'][0]; count=animated['accessors'][primitive['attributes']['POSITION']]['count']
+    weighted = influences > 1
     if weighted:
-        # A normalized u8 pair across two sets, including a non-unit quantized sum.
-        primitive['attributes']['JOINTS_0']=add_accessor(animated,binary,[[0,0,0,0]]*count,'VEC4',code='B',component=5121)
-        primitive['attributes']['WEIGHTS_0']=add_accessor(animated,binary,[[128,0,0,0]]*count,'VEC4',code='B',component=5121)
-        primitive['attributes']['JOINTS_1']=add_accessor(animated,binary,[[3,0,0,0]]*count,'VEC4',code='B',component=5121)
-        primitive['attributes']['WEIGHTS_1']=add_accessor(animated,binary,[[128,0,0,0]]*count,'VEC4',code='B',component=5121)
-        for key in ('WEIGHTS_0','WEIGHTS_1'):animated['accessors'][primitive['attributes'][key]]['normalized']=True
+        # Each joint contributes half the result, even for non-unit quantized sums.
+        groups = [0, 3] if influences == 2 else [0, 3, 0, 3]
+        weights = [128, 0, 0, 0] if influences == 2 else [16] * 4
+        for index, joint in enumerate(groups):
+            joints = add_accessor(animated, binary, [[joint] * 4] * count, 'VEC4', code='B', component=5121)
+            values = add_accessor(animated, binary, [weights] * count, 'VEC4', code='B', component=5121)
+            animated['accessors'][values]['normalized'] = True
+            primitive['attributes'][f'JOINTS_{index}'] = joints
+            primitive['attributes'][f'WEIGHTS_{index}'] = values
     baked=deepcopy(animated); baked_binary=bytearray(binary)
     angle=math.radians(150); pivot=(.3125,1.03125); output=[]
     for x,y,z in rows(animated,binary,primitive['attributes']['POSITION']):
@@ -63,6 +130,22 @@ def test_skinned_pose_matches_independent_baked_geometry(gpu,weighted):
     z,reference=run(baked,baked_binary,'baked-weighted' if weighted else 'baked',False)
     assert a.returncode==z.returncode==0,a.stderr+z.stderr
     assert not image.isNull() and image==reference
+
+def test_pose_enters_camera_from_offscreen_bind_pose(gpu):
+    original, raw, run = gpu
+    shifted = deepcopy(original)
+    binary = bytearray(raw)
+    root = shifted['skins'][0]['skeleton']
+    shifted['nodes'][root]['translation'] = [150, 0, 0]
+    wave = next(clip for clip in shifted['animations'] if clip['name'] == 'Wave')
+    wave['channels'].append(dict(sampler=len(wave['samplers']), target=dict(node=root, path='translation')))
+    wave['samplers'].append(dict(input=add_accessor(shifted, binary, [[0], [1]], 'SCALAR'),
+                                 output=add_accessor(shifted, binary, [[150, 0, 0], [0, 0, 0]], 'VEC3')))
+    result, image = run(shifted, binary, 'enter-camera')
+    baseline, reference = run(original, raw, 'centered')
+    assert result.returncode == baseline.returncode == 0, result.stderr + baseline.stderr
+    assert not image.isNull() and image == reference
+
 
 def test_unskinned_mesh_node_animation_matches_baked_translation(gpu):
     original,raw,run=gpu; doc=deepcopy(original); binary=bytearray(raw)

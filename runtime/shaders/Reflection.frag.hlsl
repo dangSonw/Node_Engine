@@ -9,6 +9,7 @@ IMAGE(Scene,0) IMAGE(Depth,1) IMAGE(Half,2) IMAGE(Quarter,3) IMAGE(Planar,4) IMA
 cbuffer Reflect:register(b0,space3) {
     float4x4 inv,vp,previous,local;
     float4 eye,plane,bounds,options,env,horizon,zenith,sun,direction;
+    float4 waterPeriod;
 };
 float2 screen(float4 h){return h.xy/h.w*float2(.5,-.5)+.5;}
 float3 world(float2 uv,float z){float4 h=mul(inv,float4(uv*float2(2,-2)+float2(-1,1),z,1));return h.xyz/h.w;}
@@ -25,10 +26,7 @@ float4 main(float2 uv:TEXCOORD0):SV_Target0{
         return float4(base,0);
     float3 normal=plane.xyz;
     if(waterPeriod.x>0 && waterPeriod.y>0) {
-        float h=waterPeriod.x/32;
-        float3 dx=float3(2*h,0,0)+waterSample(l.xz+float2(h,0)).xyz-waterSample(l.xz-float2(h,0)).xyz;
-        float3 dz=float3(0,0,2*h)+waterSample(l.xz+float2(0,h)).xyz-waterSample(l.xz-float2(0,h)).xyz;
-        normal=normalize(mul(cross(dz,dx),(float3x3)local));
+        normal=normalize(mul(waterNormal(l.xz,waterPeriod.x),(float3x3)local));
     }
     if(waterPeriod.z>0) normal=rippleNormal(normal,pos.xz,waterPeriod.w,waterPeriod.z);
     float3 ray=reflect(I,normal);

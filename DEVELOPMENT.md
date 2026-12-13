@@ -1,5 +1,23 @@
 # NodeEngine development notes
 
+## Incremental checks
+
+Run `python -m tools.test_affected --list` to inspect the selection for local Git changes.
+Omit `--list` to execute it. Pass one or more repository-relative paths to focus on a specific edit.
+
+* `python -m tools.test_affected editor/ui/main_window.py` runs editor, scene and layout tests.
+* `python -m tools.test_affected runtime/src/display.cpp` runs rendering, GPU, camera and material tests.
+* `python -m tools.test_affected packaging/windows/stage.py` checks packaging, models, assets and native stamps.
+
+Shared inputs, unknown paths and empty selections run the complete suite.
+Use `python -m pytest --clean-native tests` for release validation. Local native tests share
+one build per worker under `.cache/native-tests`. Set `NODE_ENGINE_NATIVE_TEST_BUILD` to
+choose a dedicated test build. Each test has private generated files and each worker owns the
+compiled copies exclusively. A concurrent session that finds a locked build gets a temporary one.
+Compare a fresh build, an unchanged repeat and a source edit on the same machine. The session
+summary reports wall times for configuration, build and host runs plus cumulative Ninja compile
+and link times. Parallel jobs overlap, so those totals can exceed elapsed time.
+
 Earlier development milestones and source-workflow notes follow. See the [installation and platform guide](docs/getting-started.md) for the current release.
 
 The working milestone is a **desktop graph editor with a native scene preview**.

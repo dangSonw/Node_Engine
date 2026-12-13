@@ -4,14 +4,42 @@ These types are intentionally data first: the editor, preview and exported game
 can validate the same JSON contracts before a renderer or platform backend is
 selected.  The algorithms are also useful for headless gameplay tests.
 """
+from array import array
 from collections import deque
 from dataclasses import dataclass, field
 import heapq
 import math
 import time
 
+from .data_types import variable
+
 
 ATMOSPHERES = ("Dawn","Day","Sunset","Night","Fantasy","Dark fantasy","Mystic")
+
+WEATHER_WIND = {
+    "drizzle": (0.8, 0.0),
+    "rain": (2.0, 0.0),
+    "storm": (9.0, 2.0),
+    "snow": (0.7, 0.0),
+    "blizzard": (7.0, 2.0),
+    "dust": (6.0, 1.0),
+    "fog": (1.0, 0.0),
+}
+
+WEATHER_ZONE_KINDS = ("drizzle", "rain", "storm", "snow", "blizzard")
+MAX_WEATHER_ZONES = 8
+WEATHER_ZONE_LIMIT = 1_000_000
+
+WEATHER_CONTROLS = {
+    "intensity": ("Intensity", 0, 1, 1.0),
+    "particles": ("Particle limit", 0, 32768, 8192),
+    "wind_x": ("Wind X", -40, 40, None),
+    "wind_z": ("Wind Z", -40, 40, None),
+    "surface": ("Surface effect", 0, 1, 1.0),
+    "friction_multiplier": ("Exposed friction multiplier", 0, 2, 1.0),
+    "dry_seconds": ("Drying time (seconds)", 0, 86400, 0.0),
+    "seed": ("Random seed", 0, 1000000, 42),
+}
 
 POST_CONTROLS = {
     'exposure': ('Exposure (EV)', -10, 10, 0),
@@ -313,7 +341,7 @@ class AIController:
 
 class WorldStreamer:
     def __init__(self, radius=1):
-        if radius < 0 or radius > 64:
+        if type(radius) is not int or not 0 <= radius <= 64:
             raise ValueError("World streaming radius must be between 0 and 64")
         self.radius, self.loaded = radius, set()
 
@@ -493,6 +521,69 @@ class EditorDebugState:
         return result
 
 
+def weather_multiplier_valid(name, value):
+    """Accept legacy numbers and typed numeric scene variables."""
+    try:
+        _text(name, "Weather intensity variable", 128)
+        kind, _ = variable(value)
+    except ValueError:
+        return False
+    return bool(name.strip()) and kind in ("float", "int")
+
+
+def validate_weather_zones(zones):
+    if not isinstance(zones, list) or len(zones) > MAX_WEATHER_ZONES:
+        raise ValueError(f"Weather zones must be a list of up to {MAX_WEATHER_ZONES} rectangles")
+    for index, zone in enumerate(zones, 1):
+        label = f"Weather zone {index}"
+        if not isinstance(zone, dict) or zone.keys() - {"min", "max", "dry_seconds", "surface"}:
+            raise ValueError(f"{label} expects min, max, dry_seconds and optional surface")
+        for key in ("min", "max"):
+            point = zone.get(key)
+            if not isinstance(point, list) or len(point) != 2 or not all(
+                type(v) in (int, float) and -WEATHER_ZONE_LIMIT <= v <= WEATHER_ZONE_LIMIT for v in point
+            ):
+                raise ValueError(f"{label} {key} needs [X, Z] between {-WEATHER_ZONE_LIMIT} and {WEATHER_ZONE_LIMIT}")
+        # The renderer and contact queries compare single-precision world coordinates.
+        low, high = array("f", zone["min"]), array("f", zone["max"])
+        if low[0] >= high[0] or low[1] >= high[1]:
+            raise ValueError(f"{label} min must be below max on both axes at float32 precision")
+        for key in ("dry_seconds", "surface"):
+            if key == "surface" and key not in zone:
+                continue
+            value = zone.get(key)
+            _, minimum, maximum, _ = WEATHER_CONTROLS[key]
+            if type(value) not in (int, float) or not minimum <= value <= maximum:
+                raise ValueError(f"{label} {key} must be between {minimum} and {maximum}")
+
+
+def _validate_weather(weather, variables):
+    if not isinstance(weather, dict):
+        raise ValueError("features.3d.weather must be an object")
+    kind = weather.get("kind")
+    if not isinstance(kind, str) or kind not in WEATHER_WIND:
+        raise ValueError("Unknown weather kind")
+    if "zones" in weather:
+        validate_weather_zones(weather["zones"])
+        if weather["zones"] and kind not in WEATHER_ZONE_KINDS:
+            raise ValueError("Weather zones require rain or snow")
+    for key, (label, low, high, _) in WEATHER_CONTROLS.items():
+        if key not in weather:
+            continue
+        value = weather[key]
+        if key in ("particles", "seed") and type(value) is not int:
+            raise ValueError(f"Weather {key} must be an integer")
+        if type(value) not in (int, float) or not low <= value <= high:
+            raise ValueError(f"Weather {label.lower()} must be between {low} and {high}")
+    lightning = weather.get("lightning", False)
+    if type(lightning) is not bool or (lightning and kind != "storm"):
+        raise ValueError("Weather lightning must be boolean and can only be enabled for storms")
+    if "intensity_variable" in weather:
+        name = _text(weather["intensity_variable"], "Weather intensity variable", 128)
+        if not isinstance(variables, dict) or not weather_multiplier_valid(name, variables.get(name)):
+            raise ValueError("Weather intensity variable must reference a numeric scene variable")
+
+
 def validate_feature_document(document):
     """Validate optional scene feature sections without changing old projects.
 
@@ -546,6 +637,8 @@ def validate_feature_document(document):
             _relative_path(path, "Runtime texture path")
 
     three_d = sections.get("3d", {})
+    if "weather" in three_d:
+        _validate_weather(three_d["weather"], document.get("variables", {}))
     if "lod" in three_d:
         lod=three_d["lod"]
         if not isinstance(lod,dict) or not isinstance(lod.get("models"),dict) or not 0<=_finite(lod.get("radius",25),"Model LOD radius")<=10000:
@@ -554,6 +647,7 @@ def validate_feature_document(document):
         if (not isinstance(pixels,dict) or not pixels.keys()<=lod["models"].keys() or
                 any(not 0<_finite(n,"LOD pixel threshold")<=16384 for n in pixels.values()) or
                 not .25<=_finite(lod.get("pixel_bias",1),"LOD threshold multiplier")<=3 or
+                not 0<=_finite(lod.get("hysteresis",.08),"LOD hysteresis")<=.4 or
                 type(lod.get("front_to_back",False)) is not bool or type(lod.get("enhance_near",False)) is not bool):
             raise ValueError("Invalid screen-space model detail")
         for near,far in lod["models"].items():
@@ -585,7 +679,7 @@ def validate_feature_document(document):
         post = three_d["post_process"]
         if not isinstance(post, dict):
             raise ValueError("Post processing must be an object")
-        for key in ("enabled", "fxaa"):
+        for key in ("enabled", "fxaa", "taa"):
             if key in post and type(post[key]) is not bool:
                 raise ValueError(f"Post processing {key} must be boolean")
         for key, (label, low, high, default) in POST_CONTROLS.items():
@@ -623,6 +717,8 @@ def validate_feature_document(document):
         if name in effect_ids: raise ValueError("Duplicate effect ID")
         effect_ids.add(name)
         _text(effect.get("entity"),"Effect anchor")
+        if type(effect.get("seed", 42)) is not int or not 0 <= effect.get("seed", 42) <= 1_000_000:
+            raise ValueError("Effect seed must be an integer between 0 and 1000000")
         _finite_vector(effect.get("color",[1,.48,.12]),3,"Effect RGB",0,10)
         for key,lo,hi,default in (("radius",.01,100,.3),("opacity",0,1,.75),("rate",0,256,24),("lifetime",.05,20,1.5),
                                   ("speed",0,100,2),("gravity",-100,100,1),("softness",0,10,.3),("density",0,10,1)):
@@ -666,6 +762,9 @@ def validate_feature_document(document):
             raise ValueError("Invalid cascade quality")
         if not .5 <= _finite(settings.get("distance",40),"Shadow distance") <= 2000 or not 0 <= _finite(settings.get("bias",.0006),"Shadow bias") <= .1:
             raise ValueError("Shadow distance or bias out of range")
+    light_budget = three_d.get("light_budget", 4)
+    if type(light_budget) is not int or not 1 <= light_budget <= 32:
+        raise ValueError("Active light budget must be an integer from 1 to 32")
     lights = three_d.get("lights", [])
     if not isinstance(lights, list) or len(lights) > 1024:
         raise ValueError("features.3d.lights must be an array")
@@ -744,6 +843,24 @@ def validate_feature_document(document):
         if not isinstance(stream, dict):
             raise ValueError("Gameplay world_streaming must be an object")
         WorldStreamer(stream.get("radius", 1))
+        for field in ("cache_mib", "prefetch_mib", "upload_mib_per_frame"):
+            budget = stream.get(field, 0)
+            if type(budget) is not int or not 0 <= budget <= 512:
+                raise ValueError(f"World streaming {field} must be an integer from 0 to 512")
+        def valid_cell(cell):
+            return isinstance(cell, list) and len(cell) == 2 and all(type(v) is int for v in cell)
+        chunks = stream.get("chunks", [])
+        if not isinstance(chunks, list) or len(chunks) > 65536 or not all(map(valid_cell, chunks)):
+            raise ValueError("World streaming chunks require integer cell pairs")
+        assignments = stream.get("entity_cells", {})
+        if not isinstance(assignments, dict) or len(assignments) > 65536:
+            raise ValueError("World streaming entity_cells must map entity IDs to cells")
+        if assignments:
+            available = set(map(tuple, chunks))
+            entities = {e.get("id") for e in document.get("entities", []) if isinstance(e, dict)}
+            for entity, cell in assignments.items():
+                if entity not in entities or not valid_cell(cell) or tuple(cell) not in available:
+                    raise ValueError("World streaming requires an existing entity and a declared chunk")
     if "inventory" in gameplay:
         inventory = gameplay["inventory"]
         if not isinstance(inventory, dict):

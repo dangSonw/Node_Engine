@@ -94,16 +94,28 @@ def mesh_document(name,positions,normals,uv,indices,*,double_sided=False,colors=
                 bufferViews=views,accessors=accessors)
 
 
-def primitive_asset(root,shape,sides=32):
+def primitive_file(shape,sides=32):
+    """Return the project path and glTF text without writing a file."""
     model=primitive_gltf(shape,sides)
     model['asset']['extras']={'shape':shape,'segments':sides if shape not in ('Box','Quad','Plane') else 32}
-    return store_mesh(root,'primitives',shape.lower(),model)
+    return _mesh_file('primitives',shape.lower(),model)
+
+
+def _mesh_file(folder,name,model):
+    data=json.dumps(model,separators=(',',':'))
+    digest=hashlib.sha256(data.encode()).hexdigest()[:16]
+    return f'assets/{folder}/{name}-{digest}.gltf',data
+
+
+def primitive_asset(root,shape,sides=32):
+    return _write_mesh(root,*primitive_file(shape,sides))
 
 
 def store_mesh(root,folder,name,model):
-    data=json.dumps(model,separators=(',',':'))
-    digest=hashlib.sha256(data.encode()).hexdigest()[:16]
-    relative=f'assets/{folder}/{name}-{digest}.gltf'
+    return _write_mesh(root,*_mesh_file(folder,name,model))
+
+
+def _write_mesh(root,relative,data):
     target=project_child(root,relative)
     if target.exists() and target.read_text('utf-8')!=data:
         raise ValueError(f'Generated primitive asset was modified: {relative}')

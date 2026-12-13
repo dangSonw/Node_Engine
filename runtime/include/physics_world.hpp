@@ -6,6 +6,7 @@
 #include <vector>
 
 namespace rt {
+struct SurfaceLevels;
 struct PhysicsPart {
     std::string shape="box";
     Vec3 position{0}, half_extents{.5};
@@ -41,6 +42,9 @@ struct PhysicsContact {
     std::string first, second, phase; // enter, stay, exit; entity IDs sorted
     Vec3 point{0}, normal{0}; // normal points from first to second
     bool sensor=false;
+    // Transient mixer inputs, consumed only on entry during the current step.
+    double closing_speed=0;
+    bool wet=false;
 };
 struct CharacterSettings {
     double max_slope=45, step_height=.3, floor_snap=.4, max_strength=100;
@@ -100,7 +104,10 @@ public:
     bool reshape_character(const std::string&,const PhysicsBody& geometry);
     void gravity(Vec3);
     // One fixed simulation step; the host owns accumulation and frame ordering.
-    void step(double seconds);
+    // Surface levels blend the exposed friction multiplier at each contact.
+    void step(double seconds,double exposed_friction=1,Vec3 to_sky=Vec3(0,72,0),bool wet_impacts=false,
+              const SurfaceLevels* levels=nullptr);
+    std::array<double,2> surface(const std::string& id) const;
     // Events belong to the most recent step; no gameplay runs inside Jolt callbacks.
     const std::vector<PhysicsContact>& contacts() const;
     Json checkpoint() const;

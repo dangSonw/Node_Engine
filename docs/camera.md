@@ -111,10 +111,43 @@ recorded in the validation report rather than treated as warning-free output.
 position for a graph-supplied time. The interpreter and generated C++ paths
 share validation for finite three-dimensional values and strictly increasing
 keyframe times. A graph can feed the result into ordinary transform/camera
-nodes; rail authoring, blending and timeline editing remain open.
+nodes.
+
+### Cutscene Timeline
+
+Open **Scene → Cutscene Timeline…** and choose an action, then **Add Cue**.
+Type a time in game seconds, or drag the playhead and click **Set Selected Time**.
+**Move Up** and **Move Down** order actions with matching times.
+
+Click **Preview Frame** to open the native view at the playhead. Drag the
+playhead to seek, click **Play** to continue, or select a row and click
+**Play from Cue** to start at its exact time. **Pause** holds the pose.
+The preview uses the current draft. It restores the latest camera and each
+actor's clip, wrapping looping clips and holding the last pose of finished
+clips. Later cuts run in timeline order. If prompted, run **Build Game**
+to prepare the native viewer.
+
+The preview runs camera and animation cues in a separate, muted runtime.
+For sound, events, markers and gameplay effects, confirm with **OK** and
+press **F5**. **Cancel** discards the draft. Undo restores the previous
+timeline after applying. The static scene view skips playback.
+
+- **Camera cut** activates an existing camera entity.
+- **Play animation** selects a clip from the chosen entity's glTF or GLB mesh.
+- **Play sound** assigns a sound asset to a named voice. Reusing the name
+  replaces that voice. **Stop sound** requires a previously played voice.
+- **Broadcast event** dispatches a project event with its parameter defaults.
+  Connect its **On** node to gameplay actions. **Log marker** writes to the game log.
+
+Each scene stores up to 255 cues in `features.3d.cutscene`. Compilation adds
+temporary **On Scene Loaded** branches to the gameplay graph. Each distinct
+positive time uses one scaled **Delay** from scene entry, sharing the runtime's
+256 pending continuations with other graph logic. Actions at time zero run
+immediately. The editor checks clip names against the selected model when applying
+edits. Recheck these names after replacing a model outside the editor.
 
 Multiple viewports, camera masks, game orbit gestures, camera blending/shake,
-collision avoidance, rails and cinematic timelines remain open. The current
+collision avoidance, rails and continuous camera track editing remain open. The current
 camera writes produce complete node-level errors, but camera gizmos, viewport
 selection and dedicated camera transform tools are not implemented. This does
 not close the full Camera & Cinematics category or the engine goal.

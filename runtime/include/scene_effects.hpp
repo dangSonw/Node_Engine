@@ -4,6 +4,7 @@
 #include <deque>
 namespace rt {
 class Display;
+struct Weather;
 class SceneEffects {
     struct Particle {glm::vec3 p,v; double born;};
     struct TrailPoint {glm::vec3 p; double born;};
@@ -19,9 +20,11 @@ class SceneEffects {
     SDL_GPUSampler* nearest=nullptr;
     SDL_GPUGraphicsPipeline* sprites=nullptr;
     SDL_GPUGraphicsPipeline* volume=nullptr;
+    SDL_GPUGraphicsPipeline* precipitation=nullptr;
+    SDL_GPUTextureFormat format;
 public:
     SceneEffects(SDL_GPUDevice*,SDL_GPUTextureFormat);
     ~SceneEffects();
-    void render(Display&,SDL_GPUCommandBuffer*,SDL_GPUTexture*,const Json&,Ctx&,glm::mat4,glm::mat4);
+    void render(Display&,SDL_GPUCommandBuffer*,SDL_GPUTexture*,const Json&,const Weather&,Ctx&,glm::mat4,glm::mat4);
 };
 }

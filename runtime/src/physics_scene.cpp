@@ -1,6 +1,7 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "runtime.hpp"
 #include "water.hpp"
+#include "weather.hpp"
 #include <glm/gtx/euler_angles.hpp>
 
 namespace rt {
@@ -124,7 +125,23 @@ void ConfigureFixedUpdate(Ctx& c,const Json& program,std::function<void(Ctx&)> c
     if(statements.empty()) { c.fixed_update={}; return; }
     c.fixed_update=compiled?std::move(compiled):std::function<void(Ctx&)>([statements](Ctx& c){ Execute(c,statements); });
 }
+static void StepWithWeather(Ctx& c) {
+    const auto& features=FeatureMetadata(c);
+    const auto three=features.find("3d");
+    if(three==features.end() || !three->contains("weather")) return c.physics->step(FixedStep);
+    const auto& weather=three->at("weather");
+    const auto multiplier=weather.value("friction_multiplier",1.);
+    const bool wet_sounds=HasWetContactSounds(c);
+    if(multiplier==1 && !wet_sounds) return c.physics->step(FixedStep);
+    const auto levels=SceneSurfaceLevels(weather,c,WeatherIntensity(weather,c));
+    if(levels.maximum()<=0) return c.physics->step(FixedStep);
+    const auto& profile=WeatherProfile(weather);
+    const Vec3 to_sky(-weather.value("wind_x",profile.wind_x),profile.fall_speed,-weather.value("wind_z",profile.wind_z));
+    c.physics->step(FixedStep,multiplier,glm::normalize(to_sky)*72.,wet_sounds && profile.wetness>0,&levels);
+}
 void AdvancePhysics(Ctx& c) {
+    // Weather also runs in scenes without rigid bodies, once per scaled game frame.
+    if(c.world) AdvanceSurfaceWeather(c);
     if(!c.physics&&!c.fixed_update) return;
     Require(!c.physics_advancing&&std::isfinite(c.dt)&&c.dt>=0&&c.dt<=1,"Physics frame delta must be 0..1 seconds outside simulation");
     struct Guard { Ctx& c; double dt; ~Guard(){c.dt=dt;c.physics_advancing=false;} } guard{c,c.dt};
@@ -137,7 +154,8 @@ void AdvancePhysics(Ctx& c) {
         SyncPhysics(c);
         if(c.physics) {
             ApplyWaterBuoyancy(c,c.physics_scene.ticks*FixedStep);
-            c.physics->step(FixedStep);
+            StepWithWeather(c);
+            PlayContactSounds(c);
         }
         std::vector<std::pair<int,std::string>> order;
         for(const auto& [id,binding]:c.physics_scene.bodies) {

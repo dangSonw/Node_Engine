@@ -7,6 +7,8 @@ struct Ctx;
 struct AudioSystem;
 std::shared_ptr<AudioSystem> CreateAudioSystem(const Json&);
 void PrepareAudio(Ctx&,const std::filesystem::path&,bool playback=false);
+bool HasWetContactSounds(const Ctx&);
+void PlayContactSounds(Ctx&);
 void AdvanceAudio(Ctx&);
 void AdvanceAudio(Ctx&,double seconds);
 void PauseAudioOutput(Ctx&,bool);

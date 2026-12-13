@@ -1,12 +1,15 @@
 #define SDL_MAIN_USE_CALLBACKS 1
 #include "display.hpp"
+#include "mesh_prefetch.hpp"
 #include "channel.hpp"
+#include "lan_game.hpp"
 #include "graph_debugger.hpp"
 #ifndef NODE_ENGINE_COMPILED
 #include "preview_patch.hpp"
 #endif
 #include "input_devices.hpp"
 #include <SDL3/SDL_main.h>
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -34,6 +37,7 @@ struct App {
     std::unique_ptr<rt::Display> display;
     std::unique_ptr<rt::GamepadDevices> gamepads;
     std::unique_ptr<rt::Channel> channel;
+    std::unique_ptr<rt::LanGame> lan;
     rt::GraphDebugger debugger;
     void configure_debugger(const rt::Json& options) {
         debugger.configure(options);
@@ -75,7 +79,7 @@ struct App {
             }
         };
     }
-    std::filesystem::path root, save_root;
+    std::filesystem::path root, save_root, capture_frames;
     bool running=false, started=false, quit=false;
     uint64_t previous=0, rendered=0, limit=0;
     bool redraw=true;
@@ -90,7 +94,10 @@ struct App {
             {"frustum_culled",display->culled},{"lod_swaps",display->lod_swaps},
             {"shadow_triangles",display->shadow_triangles},{"mirror_triangles",display->mirror_triangles},{"scene_width",display->scene_width},{"scene_height",display->scene_height}};
         if(display->gpu_timer) display->gpu_timer->collect();
-        if(display->gpu_timer && display->gpu_timer->result) metrics["gpu_pass_ms"]=*display->gpu_timer->result;
+        if(display->gpu_timer && display->gpu_timer->result) {
+            metrics["gpu_pass_ms"]=*display->gpu_timer->result;
+            metrics["gpu_animation_ms"]=display->gpu_timer->animation_ms;
+        }
         event(std::move(metrics));
         sample_frames=0; last_sample=now;
     }
@@ -101,6 +108,19 @@ struct App {
     std::map<unsigned long long,std::vector<rt::Json>> ui_replay;
     bool ui_replay_enabled=false;
     bool replay_enabled=false;
+    bool trace_walk=false,trace_streaming=false;
+    void walk_sample(const char* stage) {
+        if(!trace_walk || !ctx.world) return;
+        rt::Json sample={{"event","walk_input"},{"stage",stage},{"frame",ctx.frame},
+            {"focused",input_focus()},{"sdl_focused",SDL_GetKeyboardFocus()==display->window},
+            {"relative",SDL_GetWindowRelativeMouseMode(display->window)},{"settings",settings_open()},
+            {"replay",replay_enabled},{"held",ctx.keys.contains("W")},
+            {"pressed",ctx.input.pressed.contains("W")},{"released",ctx.input.released.contains("W")}};
+        if(ctx.input.axes.contains("walk")) sample["walk"]=rt::InputAxis(ctx,"walk");
+        const auto camera=rt::GetActiveCamera(ctx);
+        if(!camera.id.empty()) sample["camera"]=rt::vec_json(rt::GetWorldPosition(ctx,camera));
+        event(std::move(sample));
+    }
     bool cursor_released=false;
     bool muted=false, editing=false, inspect_hud=false;
     int select_button=SDL_BUTTON_LEFT, orbit_button=SDL_BUTTON_RIGHT, pan_button=SDL_BUTTON_MIDDLE;
@@ -145,6 +165,7 @@ struct App {
         pending_input.clear();
         rt::ClearUiInput(ctx);
         sync_cursor();
+        walk_sample("settings");
         redraw=true;
     }
     void pick(double x,double y) {
@@ -241,16 +262,25 @@ struct App {
     }
     std::map<std::string,rt::MeshData> scene_meshes(const rt::Ctx& target) {
         std::map<std::string,rt::MeshData> data;
-        for(const auto& key:rt::SceneMeshes(target)) {
-            if(key.starts_with("@tilemap:")) continue;
-            data.emplace(key,rt::LoadGltf(std::filesystem::weakly_canonical(root/std::filesystem::u8path(key))));
+        {
+            rt::ModelImages shared;
+            for(const auto& key:rt::ResidentMeshes(target)) {
+                if(key.starts_with("@tilemap:")) continue;
+                const auto path=std::filesystem::weakly_canonical(root/std::filesystem::u8path(key));
+                data.emplace(key,rt::LoadGltf(path,display->image_decoders.get(),&shared));
+            }
         }
+        // Reuse decoded pixels only within this load. A later reload must
+        // see edits even when the path and dimensions are unchanged.
+        rt::SceneImages images;
         size_t sprite_bytes=0;
         const auto sprite_assets=rt::SpriteAssets(target);
         std::map<std::string,rt::Json> sprite_by_id;
         for(const auto& asset:sprite_assets) {
             sprite_by_id.emplace(asset.at("id").get<std::string>(),asset);
-            auto mesh=rt::LoadSprite(root,asset); sprite_bytes+=mesh.images[0].rgba.size();
+            const auto previous_count=images.size();
+            auto mesh=rt::LoadSprite(root,asset,images);
+            if(images.size()!=previous_count) sprite_bytes+=mesh.images[0].bytes();
             if(sprite_bytes>256*1024*1024) throw std::runtime_error("Scene sprite texture budget exceeds 256 MiB");
             data.emplace("@sprite:"+asset.at("id").get<std::string>(),std::move(mesh));
         }
@@ -258,7 +288,8 @@ struct App {
             const auto id=tilemap.at("id").get<std::string>();
             const auto sprite=sprite_by_id.find(tilemap.at("sprite").get<std::string>());
             if(sprite==sprite_by_id.end()) throw std::runtime_error("Tilemap references an unknown sprite asset");
-            data.emplace("@tilemap:"+id,rt::LoadTilemap(root,tilemap,sprite->second));
+            const auto& atlas=data.at("@sprite:"+sprite->first);
+            data.emplace("@tilemap:"+id,rt::LoadTilemap(atlas,tilemap,sprite->second));
         }
         const auto features=rt::FeatureMetadata(target);
         std::vector<std::string> runtime_textures;
@@ -275,7 +306,7 @@ struct App {
             const auto& three_d=features.at("3d");
             if(three_d.contains("environment")) {
                 const auto atlas=three_d.at("environment").at("atlas").get<std::string>();
-                data.emplace("@environment:"+atlas,rt::LoadRuntimeTexture(root,atlas,"linear"));
+                data.emplace("@environment:"+atlas,rt::LoadRuntimeTexture(root,atlas,images));
             }
             if(three_d.contains("pbr") && three_d.at("pbr").is_object() && three_d.at("pbr").contains("normal_map") && three_d.at("pbr").at("normal_map").is_string()) {
                 feature_normal_map=three_d.at("pbr").at("normal_map").get<std::string>();
@@ -284,10 +315,74 @@ struct App {
         }
         std::sort(runtime_textures.begin(),runtime_textures.end()); runtime_textures.erase(std::unique(runtime_textures.begin(),runtime_textures.end()),runtime_textures.end());
         for(const auto& path:runtime_textures)
-            data.emplace("@runtime_texture:"+path,rt::LoadRuntimeTexture(root,path,"linear"));
+            data.emplace("@runtime_texture:"+path,rt::LoadRuntimeTexture(root,path,images));
         if(!feature_normal_map.empty())
-            data.emplace("@pbr_normal:"+feature_normal_map,rt::LoadRuntimeTexture(root,feature_normal_map,"linear"));
+            data.emplace("@pbr_normal:"+feature_normal_map,rt::LoadRuntimeTexture(root,feature_normal_map,images));
         return data;
+    }
+    rt::Array<rt::Vec2> resident_cells;
+    rt::MeshPrefetch prefetch;
+    uint64_t prefetch_budget=0,cache_budget=0,upload_budget=0;
+    void update_residency(bool initial=false) {
+        uint64_t decoded_bytes=0;
+        if(initial) {
+            prefetch.finish(decoded_bytes);
+            decoded_bytes=0;
+            prefetch_budget=cache_budget=upload_budget=0;
+            if(rt::StreamsMeshes(ctx)) {
+                const auto& config=rt::FeatureMetadata(ctx).at("gameplay").at("world_streaming");
+                prefetch_budget=config.value("prefetch_mib",0u)*1024ull*1024ull;
+                cache_budget=config.value("cache_mib",0u)*1024ull*1024ull;
+                if(prefetch_budget && cache_budget)
+                    upload_budget=config.value("upload_mib_per_frame",0u)*1024ull*1024ull;
+            }
+        }
+        if(!rt::StreamsMeshes(ctx)) return;
+        const auto begin=SDL_GetTicksNS();
+        const bool moved=resident_cells!=ctx.streamed_chunks;
+        std::set<std::string> adjacent;
+        if(prefetch_budget && (initial || moved)) adjacent=rt::AdjacentMeshes(ctx);
+        size_t hits=0;
+        if(!initial) {
+            try {
+                if(prefetch_budget && moved) {
+                    auto ready=prefetch.finish(decoded_bytes);
+                    const auto count=ready.size();
+                    display->stream_meshes(ctx,root,&ready,&adjacent);
+                    hits=count-ready.size();
+                } else if(!display->stream_meshes(ctx,root) && !moved) return;
+                hits+=display->staged_hits;
+            } catch(...) {
+                // The renderer still owns the previous set. Keep the paused
+                // preview drawable if a newly entered cell has a broken asset.
+                ctx.streamed_chunks=resident_cells;
+                throw;
+            }
+        }
+        resident_cells=ctx.streamed_chunks;
+        std::erase_if(adjacent,[&](const auto& path){ return display->meshes.contains(path); });
+        const auto requests=prefetch.schedule(root,std::move(adjacent),prefetch_budget,display->image_decoders);
+        uint64_t bytes=0, textures=0;
+        std::set<SDL_GPUTexture*> unique_textures;
+        rt::Json paths=rt::Json::array();
+        for(const auto& [path,mesh]:display->meshes) {
+            if(path.starts_with("@")) continue;
+            paths.push_back(path);
+            bytes+=mesh->resource_bytes;
+            textures+=mesh->textures.size();
+            if(trace_streaming)
+                for(const auto& texture:mesh->textures) unique_textures.insert(texture.get());
+        }
+        rt::Json change={{"event","streaming"},{"frame",ctx.frame},{"chunks",rt::ToJson(resident_cells)},
+               {"meshes",paths},{"textures",textures},{"resource_bytes",bytes},
+               {"cached_mesh_bytes",display->cached_mesh_bytes},{"reused_meshes",display->stream_reuses},
+               {"prefetch_requests",requests},{"prefetch_bytes",decoded_bytes},{"prefetch_hits",hits},
+               {"staged_hits",display->staged_hits},
+               {"sync_loads",display->stream_loads},{"sync_load_ms",display->stream_load_ns/1e6},
+               {"sync_upload_ms",display->stream_upload_ns/1e6},
+               {"sync_ms",initial ? 0. : double(SDL_GetTicksNS()-begin)/1e6}};
+        if(trace_streaming) change["unique_textures"]=unique_textures.size();
+        event(std::move(change));
     }
     void reset(const rt::Json* replacement=nullptr) {
         pending_pick.reset();
@@ -315,16 +410,27 @@ struct App {
         auto prepared=display->prepare_upload(next_meshes);
         rt::SuspendUiPlatform(ctx); display->commit_upload(std::move(prepared));
         ctx=std::move(next); log_offset=0; running=false; started=false;
+        update_residency(true);
         reset_play_settings();
         rt::ActivateUiPlatform(ctx);
         cursor_released=false; release_cursor();
         pending_input.clear();
         if(replacement) ir=*replacement;
-        for(const auto& [path,mesh]:next_meshes)
+        std::set<SDL_GPUTexture*> unique_textures;
+        uint64_t texture_bytes=0,texture_bindings=0;
+        for(const auto& [path,mesh]:next_meshes) {
+            const auto& textures=display->meshes.at(path)->textures;
+            texture_bindings+=textures.size();
+            for(size_t i=0;i<textures.size();++i)
+                if(unique_textures.insert(textures[i].get()).second) texture_bytes+=mesh.images[i].bytes();
             event({{"event","asset_loaded"},{"path",path},{"vertices",mesh.vertices.size()},{"triangles",mesh.indices.size()/3}});
-        event({{"event","scene_loaded"},{"scene",ctx.scene_name},{"mesh_instances",rt::RenderEntities(ctx).size()},{"unique_meshes",next_meshes.size()}});
+        }
+        event({{"event","scene_loaded"},{"scene",ctx.scene_name},{"mesh_instances",rt::RenderEntities(ctx).size()},
+               {"unique_meshes",next_meshes.size()},{"texture_bindings",texture_bindings},
+               {"unique_textures",unique_textures.size()},{"texture_upload_bytes",texture_bytes}});
     }
     void loaded() {
+        if(lan) lan->reset(ctx.replication_authority,ctx.replicated_values);
         rt::StartEntityLifecycle(ctx); rt::DrainEvents(ctx);
 #ifdef NODE_ENGINE_COMPILED
         OnSceneLoaded(ctx);
@@ -340,6 +446,7 @@ struct App {
         std::optional<std::map<std::string,std::shared_ptr<rt::GpuMesh>>> prepared;
         if(rt::ProcessSceneChange(ctx,[&](const rt::Ctx& next) {prepared=display->prepare_upload(scene_meshes(next));},
             [&] {display->commit_upload(std::move(*prepared));},display->ui_renderer.get(),display->window)) {
+            update_residency(true);
             reset_play_settings();
             pending_input.clear(); if(!replay_enabled) neutral_input();
             rt::PauseAudioOutput(ctx,audio_muted() || !running);
@@ -352,9 +459,11 @@ struct App {
         if(!rt::GameSavePending(ctx)) return;
         std::optional<std::map<std::string,std::shared_ptr<rt::GpuMesh>>> prepared;
         if(rt::ProcessGamePersistence(ctx,[&](const rt::Ctx& next) {
-            if(next.scene_name!=ctx.scene_name) prepared=display->prepare_upload(scene_meshes(next));
+            if(next.scene_name!=ctx.scene_name || rt::StreamsMeshes(next)) prepared=display->prepare_upload(scene_meshes(next));
             else display->validate_checkpoint_resources(next);
         },display->ui_renderer.get(),display->window,[&] {if(prepared) display->commit_upload(std::move(*prepared));})) {
+            if(lan) lan->reset(ctx.replication_authority,ctx.replicated_values);
+            update_residency(true);
             pending_input.clear();
             reset_play_settings();
             // Physical buttons belong to this session, not the saved keyboard state.
@@ -384,11 +493,14 @@ struct App {
             process_game_persistence();
         }
         rt::PauseAudioOutput(ctx,audio_muted());
+        update_residency();
         running=true; previous=SDL_GetTicksNS(); state();
         sync_cursor();
+        walk_sample("start");
     }
     void update(double elapsed) {
         rt::BeginGameFrame(ctx,elapsed,std::min(.1,elapsed));
+        if(lan) lan->update(SDL_GetTicks(),ctx.replicated_values,ctx.replication_revision);
         if(replay_enabled) {
             auto input=replay.find(ctx.frame);
             rt::AdvanceInput(ctx,input==replay.end() ? std::vector<rt::InputEvent>{} : input->second);
@@ -422,7 +534,9 @@ struct App {
         rt::DrainUiEvents(ctx);
         process_scene_change();
         process_game_persistence();
+        update_residency();
         sync_cursor();
+        if(trace_walk && (ctx.keys.contains("W") || ctx.input.released.contains("W"))) walk_sample("update");
     }
     SDL_AppResult finish() {
         rt::graph_trace={};
@@ -443,6 +557,7 @@ struct App {
         while(log_offset<ctx.logs.size()) event({{"event","log"},{"message",ctx.logs[log_offset++]}});
         rt::FinishAudioCapture(ctx);
         if(!capture.empty()) {
+            update_residency();
             display->screenshot(std::filesystem::u8path(capture));
             display->render(ctx);
             if(display->completed_capture.empty()) throw std::runtime_error("Cannot capture the closing game window");
@@ -685,13 +800,20 @@ SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
             std::string a=argv[i];
             auto next=[&]() { if(++i>=argc) throw std::runtime_error("Missing argument: "+a); return std::string(argv[i]); };
             if(a=="--socket") socket=next();
+            else if(a=="--host-game" || a=="--join-game") {
+                if(app->lan) throw std::runtime_error("Specify one LAN game endpoint");
+                app->lan=std::make_unique<rt::LanGame>(a=="--host-game",next());
+            }
             else if(a=="--ir") ir_path=next();
             else if(a=="--project-root") app->root=std::filesystem::u8path(next());
             else if(a=="--frames") app->limit=std::stoull(next());
             else if(a=="--save-root") app->save_root=std::filesystem::u8path(next());
             else if(a=="--capture") app->capture=next();
+            else if(a=="--capture-frames") app->capture_frames=std::filesystem::u8path(next());
             else if(a=="--audio-output") app->audio_capture=next();
             else if(a=="--output") app->output=next();
+            else if(a=="--trace-walk") app->trace_walk=true;
+            else if(a=="--trace-streaming") app->trace_streaming=true;
             else if(a=="--ui-replay") {
                 std::ifstream file(std::filesystem::u8path(next()));
                 if(!file) throw std::runtime_error("Cannot open UI replay");
@@ -705,6 +827,13 @@ SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
                 app->replay=rt::LoadInputReplay(data); app->replay_enabled=true;
             }
             else throw std::runtime_error("Unknown argument: "+a);
+        }
+        if(!app->capture_frames.empty()) {
+            if(!app->limit || !socket.empty() || !std::filesystem::is_directory(app->capture_frames))
+                throw std::runtime_error("--capture-frames requires a directory and standalone --frames playback");
+            // Ignore physical input even when recording a game with no replay file.
+            app->replay_enabled=true;
+            app->ui_replay_enabled=true;
         }
 #ifndef NODE_ENGINE_COMPILED
         std::ifstream file(std::filesystem::u8path(ir_path));
@@ -748,6 +877,13 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
             a.quit=true; a.release_cursor(); return SDL_APP_CONTINUE;
         }
         if(a.quit || a.ctx.quit_requested) return SDL_APP_CONTINUE;
+        if(a.trace_walk) {
+            if(event->type==SDL_EVENT_WINDOW_FOCUS_GAINED) a.walk_sample("focus_gained");
+            if(event->type==SDL_EVENT_WINDOW_FOCUS_LOST) a.walk_sample("focus_lost");
+            if((event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP) &&
+               event->key.scancode==SDL_SCANCODE_W && !event->key.repeat)
+                a.walk_sample(event->type==SDL_EVENT_KEY_DOWN ? "down" : "up");
+        }
         if((event->type>=SDL_EVENT_WINDOW_FIRST && event->type<=SDL_EVENT_WINDOW_LAST) ||
            (event->type>=SDL_EVENT_KEY_DOWN && event->type<=SDL_EVENT_KEY_UP) ||
            (event->type>=SDL_EVENT_MOUSE_MOTION && event->type<=SDL_EVENT_MOUSE_WHEEL))
@@ -835,8 +971,13 @@ SDL_AppResult SDL_AppEvent(void* state,SDL_Event* event) {
         if(!a.replay_enabled && a.running && (ui_propagate || release)) {
             if(event->type==SDL_EVENT_WINDOW_FOCUS_LOST) a.pending_input.push_back({});
             else if((event->type==SDL_EVENT_KEY_DOWN || event->type==SDL_EVENT_KEY_UP) && !event->key.repeat) {
-                auto key=SDL_GetKeyName(SDL_GetKeyFromScancode(event->key.scancode,SDL_KMOD_NONE,false));
-                a.pending_input.push_back({key,event->type==SDL_EVENT_KEY_DOWN});
+                // Empty input names are reserved for release-all. A system key
+                // with no SDL name must not cancel a movement key held alongside it.
+                const auto scan=event->key.scancode;
+                std::string key=SDL_GetKeyName(scan==SDL_SCANCODE_UNKNOWN ? event->key.key :
+                                               SDL_GetKeyFromScancode(scan,SDL_KMOD_NONE,false));
+                if(!rt::IsInputButton(key)) key=SDL_GetScancodeName(scan);
+                if(rt::IsInputButton(key)) a.pending_input.push_back({key,event->type==SDL_EVENT_KEY_DOWN});
             } else if(event->type==SDL_EVENT_MOUSE_BUTTON_DOWN || event->type==SDL_EVENT_MOUSE_BUTTON_UP) {
                 const std::map<Uint8,std::string> names={{SDL_BUTTON_LEFT,"MouseLeft"},{SDL_BUTTON_RIGHT,"MouseRight"},
                     {SDL_BUTTON_MIDDLE,"MouseMiddle"},{SDL_BUTTON_X1,"MouseX1"},{SDL_BUTTON_X2,"MouseX2"}};
@@ -897,11 +1038,19 @@ SDL_AppResult SDL_AppIterate(void* state) {
         if(a.quit || a.ctx.quit_requested) return a.finish();
         uint64_t now=SDL_GetTicksNS();
         const bool waiting_for_input=a.channel && !a.running && !a.redraw;
-        if(!a.limit && (waiting_for_input || now-a.last_render<1000000000ULL/(a.running?(a.display->play_settings?unsigned(a.display->play_settings->fps):a.play_fps):a.edit_fps))) {
+        const auto play_fps=a.display->play_settings?unsigned(a.display->play_settings->fps):a.play_fps;
+        const auto frame_ns=1000000000ULL/std::max(1u,a.running?play_fps:a.edit_fps);
+        if((!a.limit || a.lan) && (waiting_for_input || now-a.last_render<frame_ns)) {
             a.report_metrics(now);
-            SDL_Delay(waiting_for_input?8:1);
+            if(waiting_for_input) SDL_Delay(8);
+            else {
+                // Poll events during long waits without waking every millisecond.
+                const Uint64 remaining=frame_ns-(now-a.last_render);
+                SDL_DelayNS(std::min<Uint64>(remaining,4*SDL_NS_PER_MS));
+            }
             return SDL_APP_CONTINUE;
         }
+        const auto interval_ns=now-a.last_render;
         a.last_render=now;
         a.redraw=false;
         const double elapsed=a.limit ? 1.0/60 : double(now-a.previous)/1e9;
@@ -913,13 +1062,19 @@ SDL_AppResult SDL_AppIterate(void* state) {
             }
             catch(const std::exception& e) {
                 rt::CancelGamePersistence(a.ctx); rt::CancelSceneChange(a.ctx);
+                if(!a.capture_frames.empty()) throw;
                 a.running=false; a.release_cursor(); rt::PauseAudioOutput(a.ctx,true);
                 a.event({{"event","node_error"},{"node",a.ctx.current_node},{"message",e.what()}}); a.state();
             }
         }
-        if(a.ctx.quit_requested || (a.limit && a.rendered+1>=a.limit)) return a.finish();
+        const bool last_frame=a.ctx.quit_requested || (a.limit && a.rendered+1>=a.limit);
+        if(!a.capture_frames.empty())
+            a.display->screenshot(a.capture_frames/(std::to_string(a.rendered)+".bmp"));
+        else if(last_frame) return a.finish();
         while(a.log_offset<a.ctx.logs.size()) a.event({{"event","log"},{"message",a.ctx.logs[a.log_offset++]}});
         a.display->render(a.ctx); ++a.rendered; ++a.sample_frames;
+        if(!a.capture_frames.empty() && a.display->completed_capture.empty())
+            throw std::runtime_error("Cannot capture replay frame");
         if(auto& panel=a.display->play_settings;panel && panel->open) {
             if(panel->presentation_changed) {
                 a.set_vsync(panel->vsync);
@@ -929,7 +1084,20 @@ SDL_AppResult SDL_AppIterate(void* state) {
             }
             if(panel->close_requested) a.toggle_settings();
         }
-        a.render_ms=double(SDL_GetTicksNS()-now)/1e6;
+        const auto rendered_at=SDL_GetTicksNS();
+        const auto staged_before=a.display->staged_bytes;
+        if(a.running && a.upload_budget && !last_frame && rendered_at-now<frame_ns/2) {
+            a.prefetch.stage_one([&](const std::string& path,const rt::MeshData& mesh) {
+                return a.display->stage_mesh(path,mesh,a.cache_budget,a.upload_budget);
+            });
+        }
+        const auto finished_at=a.upload_budget ? SDL_GetTicksNS() : rendered_at;
+        a.render_ms=double(finished_at-now)/1e6;
+        if(a.trace_streaming && rt::StreamsMeshes(a.ctx))
+            a.event({{"event","stream_frame"},{"frame",a.ctx.frame},{"host_ms",a.render_ms},
+                     {"interval_ms",interval_ns/1e6},{"stage_ms",(finished_at-rendered_at)/1e6},
+                     {"stage_bytes",a.display->staged_bytes-staged_before},
+                     {"staged_bytes",a.display->staged_bytes},{"cached_mesh_bytes",a.display->cached_mesh_bytes}});
         if(a.pending_pick) {
             if(a.editing && (!a.display->gizmo || !a.display->gizmo->over))
                 a.pick(a.pending_pick->x,a.pending_pick->y);
@@ -949,6 +1117,7 @@ SDL_AppResult SDL_AppIterate(void* state) {
                      {"width",a.display->width},{"height",a.display->height}});
             a.display->completed_capture.clear();
         }
+        if(last_frame) return a.finish();
         a.report_metrics(SDL_GetTicksNS());
         return SDL_APP_CONTINUE;
     } catch(const std::exception& e) { return report_app_failure(e); }

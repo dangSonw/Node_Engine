@@ -2,16 +2,19 @@
 #include "display.hpp"
 #include "water.hpp"
 #include "atmosphere.hpp"
+#include "weather.hpp"
 #include "frame_capture.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <utility>
 
 namespace rt {
 static void require(bool okay) { if(!okay) throw std::runtime_error(SDL_GetError()); }
-SDL_GPUShader* LoadDisplayShader(SDL_GPUDevice* gpu, const char* filename, SDL_GPUShaderStage stage, uint32_t uniforms, uint32_t samplers) {
+SDL_GPUShader* LoadDisplayShader(SDL_GPUDevice* gpu, const char* filename, SDL_GPUShaderStage stage,
+                                 uint32_t uniforms, uint32_t samplers, uint32_t storage_buffers) {
     std::filesystem::path path=rt::RuntimeDataRoot()/"shaders"/filename;
     auto encoded=path.u8string();
     size_t length=0; void* bytes=SDL_LoadFile(reinterpret_cast<const char*>(encoded.c_str()),&length);
@@ -20,6 +23,7 @@ SDL_GPUShader* LoadDisplayShader(SDL_GPUDevice* gpu, const char* filename, SDL_G
     info.code_size=length; info.code=static_cast<Uint8*>(bytes); info.entrypoint="main";
     info.format=SDL_GPU_SHADERFORMAT_SPIRV; info.stage=stage; info.num_uniform_buffers=uniforms;
     info.num_samplers=samplers;
+    info.num_storage_buffers=storage_buffers;
     auto* result=SDL_CreateGPUShader(gpu,&info); SDL_free(bytes); require(result!=nullptr); return result;
 }
 Display::Display() {
@@ -29,17 +33,20 @@ Display::Display() {
     gpu=SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV,false,nullptr); require(gpu!=nullptr);
     require(SDL_ClaimWindowForGPUDevice(gpu,window));
     require(SDL_SetGPUSwapchainParameters(gpu,window,SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR,SDL_GPU_PRESENTMODE_VSYNC));
-    configure_scene_pipeline(SDL_GetGPUSwapchainTextureFormat(gpu,window));
 }
-void Display::configure_scene_pipeline(SDL_GPUTextureFormat format) {
-    if(scene_format==format) return;
-    for(auto slot:{&pipeline,&blend_pipeline,&sky_pipeline,&grid_pipeline}) {
-        if(*slot) SDL_ReleaseGPUGraphicsPipeline(gpu,*slot);
-        *slot=nullptr;
-    }
-    scene_format=format;
-    auto* vs=LoadDisplayShader(gpu,"Mesh.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,2);
-    auto* fs=LoadDisplayShader(gpu,"Mesh.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,3,4);
+enum class MeshVariant { Indexed, Motion, Skin, SkinMotion };
+static SDL_GPUGraphicsPipeline* mesh_pipeline(SDL_GPUDevice* gpu,SDL_GPUTextureFormat format,
+                                              MeshVariant variant,bool basic,SDL_GPUGraphicsPipeline** blended=nullptr) {
+    const bool motion=variant==MeshVariant::Motion || variant==MeshVariant::SkinMotion;
+    const bool skin=variant==MeshVariant::Skin || variant==MeshVariant::SkinMotion;
+    auto release=[gpu](SDL_GPUShader* s){SDL_ReleaseGPUShader(gpu,s);};
+    using Shader=std::unique_ptr<SDL_GPUShader,decltype(release)>;
+    const auto* vertex=motion?"Motion.vert.spv":"Mesh.vert.spv";
+    if(skin) vertex=motion?"SkinMotion.vert.spv":"SkinBatch.vert.spv";
+    Shader vs(LoadDisplayShader(gpu,vertex,SDL_GPU_SHADERSTAGE_VERTEX,2+motion+skin,0,skin?1:0),release);
+    const auto* fragment=motion?"Motion.frag.spv":"Mesh.frag.spv";
+    if(basic) fragment=motion?"BasicMotion.frag.spv":"Basic.frag.spv";
+    Shader fs(LoadDisplayShader(gpu,fragment,SDL_GPU_SHADERSTAGE_FRAGMENT,basic?1:3,basic?1:5),release);
     SDL_GPUVertexBufferDescription vb{}; vb.slot=0; vb.pitch=sizeof(Vertex); vb.input_rate=SDL_GPU_VERTEXINPUTRATE_VERTEX;
     SDL_GPUVertexAttribute attrs[5]{};
     attrs[0].location=0; attrs[0].buffer_slot=0; attrs[0].format=SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3; attrs[0].offset=0;
@@ -47,21 +54,24 @@ void Display::configure_scene_pipeline(SDL_GPUTextureFormat format) {
     attrs[2].location=2; attrs[2].buffer_slot=0; attrs[2].format=SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2; attrs[2].offset=28;
     attrs[3].location=3; attrs[3].buffer_slot=0; attrs[3].format=SDL_GPU_VERTEXELEMENTFORMAT_FLOAT; attrs[3].offset=36;
     attrs[4].location=4; attrs[4].buffer_slot=0; attrs[4].format=SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3; attrs[4].offset=40;
-    SDL_GPUColorTargetDescription target_desc{}; target_desc.format=scene_format;
+    SDL_GPUColorTargetDescription targets[2]{};
+    targets[0].format=targets[1].format=format;
     SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader=vs; info.fragment_shader=fs;
-    info.vertex_input_state={&vb,1,attrs,5};
+    info.vertex_shader=vs.get(); info.fragment_shader=fs.get();
+    if(!skin) info.vertex_input_state={&vb,1,attrs,5};
     info.primitive_type=SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.fill_mode=SDL_GPU_FILLMODE_FILL;
     info.rasterizer_state.cull_mode=SDL_GPU_CULLMODE_NONE;
     info.multisample_state.sample_count=SDL_GPU_SAMPLECOUNT_1;
     info.depth_stencil_state.enable_depth_test=true; info.depth_stencil_state.enable_depth_write=true;
     info.depth_stencil_state.compare_op=SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-    info.target_info.color_target_descriptions=&target_desc; info.target_info.num_color_targets=1;
+    info.target_info.color_target_descriptions=targets; info.target_info.num_color_targets=motion?2:1;
     info.target_info.has_depth_stencil_target=true; info.target_info.depth_stencil_format=SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-    pipeline=SDL_CreateGPUGraphicsPipeline(gpu,&info);
+    auto* opaque=SDL_CreateGPUGraphicsPipeline(gpu,&info);
+    require(opaque!=nullptr);
+    if(!blended) return opaque;
     info.depth_stencil_state.enable_depth_write=false;
-    auto& blend=target_desc.blend_state;
+    auto& blend=targets[0].blend_state;
     blend.enable_blend=true;
     blend.src_color_blendfactor=SDL_GPU_BLENDFACTOR_SRC_ALPHA;
     blend.dst_color_blendfactor=SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
@@ -69,14 +79,69 @@ void Display::configure_scene_pipeline(SDL_GPUTextureFormat format) {
     blend.src_alpha_blendfactor=SDL_GPU_BLENDFACTOR_ONE;
     blend.dst_alpha_blendfactor=SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
     blend.alpha_blend_op=SDL_GPU_BLENDOP_ADD;
-    blend_pipeline=SDL_CreateGPUGraphicsPipeline(gpu,&info);
-    SDL_ReleaseGPUShader(gpu,vs); SDL_ReleaseGPUShader(gpu,fs); require(pipeline && blend_pipeline);
+    *blended=SDL_CreateGPUGraphicsPipeline(gpu,&info);
+    if(!*blended) SDL_ReleaseGPUGraphicsPipeline(gpu,opaque);
+    require(*blended!=nullptr);
+    return opaque;
+}
+void Display::MeshPipelines::release(SDL_GPUDevice* gpu) {
+    for(auto* pipeline:{opaque,blended,motion,skin,skin_motion})
+        if(pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,pipeline);
+    *this=MeshPipelines{basic};
+}
+void Display::configure_scene_pipeline(SDL_GPUTextureFormat format) {
+    if(scene_format==format) return;
+    standard.release(gpu);
+    basic.release(gpu);
+    basic_failed=basic_motion_failed=false;
+    for(auto slot:{&sky_pipeline,&grid_pipeline}) {
+        if(*slot) SDL_ReleaseGPUGraphicsPipeline(gpu,*slot);
+        *slot=nullptr;
+    }
+    scene_format=format;
+}
+Display::MeshPipelines& Display::scene_pipelines(bool simple,bool motion) {
+    // A scene can switch lighting or weather while playing. Keep both sets
+    // once used and compile only the variants required by this render target.
+    auto prepare=[&](MeshPipelines& set) {
+        if(!set.opaque) set.opaque=mesh_pipeline(gpu,scene_format,MeshVariant::Indexed,set.basic,&set.blended);
+        if(motion && !set.motion) set.motion=mesh_pipeline(gpu,scene_format,MeshVariant::Motion,set.basic);
+    };
+    if(simple && !basic_failed && !(motion && basic_motion_failed)) {
+        try {
+            prepare(basic);
+            return basic;
+        } catch(const std::runtime_error& error) {
+            // A missing motion shader still permits the basic path without TAA.
+            if(basic.opaque) basic_motion_failed=true;
+            else basic_failed=true;
+            SDL_Log("Using standard material shaders: %s",error.what());
+        }
+    }
+    prepare(standard);
+    return standard;
+}
+SDL_GPUGraphicsPipeline* Display::skin_draw_pipeline(MeshPipelines& set,bool motion) {
+    auto*& result=motion?set.skin_motion:set.skin;
+    auto& failed=motion?set.skin_motion_failed:set.skin_failed;
+    if(!result && !failed) {
+        try {
+            result=mesh_pipeline(gpu,scene_format,motion?MeshVariant::SkinMotion:MeshVariant::Skin,set.basic);
+        } catch(const std::runtime_error& error) {
+            failed=true;
+            SDL_Log("Using indexed animation draws: %s",error.what());
+        }
+    }
+    return result;
 }
 Display::~Display() {
+    image_decoders.reset();
     if(gpu) {
         SDL_WaitForGPUIdle(gpu);
+        temporal.reset();
         scene_effects.reset();
         reflections.reset();
+        shelter.reset();
         shadow_map.reset();
         ray_query.reset();
         gpu_timer.reset();
@@ -87,9 +152,11 @@ Display::~Display() {
         ui_renderer.reset();
         if(depth) SDL_ReleaseGPUTexture(gpu,depth);
         if(scaled_color) SDL_ReleaseGPUTexture(gpu,scaled_color);
-        deformations.clear(); meshes.clear();
-        if(pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,pipeline);
-        if(blend_pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,blend_pipeline);
+        deformations.clear(); meshes.clear(); spare_meshes.clear(); staged_meshes.clear();
+        for(auto* pipeline:{rigid_skin.pipeline,weighted_skin.pipeline,storage_skin.pipeline})
+            if(pipeline) SDL_ReleaseGPUComputePipeline(gpu,pipeline);
+        standard.release(gpu);
+        basic.release(gpu);
         if(grid_pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,grid_pipeline);
         if(sky_pipeline) SDL_ReleaseGPUGraphicsPipeline(gpu,sky_pipeline);
         if(window) SDL_ReleaseWindowFromGPUDevice(gpu,window);
@@ -98,62 +165,152 @@ Display::~Display() {
     if(window) SDL_DestroyWindow(window);
     SDL_Quit();
 }
-static std::shared_ptr<GpuMesh> upload_mesh(SDL_GPUDevice* gpu,const MeshData& mesh,bool editor_geometry) {
+static uint32_t image_levels(const MeshData& mesh,size_t i) {
+    const bool mips=std::any_of(mesh.materials.begin(),mesh.materials.end(),[&](const auto& m) {
+        return (m.image==i || m.normal_image==i) && m.mipmaps;
+    });
+    const auto& image=mesh.images[i];
+    return mips ? uint32_t(std::floor(std::log2(std::max(image.width,image.height))))+1 : 1;
+}
+static uint64_t image_bytes(const ImageData& image,uint32_t levels) {
+    uint64_t bytes=0;
+    for(uint32_t level=0;level<levels;++level)
+        bytes+=uint64_t(std::max(1u,image.width>>level))*std::max(1u,image.height>>level)*4;
+    return bytes;
+}
+struct MeshSubmitError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+bool Display::stage_mesh(const std::string& key,const MeshData& mesh,uint64_t cache_budget,uint64_t frame_budget) {
+    // Never evict a backtracking cache entry for speculative work.
+    if(staging_failed || mesh.animation || meshes.contains(key) || spare_meshes.contains(key) || staged_meshes.contains(key) ||
+       spare_meshes.size()+staged_meshes.size()>=128) return false;
+    uint64_t bytes=mesh.vertices.size()*sizeof(Vertex)+mesh.indices.size()*sizeof(uint32_t);
+    for(size_t i=0;i<mesh.images.size();++i) bytes+=image_bytes(mesh.images[i],image_levels(mesh,i));
+    if(bytes>frame_budget || cached_mesh_bytes+staged_bytes+bytes>cache_budget) return false;
+    try {
+        auto prepared=upload_mesh(mesh,&staged_textures);
+        if(!staged_meshes.emplace(key,std::move(prepared)).second) return false;
+        staged_bytes+=bytes;
+        return true;
+    } catch(const MeshSubmitError& error) {
+        staging_failed=true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_RENDER,"GPU mesh staging disabled after submission failed: %s",error.what());
+        return false;
+    } catch(const std::runtime_error&) {
+        // A speculative failure must not prevent drawing the active cell.
+        return false;
+    }
+}
+std::shared_ptr<GpuMesh> Display::upload_mesh(const MeshData& mesh,SharedTextures* shared) {
     auto result=std::make_shared<GpuMesh>(); result->gpu=gpu;
-    const auto vbytes=static_cast<Uint32>(mesh.vertices.size()*sizeof(Vertex));
+    std::vector<uint32_t> bindings;
+    if(mesh.animation) bindings=prepare_animation(*result,mesh);
+    const bool compute=result->skin_pipeline!=nullptr;
+    const auto vertex_bytes=mesh.vertices.size()*(compute?sizeof(RigidVertex):sizeof(Vertex));
+    const auto weight_bytes=result->influences.size()*sizeof(SkinInfluence);
+    const auto vbytes=static_cast<Uint32>(vertex_bytes+weight_bytes);
     const auto ibytes=static_cast<Uint32>(mesh.indices.size()*sizeof(uint32_t));
-    SDL_GPUBufferCreateInfo vi{SDL_GPU_BUFFERUSAGE_VERTEX,vbytes,0}, ii{SDL_GPU_BUFFERUSAGE_INDEX,ibytes,0};
+    result->resource_bytes=uint64_t(vbytes)+ibytes;
+    SDL_GPUBufferCreateInfo vi{compute?SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ:SDL_GPU_BUFFERUSAGE_VERTEX,vbytes,0};
+    SDL_GPUBufferCreateInfo ii{SDL_GPU_BUFFERUSAGE_INDEX,ibytes,0};
     result->vertex=SDL_CreateGPUBuffer(gpu,&vi); result->index=SDL_CreateGPUBuffer(gpu,&ii);
     require(result->vertex && result->index);
     SDL_GPUTransferBufferCreateInfo ti{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,vbytes+ibytes,0};
     auto* transfer=SDL_CreateGPUTransferBuffer(gpu,&ti); require(transfer!=nullptr);
-    auto release_transfer=[gpu](SDL_GPUTransferBuffer* value) { SDL_ReleaseGPUTransferBuffer(gpu,value); };
+    auto release_transfer=[this](SDL_GPUTransferBuffer* value) { SDL_ReleaseGPUTransferBuffer(gpu,value); };
     std::unique_ptr<SDL_GPUTransferBuffer,decltype(release_transfer)> owner(transfer,release_transfer);
     auto* memory=static_cast<char*>(SDL_MapGPUTransferBuffer(gpu,transfer,false)); require(memory!=nullptr);
-    std::memcpy(memory,mesh.vertices.data(),vbytes); std::memcpy(memory+vbytes,mesh.indices.data(),ibytes);
+    if(compute) {
+        for(size_t i=0;i<bindings.size();++i) {
+            const auto& a=mesh.vertices[i];
+            RigidVertex v{{mesh.deformation[i].position,bindings[i]},a.r,a.g,a.b,a.a,a.u,a.v};
+            std::memcpy(memory+i*sizeof(v),&v,sizeof(v));
+        }
+        if(weight_bytes) std::memcpy(memory+vertex_bytes,result->influences.data(),weight_bytes);
+    } else std::memcpy(memory,mesh.vertices.data(),vbytes);
+    std::memcpy(memory+vbytes,mesh.indices.data(),ibytes);
     SDL_UnmapGPUTransferBuffer(gpu,transfer);
+    // Cancel an unfinished command before releasing its transfer buffers.
+    std::vector<decltype(owner)> uploads;
+    uploads.reserve(mesh.images.size());
     auto* command=SDL_AcquireGPUCommandBuffer(gpu); require(command!=nullptr);
     auto cancel=[](SDL_GPUCommandBuffer* value) { SDL_CancelGPUCommandBuffer(value); };
     std::unique_ptr<SDL_GPUCommandBuffer,decltype(cancel)> command_owner(command,cancel);
+    const auto submit=[&] {
+        // SDL consumes the command even when the driver rejects submission.
+        if(!SDL_SubmitGPUCommandBuffer(command_owner.release())) throw MeshSubmitError(SDL_GetError());
+        owner.reset();
+        uploads.clear();
+    };
     auto* copy=SDL_BeginGPUCopyPass(command);
     require(copy!=nullptr);
     SDL_GPUTransferBufferLocation vl{transfer,0}, il{transfer,vbytes};
     SDL_GPUBufferRegion vr{result->vertex,0,vbytes}, ir{result->index,0,ibytes};
     SDL_UploadToGPUBuffer(copy,&vl,&vr,false); SDL_UploadToGPUBuffer(copy,&il,&ir,false);
-    SDL_EndGPUCopyPass(copy); require(SDL_SubmitGPUCommandBuffer(command_owner.release()));
+    SDL_EndGPUCopyPass(copy);
+    // Batch ordinary models in one submission. Limit transfer data retained
+    // by each open command to one large texture or the geometry buffer.
+    constexpr uint64_t batch_limit=64ull*1024*1024;
+    uint64_t batch_bytes=uint64_t(vbytes)+ibytes;
     for(size_t i=0;i<mesh.images.size();++i) {
         const auto& image=mesh.images[i];
-        const bool mips=std::any_of(mesh.materials.begin(),mesh.materials.end(),[&](const auto& m){return (m.image==i || m.normal_image==i) && m.mipmaps;});
         const bool normal=std::any_of(mesh.materials.begin(),mesh.materials.end(),[&](const auto& m){return m.normal_image==i;});
+        const auto levels=image_levels(mesh,i);
+        result->resource_bytes+=image_bytes(image,levels);
+        result->texels.emplace_back(1.f/image.width,1.f/image.height);
+        const auto format=normal ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+        // Filtering and addressing stay with the material.
+        const TextureKey key{image.previous ? image.previous->surface : image.surface,format,levels};
+        if(shared) {
+            auto existing=shared->find(key);
+            if(existing!=shared->end()) {
+                if(auto texture=existing->second.lock()) {
+                    result->textures.push_back(std::move(texture));
+                    continue;
+                }
+            }
+        }
+        // An earlier mesh uploaded this image with a different view. Decode
+        // only on a miss and before mapping any transfer buffer.
+        const auto source_image=image.previous ? image.previous->decode() : image;
+        const size_t bytes=image.bytes();
+        if(batch_bytes+bytes>batch_limit) {
+            submit();
+            command=SDL_AcquireGPUCommandBuffer(gpu); require(command!=nullptr);
+            command_owner.reset(command);
+            batch_bytes=0;
+        }
+        batch_bytes+=bytes;
         SDL_GPUTextureCreateInfo info{};
-        info.type=SDL_GPU_TEXTURETYPE_2D; info.format=normal ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-        info.usage=SDL_GPU_TEXTUREUSAGE_SAMPLER | (mips ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
+        info.type=SDL_GPU_TEXTURETYPE_2D; info.format=format;
+        info.num_levels=levels;
+        info.usage=SDL_GPU_TEXTUREUSAGE_SAMPLER | (info.num_levels>1 ? SDL_GPU_TEXTUREUSAGE_COLOR_TARGET : 0);
         info.width=image.width; info.height=image.height; info.layer_count_or_depth=1;
-        info.num_levels=mips ? uint32_t(std::floor(std::log2(std::max(image.width,image.height))))+1 : 1;
         info.sample_count=SDL_GPU_SAMPLECOUNT_1;
         auto* texture=SDL_CreateGPUTexture(gpu,&info); require(texture!=nullptr);
-        result->textures.push_back(texture);
-        result->texels.emplace_back(1.f/image.width,1.f/image.height);
-        SDL_GPUTransferBufferCreateInfo upload_info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,Uint32(image.rgba.size()),0};
+        GpuTexture owned(texture,[device=gpu](SDL_GPUTexture* t){SDL_ReleaseGPUTexture(device,t);});
+        result->textures.push_back(owned);
+        if(shared) shared->insert_or_assign(key,owned);
+        SDL_GPUTransferBufferCreateInfo upload_info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,Uint32(bytes),0};
         std::unique_ptr<SDL_GPUTransferBuffer,decltype(release_transfer)> upload(SDL_CreateGPUTransferBuffer(gpu,&upload_info),release_transfer);
         require(upload!=nullptr);
         auto* pixels=SDL_MapGPUTransferBuffer(gpu,upload.get(),false); require(pixels!=nullptr);
-        std::memcpy(pixels,image.rgba.data(),image.rgba.size()); SDL_UnmapGPUTransferBuffer(gpu,upload.get());
-        std::unique_ptr<SDL_GPUCommandBuffer,decltype(cancel)> cmd(SDL_AcquireGPUCommandBuffer(gpu),cancel);
-        require(cmd!=nullptr);
-        auto* copy_texture=SDL_BeginGPUCopyPass(cmd.get()); require(copy_texture!=nullptr);
+        source_image.copy_to(pixels);
+        SDL_UnmapGPUTransferBuffer(gpu,upload.get());
+        auto* copy_texture=SDL_BeginGPUCopyPass(command); require(copy_texture!=nullptr);
         SDL_GPUTextureTransferInfo source{}; source.transfer_buffer=upload.get();
         source.pixels_per_row=image.width; source.rows_per_layer=image.height;
         SDL_GPUTextureRegion region{}; region.texture=texture; region.w=image.width; region.h=image.height; region.d=1;
         SDL_UploadToGPUTexture(copy_texture,&source,&region,false); SDL_EndGPUCopyPass(copy_texture);
-        if(info.num_levels>1) SDL_GenerateMipmapsForGPUTexture(cmd.get(),texture);
-        require(SDL_SubmitGPUCommandBuffer(cmd.release()));
+        if(info.num_levels>1) SDL_GenerateMipmapsForGPUTexture(command,texture);
+        uploads.push_back(std::move(upload));
     }
+    submit();
+    result->samplers.reserve(mesh.materials.size());
     for(const auto& material:mesh.materials) {
         auto* sampler=SDL_CreateGPUSampler(gpu,&material.sampler); require(sampler!=nullptr);
         result->samplers.push_back(sampler);
-        auto* normal_sampler=SDL_CreateGPUSampler(gpu,&material.sampler); require(normal_sampler!=nullptr);
-        result->normal_samplers.push_back(normal_sampler);
     }
     result->parts=mesh.parts; result->materials=mesh.materials;
     if(!mesh.animation) for(auto& part:result->parts) {
@@ -177,8 +334,17 @@ static std::shared_ptr<GpuMesh> upload_mesh(SDL_GPUDevice* gpu,const MeshData& m
         for(const auto& v:mesh.vertices) result->pick_positions.emplace_back(v.x,v.y,v.z);
         result->pick_indices=mesh.indices;
     }
-    if(mesh.animation) { result->vertices=mesh.vertices; result->deformation=mesh.deformation; }
     return result;
+}
+bool PoseBounds::outside_view(const glm::mat4& clip,glm::vec3 padding) const {
+    // Clip-space plane tests against the support point of the local AABB.
+    const auto rows=glm::transpose(clip);
+    for(const auto& plane:{rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],
+                           rows[3]-rows[1],rows[2],rows[3]-rows[2]}) {
+        const auto corner=glm::mix(minimum-padding,maximum+padding,glm::greaterThan(glm::vec3(plane),glm::vec3(0)));
+        if(glm::dot(plane,glm::vec4(corner,1))<-.001f) return true;
+    }
+    return false;
 }
 uint64_t MeshPart::submit(SDL_GPURenderPass* pass,const glm::mat4& clip,glm::vec3 padding,
                           uint32_t instances,uint64_t& calls,bool cull) const {
@@ -214,14 +380,119 @@ void Display::upload(const std::map<std::string,MeshData>& data,const Ctx& ctx) 
 }
 std::map<std::string,std::shared_ptr<GpuMesh>> Display::prepare_upload(const std::map<std::string,MeshData>& data) {
     std::map<std::string,std::shared_ptr<GpuMesh>> prepared;
-    for(const auto& [key,mesh]:data) prepared.emplace(key,upload_mesh(gpu,mesh,editor_geometry));
+    SharedTextures shared;
+    for(const auto& [key,mesh]:data) prepared.emplace(key,upload_mesh(mesh,&shared));
     require(SDL_WaitForGPUIdle(gpu));
     return prepared;
 }
 void Display::commit_upload(std::map<std::string,std::shared_ptr<GpuMesh>>&& prepared) noexcept {
+    staged_textures.clear();
+    staged_meshes.clear();
+    staged_bytes=staged_hits=0;
+    spare_meshes.clear();
+    retirement_order.clear();
+    cached_mesh_bytes=stream_reuses=stream_load_ns=stream_upload_ns=stream_loads=0;
+    lod_history.clear();
+    temporal.reset();
+    temporal_failed=false;
     ray_query.reset(); scene_effects.reset(); reflections.reset();
+    shelter.reset();
     shadow_map.reset(); deformations.clear(); meshes.swap(prepared);
     needs_initial_frame=true; auto_frame=true;
+}
+bool Display::stream_meshes(const Ctx& ctx,const std::filesystem::path& root,
+                            std::map<std::string,MeshData>* prefetched,std::set<std::string>* adjacent) {
+    const auto required=ResidentMeshes(ctx);
+    const auto& config=FeatureMetadata(ctx).at("gameplay").at("world_streaming");
+    const uint64_t budget=config.value("cache_mib",0u)*1024ull*1024ull;
+    stream_reuses=stream_load_ns=stream_upload_ns=stream_loads=0;
+    staged_hits=0;
+    // Build the delta before retiring any live buffers. SDL orders uploads before
+    // the next submitted draw and defers destruction of in-flight resources.
+    std::map<std::string,std::shared_ptr<GpuMesh>> added;
+    // Only compressed keys and texture handles survive each synchronous upload.
+    ModelImages sources;
+    SharedTextures textures;
+    // Deferred models may reference a surface already uploaded by this
+    // batch. A same-cell spawn leaves the batch available for later frames.
+    if(prefetched) textures.swap(staged_textures);
+    for(const auto& key:required) {
+        if(meshes.contains(key)) continue;
+        if(auto spare=spare_meshes.find(key);spare!=spare_meshes.end()) {
+            added.emplace(key,spare->second.mesh);
+            continue;
+        }
+        // Spawning an entity can make a neighbor's mesh resident without
+        // moving the camera or retiring the current prefetch batch.
+        if(auto staged=staged_meshes.find(key);staged!=staged_meshes.end()) {
+            added.emplace(key,staged->second);
+            continue;
+        }
+        MeshData mesh;
+        if(prefetched && prefetched->contains(key)) {
+            mesh=std::move(prefetched->extract(key).mapped());
+        } else {
+            const auto start=SDL_GetTicksNS();
+            const auto path=std::filesystem::weakly_canonical(root/std::filesystem::u8path(key));
+            mesh=LoadGltf(path,image_decoders.get(),&sources);
+            stream_load_ns+=SDL_GetTicksNS()-start;
+            ++stream_loads;
+        }
+        const auto start=SDL_GetTicksNS();
+        added.emplace(key,upload_mesh(mesh,&textures));
+        stream_upload_ns+=SDL_GetTicksNS()-start;
+    }
+    // Commit cache hits only after every incoming model has loaded successfully.
+    for(const auto& [key,mesh]:added) {
+        if(auto spare=spare_meshes.find(key);spare!=spare_meshes.end()) {
+            retirement_order.erase(spare->second.position);
+            spare_meshes.erase(spare);
+            cached_mesh_bytes-=mesh->resource_bytes;
+            ++stream_reuses;
+        } else if(staged_meshes.erase(key)) {
+            staged_bytes-=mesh->resource_bytes;
+            ++staged_hits;
+        }
+    }
+    if(prefetched) {
+        staged_meshes.clear();
+        staged_bytes=0;
+    }
+    // Evict as we retire meshes, so a large cell cannot grow the cache unbounded.
+    const auto trim_cache=[&] {
+        while(cached_mesh_bytes+staged_bytes>budget || spare_meshes.size()+staged_meshes.size()>128) {
+            if(!staged_meshes.empty()) {
+                auto staged=std::prev(staged_meshes.end());
+                staged_bytes-=staged->second->resource_bytes;
+                staged_meshes.erase(staged);
+                continue;
+            }
+            auto oldest=spare_meshes.find(retirement_order.front());
+            cached_mesh_bytes-=oldest->second.mesh->resource_bytes;
+            spare_meshes.erase(oldest);
+            retirement_order.pop_front();
+        }
+    };
+    trim_cache();
+    const auto removed=std::erase_if(meshes,[&](const auto& entry) {
+        const auto& [key,mesh]=entry;
+        if(key.starts_with("@") || required.contains(key)) return false;
+        if(budget && !mesh->animation && mesh->resource_bytes<=budget) {
+            auto position=retirement_order.insert(retirement_order.end(),key);
+            spare_meshes.emplace(key,SpareMesh{mesh,position});
+            cached_mesh_bytes+=mesh->resource_bytes;
+            trim_cache();
+        }
+        return true;
+    });
+    if(adjacent) std::erase_if(*adjacent,[&](const auto& key){ return spare_meshes.contains(key); });
+    if(!removed && added.empty()) return false;
+    meshes.merge(added);
+    ray_query.reset();
+    shelter.reset();
+    shadow_map.reset();
+    reflections.reset();
+    return true;
 }
 void Display::frame_scene(const Ctx& ctx,const std::string& entity) {
     auto_frame=entity.empty();
@@ -279,63 +550,203 @@ void Display::update_ui(Ctx& ctx) {
     UpdateUi(ctx,w,h,SDL_GetWindowDisplayScale(window));
 }
 void Display::validate_checkpoint_resources(const Ctx& ctx) const {
-    for(const auto& mesh:SceneMeshes(ctx))
+    for(const auto& mesh:ResidentMeshes(ctx))
         if(!meshes.contains(mesh)) throw std::runtime_error("Saved mesh is absent from the loaded GPU resource library");
     for(const auto& asset:SpriteAssets(ctx))
         if(!meshes.contains("@sprite:"+asset.at("id").get<std::string>())) throw std::runtime_error("Saved sprite is absent from the loaded GPU resource library");
     for(const auto& entity:RenderEntities(ctx))
         if(!meshes.contains(entity.mesh)) throw std::runtime_error("Saved entity refers to an unavailable GPU resource");
 }
-void Display::update_animations(const Ctx& ctx,const std::vector<RenderEntity>& entities) {
-    std::set<std::pair<std::string,std::string>> used;
-    for(const auto& entity:entities) {
-        const auto mesh=meshes.at(entity.mesh); if(!mesh->animation) continue;
-        const auto key=std::make_pair(entity.id,entity.mesh); used.insert(key);
-        auto vertices=mesh->vertices; auto parts=mesh->parts;
-        const auto pose=EntityAnimationPose(ctx,{entity.id},*mesh->animation);
-        for(auto& part:parts) {
-            glm::vec3 minimum(std::numeric_limits<float>::max()),maximum(std::numeric_limits<float>::lowest());
-            for(size_t i=part.first;i<part.first+part.count;++i) {
-                const auto& binding=mesh->deformation[i];
-                const auto p=part.skin>=0 ? SkinPosition(pose,part.skin,binding.position,{binding.weights.data(),binding.count}) :
-                    glm::vec3(pose.nodes.at(part.node)*glm::vec4(binding.position,1));
-                vertices[i].x=p.x; vertices[i].y=p.y; vertices[i].z=p.z;
-                minimum=glm::min(minimum,p); maximum=glm::max(maximum,p);
-            }
-            part.center=(minimum+maximum)*.5f;
-            for(size_t i=part.first;i<part.first+part.count;i+=3) {
-                auto& a=vertices[i]; auto& b=vertices[i+1]; auto& c=vertices[i+2];
-                const auto cross=glm::cross(glm::vec3(b.x-a.x,b.y-a.y,b.z-a.z),glm::vec3(c.x-a.x,c.y-a.y,c.z-a.z));
-                const auto n=glm::length(cross)>0 ? glm::normalize(cross) : glm::vec3(0,0,1);
-                const float shade=.35f+.65f*std::max(0.f,glm::dot(n,glm::normalize(glm::vec3(.3f,.8f,.5f))));
-                a.shade=b.shade=c.shade=shade;
-                a.nx=b.nx=c.nx=n.x; a.ny=b.ny=c.ny=n.y; a.nz=b.nz=c.nz=n.z;
-            }
+void GpuDeformation::sample(AnimationPose next) {
+    sampled=true;
+    const bool same=next.nodes==pose.nodes && next.skins==pose.skins;
+    pose_changed=!uploaded || !same;
+    if(same) return;
+    pose=std::move(next);
+    uploaded=false;
+    bounds={};
+    for(const auto& joint:mesh->joint_bounds) {
+        const auto& matrix=joint.skin<0 ? pose.nodes.at(joint.joint_or_node)
+                                       : pose.skins.at(joint.skin).at(joint.joint_or_node);
+        glm::vec3 lo(matrix[3]),hi(matrix[3]);
+        for(int i=0;i<3;++i) {
+            const auto a=glm::vec3(matrix[i])*joint.bounds.minimum[i];
+            const auto b=glm::vec3(matrix[i])*joint.bounds.maximum[i];
+            lo+=glm::min(a,b);
+            hi+=glm::max(a,b);
         }
-        const auto bytes=static_cast<Uint32>(vertices.size()*sizeof(Vertex));
-        if(!deformations.contains(key)) {
-            auto item=std::make_unique<GpuDeformation>(); item->gpu=gpu; item->mesh=mesh;
-            SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX,bytes,0};
-            item->vertex=SDL_CreateGPUBuffer(gpu,&info); require(item->vertex!=nullptr);
-            SDL_GPUTransferBufferCreateInfo transfer{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,bytes,0};
-            item->transfer=SDL_CreateGPUTransferBuffer(gpu,&transfer); require(item->transfer!=nullptr);
-            deformations.emplace(key,std::move(item));
-        }
-        auto& item=*deformations.at(key); item.parts=std::move(parts);
-        auto* memory=SDL_MapGPUTransferBuffer(gpu,item.transfer,true); require(memory!=nullptr);
-        std::memcpy(memory,vertices.data(),bytes); SDL_UnmapGPUTransferBuffer(gpu,item.transfer);
-        auto cancel=[](SDL_GPUCommandBuffer* p){SDL_CancelGPUCommandBuffer(p);};
-        std::unique_ptr<SDL_GPUCommandBuffer,decltype(cancel)> command(SDL_AcquireGPUCommandBuffer(gpu),cancel);
-        require(command!=nullptr); auto* copy=SDL_BeginGPUCopyPass(command.get()); require(copy!=nullptr);
-        SDL_GPUTransferBufferLocation source{item.transfer,0}; SDL_GPUBufferRegion destination{item.vertex,0,bytes};
-        SDL_UploadToGPUBuffer(copy,&source,&destination,true); SDL_EndGPUCopyPass(copy);
-        require(SDL_SubmitGPUCommandBuffer(command.release()));
+        bounds.include(lo);
+        bounds.include(hi);
     }
-    std::erase_if(deformations,[&](const auto& item){return !used.contains(item.first);});
+}
+void Display::update_animations(const Ctx& ctx,const std::vector<RenderEntity>& entities) {
+    // Only exact playback matches share a pose. Clocks and event handlers
+    // remain per entity, and a diverging playback gets a separate buffer.
+    using Key=std::tuple<const GpuMesh*,std::string_view,double,std::string_view,size_t,double,bool,double,double>;
+    std::map<Key,std::shared_ptr<GpuDeformation>> poses;
+    auto last=std::move(deformations);
+    deformations.clear();
+    for(auto& [id,item]:last) {
+        item->sampled=false;
+        item->mesh->spare_skins.clear();
+    }
+    const AnimationPlayer rest;
+    for(const auto& entity:entities) {
+        const auto& mesh=meshes.at(entity.mesh);
+        if(!mesh->animation) continue;
+        const auto it=ctx.animation.players.find(entity.id);
+        const auto& p=it!=ctx.animation.players.end() && it->second.mesh==entity.mesh ? it->second : rest;
+        auto& item=poses[{mesh.get(),p.clip,p.time,p.blend_clip,p.blend_index,p.blend_time,
+                          p.blend_loop,p.blend_elapsed,p.blend_duration}];
+        auto old=last.find(entity.id);
+        if(!item) {
+            if(old!=last.end() && old->second->mesh==mesh && !old->second->sampled) item=old->second;
+            else {
+                item=std::make_shared<GpuDeformation>();
+                item->gpu=gpu;
+                item->mesh=mesh;
+                item->parts=mesh->parts;
+            }
+            item->sample(EntityAnimationPose(ctx,{entity.id},*mesh->animation));
+            if(!item->uploaded && mesh->skin_pipeline) {
+                // Paused poses keep their slice. Recycle only a completely
+                // vacated group, before its next frame's first vertex bind.
+                if(item->group.use_count()==1) mesh->spare_skins.push_back(std::move(item->group));
+                item->group.reset();
+            }
+        }
+        if(old==last.end() || old->second!=item) item->pose_changed=true;
+        deformations.emplace(entity.id,item);
+    }
+}
+// Each pass discovers its visible poses as it records draws. Record their
+// transfers together and submit them ahead of the frame's graphics commands.
+struct AnimationUploads {
+    GpuTimer* timer;
+    SDL_GPUCommandBuffer* command=nullptr;
+    SDL_GPUCopyPass* copy=nullptr;
+    RigidPass rigid;
+    std::vector<GpuDeformation*> pending;
+    std::vector<VisibleDraw> visible;
+    size_t compute_poses=0;
+    uint64_t bytes=0;
+
+    explicit AnimationUploads(GpuTimer* timer):timer(timer) {}
+
+    void record(size_t first) {
+        if(first==pending.size()) return;
+        if(!command) {
+            command=SDL_AcquireGPUCommandBuffer(pending[first]->gpu);
+            require(command!=nullptr);
+            if(timer) timer->begin_animation(command);
+        }
+        // Only reorder uploads. Interleaved models share full compute buffers
+        // while the camera, shadow and mirror keep their original draw order.
+        auto by_mesh=[](auto* a,auto* b) { return a->mesh<b->mesh; };
+        if(!std::is_sorted(pending.begin()+first,pending.end(),by_mesh))
+            std::stable_sort(pending.begin()+first,pending.end(),by_mesh);
+        while(first<pending.size()) {
+            const auto& mesh=*pending[first]->mesh;
+            size_t end=first+1;
+            while(end<pending.size() && pending[end]->mesh.get()==&mesh) ++end;
+            if(mesh.skin_pipeline) {
+                if(copy) SDL_EndGPUCopyPass(std::exchange(copy,nullptr));
+                compute_poses+=end-first;
+                rigid.record(command,std::span(pending).subspan(first,end-first));
+                first=end;
+            } else {
+                if(!copy) {
+                    copy=SDL_BeginGPUCopyPass(command);
+                    require(copy!=nullptr);
+                }
+                bytes+=(end-first)*mesh.vertices.size()*sizeof(Vertex);
+                for(;first<end;++first) pending[first]->upload(copy);
+            }
+        }
+    }
+    bool submit() {
+        if(!command) return false;
+        if(copy) SDL_EndGPUCopyPass(std::exchange(copy,nullptr));
+        bytes+=rigid.bytes;
+        if(timer) timer->mark(command,5);
+        require(SDL_SubmitGPUCommandBuffer(std::exchange(command,nullptr)));
+        pending.clear();
+        return true;
+    }
+    ~AnimationUploads() {
+        if(copy) SDL_EndGPUCopyPass(copy);
+        if(command) SDL_CancelGPUCommandBuffer(command);
+        for(auto* item:pending) item->uploaded=false;
+    }
+};
+
+const std::vector<VisibleDraw>& Display::prepare_draws(AnimationUploads& uploads,const std::vector<RenderEntity>& entities,
+                                                       const glm::mat4& vp,DrawPass pass,const std::string& surface) {
+    const auto first=uploads.pending.size();
+    auto& visible=uploads.visible;
+    visible.clear();
+    for(const auto& entity:entities) {
+        if(pass==DrawPass::Shadow && (entity.sprite || (entity.material && entity.material->alpha_mode=="blend"))) continue;
+        if(pass==DrawPass::Mirror && entity.id==surface) continue;
+        const bool water=pass==DrawPass::Camera && entity.id==surface;
+        const auto& mesh=*meshes.at(entity.mesh);
+        auto* pose=mesh.animation?deformations.at(entity.id).get():nullptr;
+        if(!water) {
+            const auto clip=vp*entity.matrix;
+            if(pose) {
+                const auto padding=GpuMesh::wind_padding(entity.wind.x,pose->bounds.maximum.y);
+                if(pose->bounds.outside_view(clip,padding)) continue;
+            } else if(mesh.outside_view(clip,mesh.wind_padding(entity.wind.x))) continue;
+        }
+        if(pose && !pose->uploaded) {
+            uploads.pending.push_back(pose);
+            pose->uploaded=true;
+        }
+        visible.push_back({entity,mesh,pose});
+    }
+    // Cycle the destination before this pass binds any vertex buffers.
+    uploads.record(first);
+    return visible;
+}
+void GpuDeformation::upload(SDL_GPUCopyPass* copy) {
+    // Reuse the mesh's staging array. The immutable bindings remain the input
+    // for every sample, and each pose owns its uploaded buffer.
+    auto& vertices=mesh->vertices;
+    for(auto& part:parts) {
+        glm::vec3 minimum(std::numeric_limits<float>::max()),maximum(std::numeric_limits<float>::lowest());
+        for(size_t i=part.first;i<part.first+part.count;++i) {
+            const auto& binding=mesh->deformation[i];
+            const auto p=part.skin>=0 ? SkinPosition(pose,part.skin,binding.position,{binding.weights.data(),binding.count}) :
+                glm::vec3(pose.nodes.at(part.node)*glm::vec4(binding.position,1));
+            vertices[i].x=p.x; vertices[i].y=p.y; vertices[i].z=p.z;
+            minimum=glm::min(minimum,p); maximum=glm::max(maximum,p);
+        }
+        part.center=(minimum+maximum)*.5f;
+        for(size_t i=part.first;i<part.first+part.count;i+=3) {
+            auto& a=vertices[i]; auto& b=vertices[i+1]; auto& c=vertices[i+2];
+            const auto cross=glm::cross(glm::vec3(b.x-a.x,b.y-a.y,b.z-a.z),glm::vec3(c.x-a.x,c.y-a.y,c.z-a.z));
+            const auto n=glm::length(cross)>0 ? glm::normalize(cross) : glm::vec3(0,0,1);
+            const float shade=.35f+.65f*std::max(0.f,glm::dot(n,glm::normalize(glm::vec3(.3f,.8f,.5f))));
+            a.shade=b.shade=c.shade=shade;
+            a.nx=b.nx=c.nx=n.x; a.ny=b.ny=c.ny=n.y; a.nz=b.nz=c.nz=n.z;
+        }
+    }
+    const auto bytes=static_cast<Uint32>(vertices.size()*sizeof(Vertex));
+    if(!vertex) {
+        SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX,bytes,0};
+        vertex=SDL_CreateGPUBuffer(gpu,&info); require(vertex!=nullptr);
+    }
+    if(!transfer) {
+        SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,bytes,0};
+        transfer=SDL_CreateGPUTransferBuffer(gpu,&info); require(transfer!=nullptr);
+    }
+    auto* memory=SDL_MapGPUTransferBuffer(gpu,transfer,true); require(memory!=nullptr);
+    std::memcpy(memory,vertices.data(),bytes); SDL_UnmapGPUTransferBuffer(gpu,transfer);
+    SDL_GPUTransferBufferLocation source{transfer,0}; SDL_GPUBufferRegion destination{vertex,0,bytes};
+    SDL_UploadToGPUBuffer(copy,&source,&destination,true);
 }
 void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thumbnail) {
     auto entities=RenderEntities(ctx);
-    update_animations(ctx,entities);
     if(auto_frame && needs_initial_frame) frame_scene(ctx);
     auto* command=SDL_AcquireGPUCommandBuffer(gpu); require(command!=nullptr);
     SDL_GPUTexture* swap=nullptr; Uint32 w=0,h=0;
@@ -364,12 +775,15 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
     const auto post=three_d.value("post_process",Json::object());
     const auto reflection=three_d.value("reflections",Json::object());
     const auto water=three_d.value("water",Json::object());
-    float gust=0;
+    auto air=SceneAtmosphere(three_d.value("atmosphere",Json::object()),ctx);
+    const bool authored_air=air.sun.w>0;
+    const auto weather=three_d.contains("weather")?SceneWeather(three_d.at("weather"),ctx,air):Weather{};
+    float gust=weather.gust;
     const auto wind=three_d.value("wind",Json::object());
     if(auto it=ctx.variables.find(wind.value("gust_variable",std::string{}));it!=ctx.variables.end()) {
         if(auto stamp=std::get_if<double>(&it->second)) {
             const double age=ctx.time-*stamp;
-            if(age>=0 && age<4) gust=float(std::sin(age*3.14159/4)*std::exp(-age*.35));
+            if(age>=0 && age<4) gust=std::max(gust,float(std::sin(age*3.14159/4)*std::exp(-age*.35)));
         }
     }
     std::string water_id=water.value("entity",std::string{});
@@ -393,9 +807,13 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
     const bool changed=scene_format!=requested;
     configure_scene_pipeline(requested);
     const auto effects=three_d.value("effects",Json::array());
-    if(changed || effects.empty()) scene_effects.reset();
-    if(!scene_effects && !effects.empty()) scene_effects=std::make_unique<SceneEffects>(gpu,scene_format);
+    const bool has_effects=!effects.empty() || weather.particles>0;
+    if(changed || !has_effects) scene_effects.reset();
+    if(!scene_effects && has_effects) scene_effects=std::make_unique<SceneEffects>(gpu,scene_format);
     if(changed_reflection || changed || w!=width || h!=height || sw!=scene_width || sh!=scene_height) {
+        temporal.reset();
+        temporal_failed=false;
+        lod_history.clear();
         if(depth) SDL_ReleaseGPUTexture(gpu,depth);
         if(scaled_color) { SDL_ReleaseGPUTexture(gpu,scaled_color); scaled_color=nullptr; }
         SDL_GPUTextureCreateInfo info{};
@@ -421,10 +839,11 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
     depth_info.stencil_load_op=SDL_GPU_LOADOP_DONT_CARE; depth_info.stencil_store_op=SDL_GPU_STOREOP_DONT_CARE;
     if(!inspector && !isolated.empty())
         std::erase_if(entities,[&](const auto& e){return !isolated.contains(e.id);});
-    if(auto wind=three_d.find("wind");wind!=three_d.end()) {
-        const auto tag=wind->value("tag",std::string("wind"));
+    const glm::vec2 wind_sample{wind.value("strength",.08f)*(1+gust*3),float(ctx.time*wind.value("speed",2.4))};
+    if(!wind.empty()) {
+        const auto tag=wind.value("tag",std::string("wind"));
         for(auto& e:entities) if(HasEntityTag(ctx,{e.id},tag))
-            e.wind={wind->value("strength",.08f)*(1+gust*3),float(ctx.time*wind->value("speed",2.4))};
+            e.wind=wind_sample;
     }
     const bool selected=uses_game_camera(ctx);
     const auto camera=selected ? GameCameraMatrices(ctx,double(w)/h) : std::nullopt;
@@ -442,71 +861,149 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
                 view=glm::mat4(lens->first); projection=glm::mat4(lens->second); eye=glm::vec3(glm::inverse(view)[3]);
             }
         } else if(camera) { view=camera->first; projection=camera->second; eye=glm::vec3(glm::inverse(view)[3]); }
+    const auto camera_id=selected ? GetActiveCamera(ctx).id : std::string{};
+    if(!inspector && lod_camera!=camera_id) {
+        lod_history.clear();
+        lod_camera=camera_id;
+    }
     if(auto lod=three_d.find("lod");lod!=three_d.end()) {
+        ++lod_frame;
         const auto& levels=lod->at("models");
         const float radius=lod->value("radius",25.f);
         const auto& thresholds=lod->contains("screen_pixels")?lod->at("screen_pixels"):empty;
         const float bias=lod->value("pixel_bias",1.f);
+        const float margin=std::clamp(lod->value("hysteresis",.08f),0.f,.4f);
         std::map<std::string,std::string> upgrades;
         if(lod->value("enhance_near",false)) {
             for(const auto& [detail,coarse]:levels.items())
                 if(!thresholds.contains(detail)) upgrades.emplace(coarse.get<std::string>(),detail);
         }
         for(auto& e:entities) {
-            if(meshes.at(e.mesh)->animation) continue;
+            if((!levels.contains(e.mesh) && !upgrades.contains(e.mesh)) || meshes.at(e.mesh)->animation) continue;
+            LodState temporary;
+            auto& state=inspector?temporary:lod_history[e.id];
+            if(state.source!=e.mesh) state=LodState{e.mesh};
+            state.seen=lod_frame;
+            // Keep one mesh per instance. Crossing back requires leaving the
+            // dead band, so camera jitter cannot alternate two mesh batches.
+            auto threshold=[margin](float limit,std::optional<bool> was_below) {
+                if(!was_below) return limit;
+                return limit*(*was_below?1.f+margin:1.f-margin);
+            };
             const float distance=glm::distance(eye,glm::vec3(e.matrix[3]));
             auto chosen=e.mesh;
-            if(auto upgrade=upgrades.find(chosen);upgrade!=upgrades.end() && distance<=radius)
+            const bool near_detail=distance<=threshold(radius,state.near);
+            state.near=near_detail;
+            if(auto upgrade=upgrades.find(chosen);upgrade!=upgrades.end() && near_detail)
                 chosen=upgrade->second;
-            else if(levels.contains(chosen) && !thresholds.contains(chosen) && distance>radius)
+            else if(levels.contains(chosen) && !thresholds.contains(chosen) && !near_detail)
                 chosen=levels.at(chosen).get<std::string>();
-            if(auto limit=thresholds.find(chosen);limit!=thresholds.end() && levels.contains(chosen) &&
-               meshes.at(chosen)->screen_pixels(projection*view*e.matrix,glm::vec2(sw,sh))<limit->get<float>()*bias)
-                chosen=levels.at(chosen).get<std::string>();
+            if(auto limit=thresholds.find(chosen);limit!=thresholds.end() && levels.contains(chosen) && meshes.contains(chosen)) {
+                const auto pixels=meshes.at(chosen)->screen_pixels(projection*view*e.matrix,glm::vec2(sw,sh));
+                const bool coarse=pixels<threshold(limit->get<float>()*bias,state.coarse);
+                state.coarse=coarse;
+                if(coarse) chosen=levels.at(chosen).get<std::string>();
+            } else state.coarse.reset();
             auto model=meshes.find(chosen);
             if(chosen!=e.mesh && model!=meshes.end() && !model->second->animation) {
                 e.mesh=chosen;
                 ++lod_swaps;
             }
         }
-    }
+        if(!inspector) std::erase_if(lod_history,[&](const auto& item){return item.second.seen!=lod_frame;});
+    } else lod_history.clear();
+    update_animations(ctx,entities);
+    AnimationUploads uploads(timed?gpu_timer.get():nullptr);
     ShadowUniforms shadows;
-    auto lighting=three_d.value("lights",Json::array());
-    const auto air=SceneAtmosphere(three_d.value("atmosphere",Json::object()),ctx);
-    const bool has_air=air.sun.w>0;
-    if(has_air) {
-        auto sun=std::find_if(lighting.begin(),lighting.end(),[](const Json& l){return l.value("kind","")=="directional";});
-        if(sun==lighting.end()) sun=lighting.insert(lighting.begin(),Json{{"kind","directional"}});
-        (*sun)["direction"]={air.direction.x,air.direction.y,air.direction.z};
-        (*sun)["color"]={air.sun.x,air.sun.y,air.sun.z};
-        (*sun)["intensity"]=air.sun.w;
+    const bool precipitation=weather.motion.x>0 && weather.motion.z!=2;
+    if(precipitation && (weather.particles || weather.surface.x>0 || weather.surface.y>0)) {
+        if(!shelter) shelter=std::make_unique<WeatherShelter>(gpu);
+        shelter->update(*this,command,entities,eye,{weather.sky.z,-weather.motion.x,weather.sky.w},water_id);
+        shadows.shelter=shelter->projection;
+    } else {
+        shelter.reset();
     }
-    const auto settings=three_d.value("shadows",Json::object());
-    for(size_t i=0;i<std::min<size_t>(4,lighting.size());++i) {
-        const auto& light=lighting[i];
-        const auto kind=light.value("kind",std::string("point"));
-        const auto v=light.value("direction",Json::array({.3,.8,.5}));
-        glm::vec3 dir{v[0].get<float>(),v[1].get<float>(),v[2].get<float>()};
-        if(glm::length(dir)<.0001f) continue;
-        dir=glm::normalize(dir);
-        if(kind=="spot") shadows.cones[i]=glm::vec4(dir,std::cos(glm::radians(light.value("angle",30.f))));
+    const auto& authored=three_d.contains("lights")?three_d.at("lights"):empty;
+    const bool has_air=air.sun.w>0;
+    // A weather backdrop must not displace a scene light or switch on PBR at the first drop.
+    const bool use_scene_lights=authored_air || !authored.empty();
+    const auto limit=std::clamp(three_d.value("light_budget",4),1,ShadowUniforms::MaxLights);
+    const auto& settings=three_d.contains("shadows")?three_d.at("shadows"):empty;
+    auto vector3=[](const Json& light,const char* key,glm::vec3 fallback) {
+        const auto it=light.find(key);
+        if(it==light.end()) return fallback;
+        const auto& v=*it;
+        return glm::vec3(v.at(0).get<float>(),v.at(1).get<float>(),v.at(2).get<float>());
+    };
+    auto add_light=[&](const Json& light,bool atmospheric) {
+        const float intensity=atmospheric?air.sun.w:light.value("intensity",1.f);
+        if(intensity<=0) return;
+        const auto color=atmospheric?glm::vec3(air.sun):vector3(light,"color",glm::vec3(1));
+        if(glm::all(glm::lessThanEqual(color,glm::vec3(0)))) return;
+        const auto kind=atmospheric?"directional":light.value("kind","directional");
+        const bool local=kind!="directional" && light.contains("position");
+        const auto direction=atmospheric?glm::vec3(air.direction):vector3(light,"direction",{.3f,.8f,.5f});
+        const int index=int(shadows.count.x++);
+        auto& slot=shadows.lights[index];
+        slot.color_kind={color,local?1.f:0.f};
+        slot.direction_intensity={local?vector3(light,"position",{}):direction,intensity};
+        if(!atmospheric && has_air && kind=="directional")
+            slot.direction_intensity.w*=authored_air?air.zenith.w:1.f-.87f*weather.sky.x+weather.sky.y;
+        if(glm::length(direction)<.0001f) return;
+        const auto dir=glm::normalize(direction);
+        if(kind=="spot") slot.cone=glm::vec4(dir,std::cos(glm::radians(light.value("angle",30.f))));
         if(kind=="directional" && light.value("casts_shadow",false) && shadows.settings.x<0) {
             const int side=settings.value("resolution",512);
             if(!shadow_map || shadow_map->side!=side) shadow_map=std::make_unique<ShadowMap>(gpu,side);
             shadows.splits.w=settings.value("soft_filter",false)?1.f:0.f;
-            shadows.settings={float(i),0,settings.value("bias",.0006f),float(settings.value("debug",0))};
-            shadow_map->render(*this,command,entities,view,projection,dir,settings.value("distance",40.f),shadows,ctx.time,settings.value("refresh_hz",0));
+            shadows.settings={float(index),0,settings.value("bias",.0006f),float(settings.value("debug",0))};
+            shadow_map->render(*this,uploads,command,entities,view,projection,dir,settings.value("distance",40.f),shadows,ctx.time,settings.value("refresh_hz",0));
+        }
+    };
+    auto sun=authored.end();
+    if(authored_air) {
+        sun=std::find_if(authored.begin(),authored.end(),[](const Json& l){return l.value("kind","")=="directional";});
+        add_light(sun==authored.end()?empty:*sun,true);
+    }
+    if(!use_scene_lights) add_light(empty,false);
+    for(auto it=authored.begin();it!=authored.end() && shadows.count.x<limit;++it)
+        if(it!=sun) add_light(*it,false);
+    const bool simple=!has_air && !use_scene_lights && water_id.empty() && environment.empty() &&
+                      weather.surface.x==0 && weather.surface.y==0 &&
+                      !three_d.contains("pbr") && !three_d.contains("surface_program");
+    const bool wants_taa=hdr && post.value("taa",false) && !inspector;
+    MeshPipelines* shaders=nullptr;
+    if(!wants_taa) {
+        temporal.reset();
+        temporal_failed=false;
+    } else if(!temporal_failed) {
+        try {
+            if(!temporal) {
+                temporal=std::make_unique<TemporalAA>(gpu);
+                temporal->initialize(sw,sh);
+            }
+            shaders=&scene_pipelines(simple,true);
+        } catch(const std::runtime_error& error) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_RENDER,"TAA unavailable, using FXAA: %s",error.what());
+            temporal.reset();
+            temporal_failed=true;
         }
     }
-    auto* pass=SDL_BeginGPURenderPass(command,&color,1,&depth_info); require(pass!=nullptr);
+    if(!shaders) shaders=&scene_pipelines(simple,false);
+    const auto stable_projection=projection;
+    SDL_GPUColorTargetInfo targets[2]={color,{}};
+    if(temporal) {
+        projection=temporal->begin(camera_id,view,projection,ctx.time);
+        targets[1].texture=temporal->motion;
+        targets[1].load_op=SDL_GPU_LOADOP_CLEAR;
+        targets[1].store_op=SDL_GPU_STOREOP_STORE;
+        depth_info.store_op=SDL_GPU_STOREOP_STORE;
+    }
+    auto* pass=SDL_BeginGPURenderPass(command,targets,temporal?2:1,&depth_info); require(pass!=nullptr);
     if((has_air || !entities.empty() || !environment.empty() || (gizmo && gizmo->active())) && (!selected || camera)) {
-        inverse_view_projection=glm::inverse(projection*view); pick_camera_valid=true;
-        editor_view=view; editor_projection=projection;
-        // Up to four directional/point lights are uploaded to the compact mesh
-        // material UBO. Clustered-light authoring remains a later scale-up.
+        inverse_view_projection=glm::inverse(stable_projection*view); pick_camera_valid=true;
+        editor_view=view; editor_projection=stable_projection;
         glm::vec4 pbr(-1.f,1.f,0.f,0.f), scene_emission(0.f);
-        glm::vec4 light_direction_intensity[4]={{.3f,.8f,.5f,1.f},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
-        glm::vec4 light_color_kind[4]={{1.f,1.f,1.f,0.f},{0,0,0,0},{0,0,0,0},{0,0,0,0}};
         std::string feature_normal_map;
         const GpuMesh* probe=nullptr;
         glm::vec4 environment_settings(0.f);
@@ -524,49 +1021,33 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
                 if(value.contains("emission") && value.at("emission").is_array() && value.at("emission").size()==3)
                     scene_emission=glm::vec4(value.at("emission")[0],value.at("emission")[1],value.at("emission")[2],0.f);
             }
-            if(!lighting.empty()) {
-                const auto& lights=lighting;
-                const auto count=std::min<std::size_t>(4,lights.size());
-                for(std::size_t light=0;light<count;++light) {
-                    const auto& value=lights.at(light); if(!value.is_object()) continue;
-                    const auto color=value.value("color",Json::array({1.,1.,1.}));
-                    if(!color.is_array()||color.size()!=3) continue;
-                    light_color_kind[light]={float(color[0]),float(color[1]),float(color[2]),0.f};
-                    light_direction_intensity[light].w=float(value.value("intensity",1.0));
-                    if(has_air && light!=0 && value.value("kind","")=="directional")
-                        light_direction_intensity[light].w*=air.zenith.w;
-                    const auto kind=value.value("kind",std::string("directional"));
-                    if(kind!="directional" && value.contains("position") && value.at("position").is_array() && value.at("position").size()==3) {
-                        const auto& position=value.at("position");
-                        light_direction_intensity[light].x=float(position[0]); light_direction_intensity[light].y=float(position[1]); light_direction_intensity[light].z=float(position[2]);
-                        light_color_kind[light].w=1.f;
-                    } else if(value.contains("direction") && value.at("direction").is_array() && value.at("direction").size()==3) {
-                        const auto& direction=value.at("direction");
-                        light_direction_intensity[light].x=float(direction[0]); light_direction_intensity[light].y=float(direction[1]); light_direction_intensity[light].z=float(direction[2]);
-                    }
-                }
-            }
         }
-        if(!lighting.empty()) pbr.z=1.f;
-        SDL_PushGPUFragmentUniformData(command,2,&shadows,sizeof(shadows));
+        if(use_scene_lights) pbr.z=1.f;
+        if(!shaders->basic) SDL_PushGPUFragmentUniformData(command,2,&shadows,sizeof(shadows));
         const GpuMesh* feature_normal=nullptr;
         if(!feature_normal_map.empty()) {
             if(auto found=meshes.find("@pbr_normal:"+feature_normal_map); found!=meshes.end()) feature_normal=found->second.get();
         }
-        struct Draw { const RenderEntity* instance; const GpuMesh* mesh; const MeshPart* part; SDL_GPUBuffer* vertex; float z; };
+        struct Draw {
+            const RenderEntity* instance;
+            const GpuMesh* mesh;
+            const MeshPart* part;
+            SDL_GPUBufferBinding vertex;
+            float z;
+            bool multi_pose;
+            bool pose_changed;
+        };
         std::vector<Draw> opaque,transparent;
-        for(const auto& instance:entities) {
-            const auto& mesh=*meshes.at(instance.mesh);
-            if(instance.id!=water_id && mesh.outside_view(projection*view*instance.matrix,mesh.wind_padding(instance.wind.x))) {
-                ++culled;
-                continue;
-            }
-            const auto* deformation=mesh.animation ? deformations.at({instance.id,instance.mesh}).get() : nullptr;
+        const auto& visible=prepare_draws(uploads,entities,projection*view,DrawPass::Camera,water_id);
+        culled=entities.size()-visible.size();
+        for(const auto& [instance,mesh,deformation]:visible) {
             for(const auto& part:deformation ? deformation->parts : mesh.parts) {
                 const float z=(view*instance.matrix*glm::vec4(part.center,1.f)).z;
                 const bool blend=instance.material ? instance.material->alpha_mode=="blend" : mesh.materials[part.material].alpha_mode==2;
                 auto& list=blend ? transparent : opaque;
-                list.push_back({&instance,&mesh,&part,deformation ? deformation->vertex : mesh.vertex,z});
+                const bool multi_pose=deformation && deformation->group && deformation->group->capacity>1 && instance.id!=water_id;
+                list.push_back({&instance,&mesh,&part,deformation ? deformation->binding() : SDL_GPUBufferBinding{mesh.vertex,0},
+                                z,multi_pose,deformation && deformation->pose_changed});
             }
         }
         // shortcut: sort transparent primitives by center; intersecting transparent
@@ -585,7 +1066,10 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
             });
         } else std::stable_sort(opaque.begin(),opaque.end(),order);
         std::stable_sort(transparent.begin(),transparent.end(),order);
-        struct SurfaceUniforms { glm::ivec4 header{0}; glm::vec4 data[48]{}; } surface;
+        // SurfaceGraph.hlsli packs the active instructions first, then up to
+        // eight XZ rectangles and nine scalar levels (background first).
+        static_assert(std::tuple_size_v<decltype(weather.levels.regions)> == 8);
+        struct SurfaceUniforms { glm::ivec4 header{0}; glm::vec4 data[48+8+3]{}; } surface;
         if(auto p=three_d.find("surface_program");p!=three_d.end()) {
             const auto& ops=p->at("instructions");
             if(!ops.is_array() || ops.empty() || ops.size()>24) throw std::runtime_error("Invalid surface program length");
@@ -605,29 +1089,52 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
                 }
             }
         }
-        SDL_PushGPUFragmentUniformData(command,1,&surface,sizeof(glm::ivec4)+surface.header.x*2*sizeof(glm::vec4));
-        SDL_PushGPUVertexUniformData(command,1,&water_gpu,water_id.empty()?sizeof(glm::vec4):sizeof(water_gpu));
-        constexpr size_t batch_limit=64; // Matches the model array in Mesh.vert.hlsl.
-        auto draw=[&](const Draw* batch,size_t count) {
+        if(!shaders->basic) {
+            int rows=surface.header.x*2;
+            const auto& levels=weather.levels;
+            if(levels.count && (weather.surface.x>0 || weather.surface.y>0)) {
+                surface.header.z=int(levels.count);
+                surface.header.w=rows+surface.header.z;
+                auto* amounts=surface.data+surface.header.w;
+                amounts[0].x=float(levels.background);
+                for(int i=0;i<surface.header.z;++i) {
+                    surface.data[rows+i]=levels.regions[i].bounds;
+                    amounts[(i+1)/4][(i+1)%4]=float(levels.regions[i].amount);
+                }
+                rows=surface.header.w+1+surface.header.z/4;
+            }
+            SDL_PushGPUFragmentUniformData(command,1,&surface,sizeof(glm::ivec4)+rows*sizeof(glm::vec4));
+        }
+        SDL_PushGPUVertexUniformData(command,1,water_gpu.cells.data(),water_id.empty()?sizeof(glm::vec4):sizeof(water_gpu.cells));
+        constexpr size_t batch_limit=TemporalAA::batch_limit; // Matches Mesh.vert.hlsl.
+        bool write_motion=bool(temporal);
+        auto draw=[&](const Draw* batch,size_t count,bool skin) {
             const auto& item=batch[0];
             const auto& instance=*item.instance; const auto& mesh=*item.mesh; const auto& part=*item.part;
             struct Transforms { glm::mat4 vp; glm::vec4 uv, waves; glm::mat4 models[batch_limit]; };
+            static_assert(sizeof(Transforms)<=4096 && sizeof(TemporalAA::Previous)<=4096);
             Transforms transform;
             transform.vp=projection*view;
             const bool is_water=instance.id==water_id;
             transform.uv=instance.uv;
-            transform.waves=glm::vec4(is_water?1.f:0.f,instance.wind.x,instance.wind.y,0);
+            transform.waves=glm::vec4(is_water?1.f:0.f,instance.wind.x,instance.wind.y,water_gpu.parameters.x);
             for(size_t i=0;i<count;++i) transform.models[i]=batch[i].instance->matrix;
             SDL_PushGPUVertexUniformData(command,0,&transform,Uint32(offsetof(Transforms,models)+count*sizeof(glm::mat4)));
-            const auto& material=mesh.materials[part.material];
-            glm::vec4 parameters[19]={{float(material.alpha_mode),material.alpha_cutoff,material.unlit ? 1.f : 0.f,0},material.base_color,{},pbr,
-                scene_emission+glm::vec4(material.emission,0.f),light_direction_intensity[0],light_direction_intensity[1],light_direction_intensity[2],light_direction_intensity[3],
-                light_color_kind[0],light_color_kind[1],light_color_kind[2],light_color_kind[3],glm::vec4(eye,1.f)};
-            if(pbr.z!=0 && pbr.x<0) {
-                parameters[3].x=material.metallic;
-                parameters[3].y=material.roughness;
+            if(write_motion) {
+                TemporalAA::Previous previous;
+                for(size_t i=0;i<count;++i) {
+                    temporal->previous(previous,i,*batch[i].instance);
+                    // The old world matrix alone cannot reproject deformed vertices.
+                    // Zero previous depth tells the resolve pass to use this frame.
+                    if(batch[i].pose_changed) previous.models[i]=glm::mat4(0.f);
+                }
+                SDL_PushGPUVertexUniformData(command,2,&previous,Uint32(offsetof(TemporalAA::Previous,models)+count*sizeof(glm::mat4)));
             }
-            if(pbr.z!=0 && (material.normal_image!=std::numeric_limits<std::size_t>::max() || feature_normal)) parameters[3].w=material.normal_image==std::numeric_limits<std::size_t>::max() ? 1.f : material.normal_scale;
+            const auto& material=mesh.materials[part.material];
+            glm::vec4 parameters[12];
+            parameters[0]={float(material.alpha_mode),material.alpha_cutoff,material.unlit ? 1.f : 0.f,0};
+            parameters[1]=material.base_color;
+            parameters[2]={};
             if(instance.material) {
                 const auto& value=*instance.material;
                 const float mode=value.alpha_mode=="blend" ? 2.f : value.alpha_mode=="mask" ? 1.f : 0.f;
@@ -641,46 +1148,103 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
                 const auto half=mesh.texels[material.image]*.5f;
                 parameters[2]=glm::vec4(glm::min(start,end)+half,glm::max(start,end)-half);
             }
-            parameters[16]=air.horizon; parameters[17]=air.zenith; parameters[18]=air.sun;
-            parameters[14]=environment_settings;
-            parameters[14].w=(is_water && reflect && water_gpu.parameters.y>0 && reflection.value("water_fresnel",false))?1.f:0.f;
-            parameters[15]={is_water?1.f+water.value("bed_depth_range",0.f):0.f,water.value("foam",.7f),water_gpu.parameters.z,water_gpu.parameters.w};
-            SDL_PushGPUFragmentUniformData(command,0,parameters,sizeof(parameters));
-            const auto normal_image=material.normal_image==std::numeric_limits<std::size_t>::max() ? material.image : material.normal_image;
-            SDL_GPUTextureSamplerBinding textures[4]={{mesh.textures[material.image],mesh.samplers[part.material]},
-                {feature_normal ? feature_normal->textures[0] : mesh.textures[normal_image],
-                 feature_normal ? feature_normal->samplers[0] : mesh.normal_samplers[part.material]},
-                {probe ? probe->textures[0] : mesh.textures[material.image],probe ? probe->samplers[0] : mesh.samplers[part.material]},
-                {shadows.settings.x>=0?shadow_map->atlas:mesh.textures[material.image],
-                 shadows.settings.x>=0?shadow_map->sampler:mesh.samplers[part.material]}};
-            SDL_BindGPUFragmentSamplers(pass,0,textures,4);
-            SDL_GPUBufferBinding vb{item.vertex,0}, ib{mesh.index,0};
+            SDL_GPUTextureSamplerBinding base{mesh.textures[material.image].get(),mesh.samplers[part.material]};
+            if(shaders->basic) {
+                SDL_PushGPUFragmentUniformData(command,0,parameters,3*sizeof(glm::vec4));
+                SDL_BindGPUFragmentSamplers(pass,0,&base,1);
+            } else {
+                parameters[3]=pbr;
+                parameters[4]=scene_emission+glm::vec4(material.emission,0.f);
+                parameters[5]=glm::vec4(eye,1.f);
+                if(pbr.z!=0 && pbr.x<0) {
+                    parameters[3].x=material.metallic;
+                    parameters[3].y=material.roughness;
+                }
+                if(pbr.z!=0 && (material.normal_image!=std::numeric_limits<std::size_t>::max() || feature_normal)) parameters[3].w=material.normal_image==std::numeric_limits<std::size_t>::max() ? 1.f : material.normal_scale;
+                parameters[8]=air.horizon; parameters[9]=air.zenith; parameters[10]=air.sun;
+                parameters[11]=weather.surface;
+                parameters[6]=environment_settings;
+                parameters[6].z=authored_air?1.f:weather.backdrop;
+                parameters[6].w=(is_water && reflect && water_gpu.parameters.y>0 && reflection.value("water_fresnel",false))?1.f:0.f;
+                parameters[7]={is_water?1.f+water.value("bed_depth_range",0.f):0.f,water.value("foam",.7f),water_gpu.parameters.z,water_gpu.parameters.w};
+                SDL_PushGPUFragmentUniformData(command,0,parameters,sizeof(parameters));
+                const auto normal_image=material.normal_image==std::numeric_limits<std::size_t>::max() ? material.image : material.normal_image;
+                SDL_GPUTextureSamplerBinding textures[5]={base,
+                    {feature_normal ? feature_normal->textures[0].get() : mesh.textures[normal_image].get(),
+                     feature_normal ? feature_normal->samplers[0] : mesh.samplers[part.material]},
+                    {probe ? probe->textures[0].get() : base.texture,probe ? probe->samplers[0] : mesh.samplers[part.material]},
+                    {shadows.settings.x>=0?shadow_map->atlas:base.texture,
+                     shadows.settings.x>=0?shadow_map->sampler:mesh.samplers[part.material]},
+                    {shelter?shelter->atlas:base.texture,
+                     shelter?shelter->sampler:mesh.samplers[part.material]}};
+                SDL_BindGPUFragmentSamplers(pass,0,textures,5);
+            }
+            if(skin) {
+                // Animated triangles have identity indices. Each instance can start
+                // at a different triangle in the same compute output buffer.
+                static_assert(sizeof(Vertex)==52 && batch_limit<=64);
+                std::array<Uint32,64> first{};
+                for(size_t i=0;i<count;++i)
+                    first[i]=batch[i].vertex.offset/sizeof(Vertex)+batch[i].part->first;
+                SDL_PushGPUVertexUniformData(command,write_motion?3:2,first.data(),Uint32((count+3)/4*16));
+                SDL_BindGPUVertexStorageBuffers(pass,0,&item.vertex.buffer,1);
+                SDL_DrawGPUPrimitives(pass,part.count,Uint32(count),0,0);
+                ++draws;
+                triangles+=uint64_t(part.count/3)*count;
+                return;
+            }
+            SDL_GPUBufferBinding vb=item.vertex, ib{mesh.index,0};
             SDL_BindGPUVertexBuffers(pass,0,&vb,1); SDL_BindGPUIndexBuffer(pass,&ib,SDL_GPU_INDEXELEMENTSIZE_32BIT);
             triangles+=part.submit(pass,transform.vp*instance.matrix,mesh.wind_padding(instance.wind.x),Uint32(count),draws,!is_water);
         };
         // Only coalesce adjacent opaque draws. Layer order and alpha blending retain
         // their established semantics, including coplanar meshes and sorted sprites.
-        auto compatible=[&](const Draw& a,const Draw& b) {
+        auto compatible=[&](const Draw& a,const Draw& b,bool skin) {
+            if(skin) {
+                if(a.mesh!=b.mesh || a.part->material!=b.part->material || a.part->count!=b.part->count) return false;
+            } else if(a.part!=b.part || a.vertex.offset!=b.vertex.offset) return false;
             const auto &x=*a.instance, &y=*b.instance;
-            return x.id!=water_id && y.id!=water_id && a.part==b.part && a.vertex==b.vertex && x.material==y.material &&
+            return a.vertex.buffer==b.vertex.buffer && x.id!=water_id && y.id!=water_id && x.material==y.material &&
                    x.wind==y.wind && x.sprite==y.sprite && x.uv==y.uv && x.sorting_layer==y.sorting_layer &&
                    x.sorting_order==y.sorting_order;
         };
-        SDL_BindGPUGraphicsPipeline(pass,pipeline);
+        auto* indexed=temporal?shaders->motion:shaders->opaque;
+        SDL_GPUGraphicsPipeline* bound=nullptr;
+        SDL_GPUGraphicsPipeline* grouped=nullptr;
         for(size_t i=0;i<opaque.size();) {
+            const auto& item=opaque[i];
+            // Stay on the same pipeline across singletons between batches.
+            if(!grouped && item.multi_pose && i+1<opaque.size() && compatible(item,opaque[i+1],true))
+                grouped=skin_draw_pipeline(*shaders,write_motion);
+            const bool skin=item.multi_pose && grouped;
+            auto* selected=skin?grouped:indexed;
+            if(bound!=selected) {
+                SDL_BindGPUGraphicsPipeline(pass,selected);
+                bound=selected;
+            }
             size_t count=1;
-            while(count<batch_limit && i+count<opaque.size() && compatible(opaque[i],opaque[i+count])) ++count;
-            draw(&opaque[i],count);
+            while(count<batch_limit && i+count<opaque.size() && compatible(item,opaque[i+count],skin)) ++count;
+            draw(&item,count,skin);
             i+=count;
         }
+        if(temporal) {
+            // Sky, grid and alpha blending must leave the opaque motion data intact.
+            SDL_EndGPURenderPass(pass);
+            write_motion=false;
+            color.load_op=SDL_GPU_LOADOP_LOAD;
+            depth_info.load_op=SDL_GPU_LOADOP_LOAD;
+            pass=SDL_BeginGPURenderPass(command,&color,1,&depth_info);
+            require(pass!=nullptr);
+        }
         if((probe || has_air) && environment.value("visible",true)) {
-                if(analytic_sky!=has_air && sky_pipeline) {
+                const bool draw_air=authored_air || !probe;
+                if(analytic_sky!=draw_air && sky_pipeline) {
                     SDL_ReleaseGPUGraphicsPipeline(gpu,sky_pipeline); sky_pipeline=nullptr;
                 }
-                analytic_sky=has_air;
+                analytic_sky=draw_air;
                 if(!sky_pipeline) {
                     auto* vs=LoadDisplayShader(gpu,"Sky.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,0);
-                    auto* fs=LoadDisplayShader(gpu,has_air?"Atmosphere.frag.spv":"Sky.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,has_air?0:1);
+                    auto* fs=LoadDisplayShader(gpu,draw_air?"Atmosphere.frag.spv":"Sky.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,draw_air?0:1);
                     SDL_GPUColorTargetDescription target_desc{};
                     target_desc.format=scene_format;
                     SDL_GPUGraphicsPipelineCreateInfo info{};
@@ -694,13 +1258,15 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
                     sky_pipeline=SDL_CreateGPUGraphicsPipeline(gpu,&info);
                     SDL_ReleaseGPUShader(gpu,vs); SDL_ReleaseGPUShader(gpu,fs); require(sky_pipeline!=nullptr);
                 }
-                struct Sky { glm::mat4 inverse; glm::vec4 settings; Atmosphere air; } sky{inverse_view_projection,environment_settings,air};
+                struct Sky { glm::mat4 inverse; glm::vec4 settings; Atmosphere air; glm::vec4 weather,storm; };
+                Sky sky{inverse_view_projection,environment_settings,air,weather.sky,weather.storm};
                 sky.settings.z=float(ctx.time);
+                sky.settings.w=authored_air?1.f:weather.backdrop;
                 SDL_PushGPUFragmentUniformData(command,0,&sky,sizeof(sky));
 
                 SDL_BindGPUGraphicsPipeline(pass,sky_pipeline);
-                if(!has_air) {
-                    SDL_GPUTextureSamplerBinding sky_texture{probe->textures[0],probe->samplers[0]};
+                if(!draw_air) {
+                    SDL_GPUTextureSamplerBinding sky_texture{probe->textures[0].get(),probe->samplers[0]};
                     SDL_BindGPUFragmentSamplers(pass,0,&sky_texture,1);
                 }
                 SDL_DrawGPUPrimitives(pass,3,1,0,0);
@@ -736,11 +1302,11 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
             SDL_PushGPUVertexUniformData(command,0,&grid,sizeof(grid));
             SDL_DrawGPUPrimitives(pass,324,1,0,0);
         }
-        SDL_BindGPUGraphicsPipeline(pass,blend_pipeline);
-        for(const auto& item:transparent) draw(&item,1);
+        if(!transparent.empty()) SDL_BindGPUGraphicsPipeline(pass,shaders->blended);
+        for(const auto& item:transparent) draw(&item,1,false);
     }
     SDL_EndGPURenderPass(pass);
-    if(scene_effects) scene_effects->render(*this,command,color.texture,effects,ctx,view,projection);
+    if(scene_effects) scene_effects->render(*this,command,color.texture,effects,weather,ctx,view,projection);
     if(timed) gpu_timer->mark(command,1);
     FrameCapture readback(gpu);
     auto pixel_format=(format==SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || format==SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB)
@@ -750,7 +1316,10 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
         readback.read(command,depth,sw,sh,SDL_PIXELFORMAT_UNKNOWN,pass_capture_directory/"depth.f32");
     }
     auto* scene_result=color.texture;
-    if(reflections) scene_result=reflections->render(*this,command,color.texture,reflection,environment,air,water_gpu,entities,view,projection,ctx.time);
+    if(reflections) scene_result=reflections->render(*this,uploads,command,color.texture,reflection,environment,air,water_gpu,entities,view,projection,ctx.time);
+    const size_t uploaded_poses=uploads.pending.size();
+    const bool submitted=uploads.submit();
+    if(temporal) scene_result=temporal->resolve(command,scene_result,entities,wind_sample);
     if(hdr) {
         if(!post_pipeline) {
             auto* vert=LoadDisplayShader(gpu,"UiComposite.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,0);
@@ -773,7 +1342,7 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
         auto* composite=SDL_BeginGPURenderPass(command,&destination,1,nullptr); require(composite!=nullptr);
         const glm::vec4 uniforms[]={{std::exp2(post.value("exposure",0.f)),post.value("bloom",.2f),
             post.value("threshold",1.f),post.value("saturation",1.f)},
-            {1.f/sw,1.f/sh,post.value("fxaa",true)?1.f:0.f,post.value("contrast",1.f)}};
+            {1.f/sw,1.f/sh,!temporal && (post.value("fxaa",true) || wants_taa)?1.f:0.f,post.value("contrast",1.f)}};
         SDL_GPUTextureSamplerBinding input{scene_result,post_sampler};
         SDL_BindGPUGraphicsPipeline(composite,post_pipeline);
         SDL_BindGPUFragmentSamplers(composite,0,&input,1);
@@ -809,7 +1378,15 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
     if(!capture_path.empty()) { completed_capture=capture_path; capture_path.clear(); }
     if(!pass_capture_directory.empty()) {
         completed_passes={{"event","frame_passes"},{"frame",ctx.frame},{"scaled",sw!=w || sh!=h},{"hdr",hdr},{"ui",has_ui},
-                          {"draws",draws},{"triangles",triangles},{"scene_width",sw},{"scene_height",sh}};
+                          {"basic_material",shaders->basic},
+                          {"draws",draws},{"triangles",triangles},{"scene_width",sw},{"scene_height",sh},
+                          {"frustum_culled",culled},{"animation_upload_bytes",uploads.bytes},
+                          {"animation_uploaded_poses",uploaded_poses},{"animation_upload_batches",submitted?1:0},
+                          {"animation_compute_poses",uploads.compute_poses},
+                          {"animation_dispatches",uploads.rigid.dispatches},
+                          {"animation_output_bytes",uploads.rigid.output_bytes},
+                          {"shadow_triangles",shadow_triangles},{"mirror_triangles",mirror_triangles},
+                          {"lod_swaps",lod_swaps},{"taa_frames",temporal?temporal->frames:0}};
         pass_capture_directory.clear();
     }
 }

@@ -1,9 +1,13 @@
 #include "Ripples.hlsli"
+#include "WeatherSurface.hlsli"
 #include "Atmosphere.hlsli"
 // SDL's SPIR-V backend requires a combined sampler in set 2, binding 0.
 #include "Environment.hlsli"
 #include "SurfaceGraph.hlsli"
 #include "Shadows.hlsli"
+[[vk::combinedImageSampler]] Texture2D<float> shelterDepth : register(t4,space2);
+[[vk::combinedImageSampler]] SamplerState shelterSampler : register(s4,space2);
+#include "Shelter.hlsli"
 [[vk::combinedImageSampler]] Texture2D<float4> BaseColor : register(t0, space2);
 [[vk::combinedImageSampler]] SamplerState TextureSampler : register(s0, space2);
 [[vk::combinedImageSampler]] Texture2D<float4> NormalMap : register(t1, space2);
@@ -14,14 +18,15 @@ cbuffer Material : register(b0, space3) {
     float4 parameters;
     float4 baseColor;
     float4 uvBounds;
+#ifndef BASIC_MATERIAL
     float4 pbr;
     float4 emission;
-    float4 lightDirectionIntensity[4];
-    float4 lightColorKind[4];
     float4 cameraPosition;
     float4 environmentSettings;
     float4 waterSettings;
     float4 airHorizon,airZenith,airSun;
+    float4 weatherSurface; // Wetness, snow, elapsed seconds, seed.
+#endif
 };
 struct Input {
     float4 Color : TEXCOORD0;
@@ -29,11 +34,41 @@ struct Input {
     float Shade : TEXCOORD2;
     float3 WorldPosition : TEXCOORD3;
     float3 WorldNormal : TEXCOORD4;
+#ifdef TEMPORAL
+    float4 PreviousClip : TEXCOORD5;
+    float4 CurrentClip : TEXCOORD6;
+#endif
 };
+#ifdef TEMPORAL
+float4 main(Input input, out float4 motion : SV_Target1) : SV_Target0 {
+    float4 old=input.PreviousClip, now=input.CurrentClip;
+    float2 delta=(old.xy/max(old.w,1e-5)-now.xy/now.w)*float2(.5,-.5);
+    // Clip W is linear eye depth for perspective cameras. Orthographic W is constant.
+    float2 depths=float2(old.w,now.w);
+    if(all(depths==1)) depths=float2(old.z,now.z)+1;
+    motion=float4(clamp(delta,-2,2),clamp(depths,0,65504));
+#else
 float4 main(Input input) : SV_Target0 {
+#endif
     float2 uv = parameters.w != 0 ? clamp(input.UV, uvBounds.xy, uvBounds.zw) : input.UV;
     float4 color = input.Color * baseColor * BaseColor.Sample(TextureSampler, uv);
+#ifdef BASIC_MATERIAL
+    color.rgb *= parameters.z != 0 ? 1 : input.Shade;
+#else
+    // Evaluate derivatives before the per-pixel branches and cascade selection.
+    float3 receiverDx=ddx(input.WorldPosition),receiverDy=ddy(input.WorldPosition);
     color.rgb=surfaceColor(color.rgb,uv,input.WorldNormal);
+    bool weatherEnabled = parameters.z == 0 && parameters.w == 0 && any(weatherSurface.xy > 0);
+    float4 localWeather = weatherSurface;
+    if (weatherEnabled && programHeader.z > 0) {
+        float amount = surfaceLevelAt(input.WorldPosition.xz);
+        localWeather.xy = weatherSurface.x > 0 ? float2(amount, 0) : float2(0, amount);
+    }
+    float exposure = 1;
+    if (weatherEnabled && sheltered(input.WorldPosition, shelterMatrix, .001)) exposure = 0;
+    float2 coverage = 0;
+    if (weatherEnabled && exposure > 0 && waterSettings.x == 0 && any(localWeather.xy > 0))
+        coverage = surfaceCoverage(input.WorldPosition.xz, input.WorldNormal, localWeather, color.rgb);
     if (waterSettings.x==0 && pbr.z != 0 && parameters.z == 0) {
         float3 N = normalize(input.WorldNormal);
         if (pbr.w != 0) {
@@ -42,7 +77,7 @@ float4 main(Input input) : SV_Target0 {
             float3 up = abs(N.y) < .99 ? float3(0,1,0) : float3(1,0,0);
             float3 T = normalize(cross(up, N));
             float3 B = normalize(cross(N, T));
-            float3 dx=ddx(input.WorldPosition),dy=ddy(input.WorldPosition);
+            float3 dx=receiverDx,dy=receiverDy;
             float2 ux=ddx(uv),uy=ddy(uv);
             float det=ux.x*uy.y-ux.y*uy.x;
             if(abs(det)>1e-9) {
@@ -55,20 +90,29 @@ float4 main(Input input) : SV_Target0 {
             }
             N = normalize(T * encoded.x + B * encoded.y + N * max(encoded.z, .05));
         }
+        float roughness = clamp(pbr.y, .045, 1.0);
+        float metallic = pbr.x;
+        if (weatherEnabled) {
+            roughness = lerp(roughness, min(roughness, .16), coverage.x);
+            roughness = lerp(roughness, .88, coverage.y);
+            metallic *= 1 - coverage.y;
+            if (weatherSurface.x > 0)
+                N = rainNormal(N, input.WorldPosition.xz, weatherSurface.z, weatherSurface.w, .055 * coverage.x * coverage.x);
+        }
         float3 V = normalize(cameraPosition.xyz - input.WorldPosition);
         float NdotV = max(saturate(dot(N, V)), .001);
-        float roughness = clamp(pbr.y, .045, 1.0);
         float alpha = roughness * roughness;
         float alpha2 = alpha * alpha;
         float k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
         float Gv = NdotV / (NdotV * (1.0 - k) + k);
-        float3 F0 = lerp(float3(.04,.04,.04), color.rgb, pbr.x);
+        float3 F0 = lerp(float3(.04,.04,.04), color.rgb, metallic);
         float3 lighting = 0;
-        for (int light = 0; light < 4; ++light) {
-            if (lightDirectionIntensity[light].w <= 0) continue;
-            float3 toLight = lightDirectionIntensity[light].xyz - input.WorldPosition * lightColorKind[light].w;
+        for (int light = 0; light < lightCount.x; ++light) {
+            if (lights[light].directionIntensity.w <= 0) continue;
+            float3 toLight = lights[light].directionIntensity.xyz - input.WorldPosition * lights[light].colorKind.w;
             float distanceToLight = length(toLight);
-            float3 L = normalize(toLight);
+            if (distanceToLight < 1e-6) continue;
+            float3 L = toLight / distanceToLight;
             float3 H = normalize(L + V);
             float NdotL = saturate(dot(N, L));
             float NdotH = max(saturate(dot(N, H)), .001);
@@ -78,19 +122,23 @@ float4 main(Input input) : SV_Target0 {
             float Gl = NdotL / (NdotL * (1.0 - k) + k);
             float3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
             float3 specular = (D * Gv * Gl * F) / max(4.0 * NdotV * NdotL, .001);
-            float3 diffuse = (1.0 - F) * (1.0 - pbr.x) * color.rgb / 3.14159265;
-            float attenuation = lightColorKind[light].w == 0 ? 1.0 : 1.0 / max(1.0 + distanceToLight * distanceToLight, 1.0);
-            if(dot(lightCone[light].xyz,lightCone[light].xyz)>.5) {
-                float outer=lightCone[light].w;
-                attenuation*=smoothstep(outer,lerp(outer,1,.3),dot(-L,lightCone[light].xyz));
+            float3 diffuse = (1.0 - F) * (1.0 - metallic) * color.rgb / 3.14159265;
+            float attenuation = lights[light].colorKind.w == 0 ? 1.0 : 1.0 / max(1.0 + distanceToLight * distanceToLight, 1.0);
+            if(dot(lights[light].cone.xyz,lights[light].cone.xyz)>.5) {
+                float outer=lights[light].cone.w;
+                attenuation*=smoothstep(outer,lerp(outer,1,.3),dot(-L,lights[light].cone.xyz));
             }
-            if((int)shadowSettings.x==light) attenuation*=visibility(input.WorldPosition,NdotL,cascadeIndex(input.WorldPosition));
-            lighting += (diffuse + specular) * lightColorKind[light].rgb * lightDirectionIntensity[light].w * attenuation * NdotL;
+            if((int)shadowSettings.x==light) attenuation*=visibility(input.WorldPosition,NdotL,cascadeIndex(input.WorldPosition),receiverDx,receiverDy);
+            lighting += (diffuse + specular) * lights[light].colorKind.rgb * lights[light].directionIntensity.w * attenuation * NdotL;
         }
         if(airSun.w>0) {
             float3 refl=airGradient(reflect(-V,N),airHorizon.rgb,airZenith.rgb);
-            lighting+=airZenith.w*(lerp(airHorizon.rgb,airZenith.rgb,saturate(N.y))*.65*color.rgb + refl*F0);
-        } else if (environmentSettings.x > 0) {
+            float3 reflectance = F0;
+            if (coverage.x > 0)
+                reflectance += (1 - F0) * coverage.x * pow(1 - NdotV, 5);
+            lighting+=environmentSettings.z*airZenith.w*(lerp(airHorizon.rgb,airZenith.rgb,saturate(N.y))*.65*color.rgb + refl*reflectance);
+        }
+        if (environmentSettings.x > 0 && environmentSettings.z < 1) {
             float3 R = reflect(-V, N);
             float level = roughness * 4;
             float2 uv0 = EnvironmentUV(R, 1+floor(level), environmentSettings.y);
@@ -100,7 +148,7 @@ float4 main(Input input) : SV_Target0 {
             float3 irradiance = EnvironmentAtlas.SampleLevel(EnvironmentSampler,
                                 EnvironmentUV(N,6,environmentSettings.y),0).rgb;
             float3 F = F0 + (max(1-roughness,F0) - F0)*pow(1-NdotV,5);
-            lighting += environmentSettings.x * (specular * F + irradiance * color.rgb * (1-F) * (1-pbr.x));
+            lighting += (1-environmentSettings.z)*environmentSettings.x * (specular * F + irradiance * color.rgb * (1-F) * (1-metallic));
         }
         color.rgb = lighting + emission.rgb;
     } else {
@@ -109,31 +157,33 @@ float4 main(Input input) : SV_Target0 {
     if(waterSettings.x>0) {
         float3 N=normalize(input.WorldNormal),V=normalize(cameraPosition.xyz-input.WorldPosition);
         if(waterSettings.z>0) N=rippleNormal(N,input.WorldPosition.xz,waterSettings.w,waterSettings.z);
+        if (weatherEnabled && weatherSurface.x > 0)
+            N = rainNormal(N, input.WorldPosition.xz, weatherSurface.z, weatherSurface.w, .18 * localWeather.x * exposure * saturate(N.y));
         float f=.02+.98*pow(1-saturate(dot(N,V)),5);
         float3 R=reflect(-V,N);
         float3 sky=environmentSettings.x>0?EnvironmentAtlas.SampleLevel(EnvironmentSampler,EnvironmentUV(R,1,environmentSettings.y),0).rgb*environmentSettings.x:
             lerp(float3(.14,.3,.42),float3(.55,.74,.92),saturate(R.y));
-        if(airSun.w>0) sky=airGradient(R,airHorizon.rgb,airZenith.rgb);
+        if(airSun.w>0) sky=lerp(sky,airGradient(R,airHorizon.rgb,airZenith.rgb),environmentSettings.z);
         float3 L=N, sunlight=0;
-        [unroll] for(int i=0;i<4;++i) {
-            if(lightColorKind[i].w==0 && lightDirectionIntensity[i].w>0 && dot(lightDirectionIntensity[i].xyz,lightDirectionIntensity[i].xyz)>0) {
-                L=normalize(lightDirectionIntensity[i].xyz);
-                sunlight=lightDirectionIntensity[i].w*lightColorKind[i].rgb;
+        for(int i=0;i<lightCount.x;++i) {
+            if(lights[i].colorKind.w==0 && lights[i].directionIntensity.w>0 && dot(lights[i].directionIntensity.xyz,lights[i].directionIntensity.xyz)>0) {
+                L=normalize(lights[i].directionIntensity.xyz);
+                sunlight=lights[i].directionIntensity.w*lights[i].colorKind.rgb;
                 break;
             }
         }
         float gloss=pow(saturate(dot(reflect(-L,N),V)),waterSettings.z>0?210:80);
-        color.rgb=lerp((airSun.w>0?airZenith.w:1)*float3(.012,.12,.15)*(.45+.55*saturate(dot(N,L))),sky,f)+gloss*sunlight*.35;
+        color.rgb=lerp(lerp(1,airZenith.w,environmentSettings.z)*float3(.012,.12,.15)*(.45+.55*saturate(dot(N,L))),sky,f)+gloss*sunlight*.35;
         if(waterSettings.x>1) {
             // Vertex alpha holds normalized bathymetry. Refraction limits the
             // underwater path angle even when the camera looks along the surface.
             float depth=(waterSettings.x-1)*input.Color.a;
             float path=depth*rsqrt(max(.44,1-(1-pow(saturate(dot(N,V)),2))*.56));
             float3 transmission=exp(-path*float3(1.48,.72,.43));
-            float shade=visibility(input.WorldPosition,saturate(dot(N,L)),shadowSettings.x>=0?cascadeIndex(input.WorldPosition):-1);
+            float shade=visibility(input.WorldPosition,saturate(dot(N,L)),shadowSettings.x>=0?cascadeIndex(input.WorldPosition):-1,receiverDx,receiverDy);
             float3 bed=float3(.20,.154,.086);
             float3 diffuse=lerp(float3(.009,.059,.057),bed,transmission);
-            float3 light=airSun.w>0 ? .22*airZenith.w+sunlight*(shade*saturate(L.y)*.50) : 1;
+            float3 light=lerp(1,.22*airZenith.w+sunlight*(shade*saturate(L.y)*.50),environmentSettings.z);
             color.rgb=lerp(diffuse*light,sky,f)+gloss*sunlight*shade*.35;
         }
         color.rgb=lerp(color.rgb,float3(.8,.92,.95),saturate(input.Shade*waterSettings.y));
@@ -141,11 +191,14 @@ float4 main(Input input) : SV_Target0 {
     if(shadowSettings.x>=0 && shadowSettings.w>0) {
         int c=cascadeIndex(input.WorldPosition);
         if(shadowSettings.w<1.5) color.rgb*= c==0?float3(1,.35,.35):(c==1?float3(.35,1,.35):float3(.35,.35,1));
-        else color.rgb=visibility(input.WorldPosition,1,c);
+        else color.rgb=visibility(input.WorldPosition,1,c,receiverDx,receiverDy);
     }
+#endif
     if (parameters.x == 1 && color.a < parameters.y) discard;
     if (parameters.x != 2) color.a = 1;
+#ifndef BASIC_MATERIAL
     if(airSun.w>0) color.rgb=airFog(color.rgb,input.WorldPosition,cameraPosition.xyz,airHorizon);
     if(environmentSettings.w>0 && parameters.x!=2) color.a=0; // Tag visible water in the intermediate scene target.
+#endif
     return color;
 }

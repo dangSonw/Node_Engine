@@ -6,7 +6,8 @@ from pathlib import Path
 import struct
 import subprocess
 import pytest
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QColor, QImage
+from editor.core.builder import GraphBuilder
 from editor.core.registry import ROOT
 from editor.core.compiler import compile_graph
 from editor.core.document import load_project, save_json
@@ -22,9 +23,11 @@ def gpu(tmp_path_factory):
     project = create(tmp_path_factory.mktemp('textures'))
     _, graph, scene = load_project(project / 'project.json')
     original = json.loads((project / 'assets/board.gltf').read_text('utf-8'))
-    def run(document=None, mesh='assets/board.gltf', label='capture'):
+    def run(document=None, mesh='assets/board.gltf', label='capture', extra_meshes=()):
         if document is not None: save_json(project / mesh, document)
         changed = deepcopy(scene); changed['entities'][0]['mesh'] = mesh
+        for i, path in enumerate(extra_meshes):
+            changed['entities'].append(dict(changed['entities'][0], id=f'other{i}', mesh=path, position=[20+i,0,0]))
         save_json(project / 'generated/test.ir.json', compile_graph(graph, changed))
         capture = project / (label + '.bmp')
         result = subprocess.run([str(executable), '--ir', str(project / 'generated/test.ir.json'),
@@ -71,6 +74,125 @@ def test_glb_buffer_view_matches_gltf_pixels(gpu):
     result, image = gpu[2](mesh='assets/board.glb', label='glb')
     assert result.returncode == 0, result.stderr
     assert image == gpu[3]
+
+
+def texture_stats(result):
+    assert result.returncode == 0, result.stderr
+    events = (json.loads(line) for line in result.stdout.splitlines() if line.startswith('{'))
+    return next(event for event in events if event['event'] == 'scene_loaded')
+
+
+def test_model_images_share_uploads_across_files_and_sources(gpu):
+    # The same PNG appears as a relative file, data URI and binary view per board.
+    result, image = gpu[2](extra_meshes=['assets/board.glb'], label='shared-boards')
+    stats = texture_stats(result)
+    assert stats['unique_meshes'] == 2 and stats['texture_bindings'] == 12
+    assert stats['unique_textures'] == 4  # White, quadrants, JPEG, checkerboard.
+    assert stats['texture_upload_bytes'] == 4 + 3 * 32 * 32 * 4
+    assert image == gpu[3]
+
+
+def test_model_images_separate_linear_and_mipmapped_bindings(gpu):
+    _, original, run, reference = gpu
+    document = deepcopy(original)
+    # The base color must still be sampled as sRGB if the normal uses the same source.
+    document['materials'][0]['normalTexture'] = {'index': 0}
+    document['textures'][6]['source'] = 1
+    result, image = run(document, mesh='assets/roles.gltf', label='roles')
+    stats = texture_stats(result)
+    # White, regular and mipmapped sRGB quadrants, linear quadrants, JPEG.
+    assert stats['unique_textures'] == 5
+    assert stats['texture_upload_bytes'] == 4 + 4 * 32 * 32 * 4
+    assert rgb(image, -3.6, 1.1) == rgb(reference, -3.6, 1.1)
+
+
+@pytest.mark.parametrize('prefetch,upload', [(0, 0), (16, 0), (16, 16)])
+def test_streamed_models_reuse_large_images_and_create_missing_views(gpu, prefetch, upload):
+    project, original, run, _ = gpu
+    _, _, scene = load_project(project / 'project.json')
+    # The larger PNG exceeds 8 MiB decoded but compresses to a few KiB.
+    large = QImage(str(project / 'assets/images/quadrants.png')).scaled(1536, 1536)
+    assert large.save(str(project / 'assets/images/large.png'))
+    first = deepcopy(original)
+    first['images'][0] = {'uri': 'images/large.png'}
+    second = deepcopy(first)
+    first['textures'][6]['sampler'] = 0
+    second['materials'][0]['normalTexture'] = {'index': 0}
+    save_json(project / 'assets/first.gltf', first)
+    result, reference = run(second, mesh='assets/second.gltf', label='second')
+    assert result.returncode == 0 and not reference.isNull(), result.stderr
+
+    board = scene['entities'][0]
+    board['mesh'] = 'assets/second.gltf'
+    scene['entities'].append(dict(board, id='other', mesh='assets/first.gltf', position=[20, 0, 0]))
+    scene['features'] = {'gameplay': {'world_streaming': {
+        'radius': 0, 'chunks': [[0, 0], [1, 0]], 'entity_cells': {'board': [1, 0], 'other': [1, 0]},
+        'cache_mib': 16, 'prefetch_mib': prefetch, 'upload_mib_per_frame': upload,
+    }}}
+    if upload:
+        # The host only stages when rendering took less than half the frame
+        # budget. Allow time for a full display refresh on a busy test GPU.
+        scene['features']['3d'] = {'presentation': {'fps': 10}}
+    graph = GraphBuilder('Load both boards')
+    graph.add('start', 'On Key Pressed', Filter='D')
+    graph.add('enter', 'Update World Streaming', Center=[1, 0])
+    graph.connect('start', 'Out', 'enter', 'In')
+    ir = project / 'generated/stream.ir.json'
+    save_json(ir, graph.compile(scene))
+    first_frame = 60 if prefetch else 1
+    replay = project / 'generated/stream.keys.json'
+    save_json(replay, dict(version=1, events=[dict(frame=first_frame, button='D', down=True)]))
+    capture = project / 'stream.bmp'
+    capture.unlink(missing_ok=True)
+    result = subprocess.run([result.args[0], '--ir', str(ir), '--project-root', str(project),
+                             '--trace-streaming', '--input-replay', str(replay),
+                             '--frames', str(first_frame + 2), '--capture', str(capture)],
+                            capture_output=True, text=True, encoding='utf-8', timeout=20)
+    assert result.returncode == 0, result.stderr
+    events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith('{')]
+    entry = next(e for e in events if e['event'] == 'streaming' and e['frame'] > 0)
+    if prefetch:
+        # Both meshes fit only when the decoded 9 MiB surface is charged once.
+        assert 9 * 1024**2 <= entry['prefetch_bytes'] <= prefetch * 1024**2
+        assert entry['prefetch_hits'] == 2 and entry['sync_loads'] == 0
+        assert entry['staged_hits'] == (1 if upload else 0)
+    else:
+        assert entry['sync_loads'] == 2
+    assert QImage(str(capture)) == reference
+    # White, large sRGB and linear, quadrants, JPEG and both checker mip layouts.
+    assert entry['unique_textures'] == 7
+
+
+@pytest.mark.parametrize('end', [8, -4], ids=['short-header', 'truncated-bin'])
+def test_incomplete_glb_is_rejected(gpu, end):
+    project, _, run, _ = gpu
+    data = (project / 'assets/board.glb').read_bytes()
+    (project / 'assets/incomplete.glb').write_bytes(data[:end])
+    result, _ = run(mesh='assets/incomplete.glb', label=f'incomplete-{end}')
+    assert result.returncode != 0 and 'glTF' in result.stderr, result.stderr
+
+
+def test_rgb24_rows_match_opaque_rgba(gpu):
+    project, original, run, _ = gpu
+    doc = deepcopy(original)
+
+    def capture(label, pixel_format):
+        # Padded RGB rows cover scalar-only, one block and multiple blocks with tails.
+        for i, width in enumerate((3, 7, 13)):
+            texture = QImage(width, 3, pixel_format)
+            for y in range(texture.height()):
+                for x in range(width):
+                    texture.setPixelColor(x, y, QColor(20 + 16*x, 40 + 80*y, 230 - 9*x - 20*y))
+            name = f'images/{label}-{width}.png'
+            assert texture.save(str(project / 'assets' / name))
+            doc['images'][i] = {'uri': name}
+            doc['materials'][i]['alphaMode'] = 'BLEND'
+        result, image = run(doc, mesh=f'assets/{label}.gltf', label=label)
+        assert result.returncode == 0 and not image.isNull(), result.stderr
+        return image
+
+    reference = capture('rgba', QImage.Format_RGBA8888)
+    assert capture('rgb', QImage.Format_RGB888) == reference
 
 
 @pytest.mark.parametrize('kind,expected', [('uv', 'TEXCOORD'), ('png', 'PNG or JPEG'),

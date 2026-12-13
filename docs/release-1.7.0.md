@@ -1,5 +1,7 @@
 # NodeEngine 1.7.0
 
+For the next source version, see [What's new in NodeEngine 1.8.2](release-1.8.2.md).
+
 ## Explore Willowmere
 
 Willowmere is a playable alpine lakeshore and an editable example for the Windows editor. It combines 36 glTF models with a visual graph that follows the terrain and keeps the player on the shore. Walk with **WASD**, use **Shift + right-click** to toggle mouse look, and press **Tab** to compare the scene settings in the running game. [Screenshots](../README.md#willowmere) · [Project and controls](../examples/Willowmere/README.md)

@@ -1,8 +1,93 @@
 from pathlib import Path
 import json
+import os
 import struct
 import pytest
 from editor.build_worker import stage_assets
+
+
+def test_asset_delta_includes_same_size_and_timestamp_edit(tmp_path):
+    source = tmp_path / 'assets'
+    source.mkdir()
+    build = tmp_path / 'build'
+    build.mkdir()
+    unchanged = source / 'unchanged.bin'
+    unchanged.write_bytes(b'preserved')
+    changed = source / 'edit.bin'
+    changed.write_bytes(b'prev')
+    stage_assets(tmp_path, build)
+    before = (build / 'assets/unchanged.bin').stat()
+    assert stage_assets(tmp_path, build)['copied_bytes'] == 0
+    stamp = changed.stat()
+    changed.write_bytes(b'next')
+    os.utime(changed, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert stage_assets(tmp_path, build)['copied_bytes'] == 4
+    assert (build / 'assets/edit.bin').read_bytes() == b'next'
+    assert (build / 'assets/unchanged.bin').stat().st_ino == before.st_ino
+
+
+def test_asset_inventory_preserves_zero_length_files_and_nested_directories(tmp_path):
+    folder = tmp_path / 'assets/models/empty'
+    folder.mkdir(parents=True)
+    empty = folder.parent / 'empty.bin'
+    empty.touch()
+    build = tmp_path / 'build'
+    build.mkdir()
+    assert stage_assets(tmp_path, build)['updated'] == 1
+    assert stage_assets(tmp_path, build)['updated'] == 0
+    assert (build / 'assets/models/empty').is_dir()
+    assert (build / 'assets/models/empty.bin').read_bytes() == b''
+    folder.rmdir()
+    folder.write_bytes(b'file')
+    empty.unlink()
+    empty.mkdir()
+    stage_assets(tmp_path, build)
+    assert (build / 'assets/models/empty').read_bytes() == b'file'
+    assert (build / 'assets/models/empty.bin').is_dir()
+
+
+@pytest.mark.parametrize('tree', ['assets', 'build/assets'])
+def test_nested_links_are_rejected_before_asset_publication(tmp_path, tree):
+    output = tmp_path / 'build/assets'
+    output.mkdir(parents=True)
+    (output / 'old.bin').write_bytes(b'previous')
+    external = tmp_path / 'external'
+    external.mkdir()
+    (external / 'keep').write_bytes(b'preserve')
+    link = tmp_path / tree / 'models/linked'
+    link.parent.mkdir(parents=True)
+    if os.name == 'nt':
+        import _winapi
+        _winapi.CreateJunction(str(external), str(link))
+    else:
+        link.symlink_to(external, target_is_directory=True)
+    with pytest.raises(RuntimeError, match='links'):
+        stage_assets(tmp_path, tmp_path / 'build')
+    assert (external / 'keep').read_bytes() == b'preserve'
+    assert (output / 'old.bin').read_bytes() == b'previous'
+
+
+def test_interrupted_asset_publish_restores_output(tmp_path, monkeypatch):
+    source = tmp_path / 'assets'
+    source.mkdir()
+    build = tmp_path / 'build'
+    build.mkdir()
+    for name in ('first', 'second', 'obsolete'):
+        (source / name).write_bytes(b'old')
+    stage_assets(tmp_path, build)
+    (source / 'obsolete').unlink()
+    for name in ('first', 'second'):
+        (source / name).write_bytes(b'new')
+    replace = Path.replace
+    def interrupt(path, dest):
+        if path.name == 'second' and path.parent.parent.name == 'ready':
+            raise KeyboardInterrupt
+        return replace(path, dest)
+    monkeypatch.setattr(Path, 'replace', interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        stage_assets(tmp_path, build)
+    assert {p.name: p.read_bytes() for p in (build/'assets').iterdir()} == {
+        'first': b'old', 'second': b'old', 'obsolete': b'old'}
 
 
 def test_rebuild_mirrors_asset_deletions_and_empty_source(tmp_path):

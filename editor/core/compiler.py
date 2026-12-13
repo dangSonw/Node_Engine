@@ -193,6 +193,13 @@ def compile_graph(graph, scene=None, registry=None, *, global_types=None):
     if problems:
         raise GraphError(problems)
     scene = validate_scene(scene if scene is not None else {'entities':[], 'variables':{}})
+    if 'cutscene' in scene.get('features', {}).get('3d', {}):
+        from .cutscene import with_cutscene, without_cutscene
+        graph = with_cutscene(graph, scene, registry)
+        scene = without_cutscene(scene)
+    if 'dialogue' in scene.get('features', {}).get('gameplay', {}):
+        from .dialogue import lower_dialogue
+        graph, scene = lower_dialogue(graph, scene, registry)
     surface = scene.get('features', {}).get('3d', {}).get('shader_graph', {})
     if surface.get('version') == 1:
         from copy import deepcopy

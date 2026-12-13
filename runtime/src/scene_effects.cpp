@@ -1,5 +1,6 @@
 #include "display.hpp"
 #include "scene_effects.hpp"
+#include "weather.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <set>
 
@@ -11,9 +12,9 @@ float noise(uint32_t n) {
     n^=n>>16; n*=0x7feb352du; n^=n>>15; n*=0x846ca68bu; n^=n>>16;
     return float(n>>8)/16777216.f;
 }
-SDL_GPUGraphicsPipeline* make(SDL_GPUDevice* gpu,SDL_GPUTextureFormat format,bool volume) {
-    auto* vs=LoadDisplayShader(gpu,volume?"UiComposite.vert.spv":"EffectSprite.vert.spv",SDL_GPU_SHADERSTAGE_VERTEX,volume?0:1);
-    auto* fs=LoadDisplayShader(gpu,volume?"EffectVolume.frag.spv":"EffectSprite.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,1);
+SDL_GPUGraphicsPipeline* make(SDL_GPUDevice* gpu,SDL_GPUTextureFormat format,const char* vertex,bool volume=false) {
+    auto* vs=LoadDisplayShader(gpu,vertex,SDL_GPU_SHADERSTAGE_VERTEX,volume?0:1);
+    auto* fs=LoadDisplayShader(gpu,volume?"EffectVolume.frag.spv":"EffectSprite.frag.spv",SDL_GPU_SHADERSTAGE_FRAGMENT,1,volume?1:2);
     SDL_GPUColorTargetDescription target{}; target.format=format;
     auto& b=target.blend_state;
     b.enable_blend=true; b.src_color_blendfactor=SDL_GPU_BLENDFACTOR_SRC_ALPHA;
@@ -27,17 +28,21 @@ SDL_GPUGraphicsPipeline* make(SDL_GPUDevice* gpu,SDL_GPUTextureFormat format,boo
     SDL_ReleaseGPUShader(gpu,vs); SDL_ReleaseGPUShader(gpu,fs); check(p!=nullptr); return p;
 }
 }
-SceneEffects::SceneEffects(SDL_GPUDevice* device,SDL_GPUTextureFormat format):gpu(device) {
-    sprites=make(gpu,format,false); volume=make(gpu,format,true);
+SceneEffects::SceneEffects(SDL_GPUDevice* device,SDL_GPUTextureFormat target):gpu(device),format(target) {
+    sprites=make(gpu,format,"EffectSprite.vert.spv");
+    volume=make(gpu,format,"UiComposite.vert.spv",true);
     SDL_GPUSamplerCreateInfo s{};
     s.address_mode_u=s.address_mode_v=s.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     nearest=SDL_CreateGPUSampler(gpu,&s); check(nearest!=nullptr);
 }
 SceneEffects::~SceneEffects(){
+    if(precipitation) SDL_ReleaseGPUGraphicsPipeline(gpu,precipitation);
     SDL_ReleaseGPUGraphicsPipeline(gpu,sprites); SDL_ReleaseGPUGraphicsPipeline(gpu,volume); SDL_ReleaseGPUSampler(gpu,nearest);
 }
-void SceneEffects::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* color,const Json& effects,Ctx& ctx,
+void SceneEffects::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* color,const Json& effects,const Weather& weather,Ctx& ctx,
                           glm::mat4 view,glm::mat4 projection) {
+    if(weather.particles && !precipitation)
+        precipitation=make(gpu,format,"Weather.vert.spv");
     SDL_GPUColorTargetInfo dest{}; dest.texture=color; dest.load_op=SDL_GPU_LOADOP_LOAD;dest.store_op=SDL_GPU_STOREOP_STORE;
     auto* pass=SDL_BeginGPURenderPass(cmd,&dest,1,nullptr);check(pass!=nullptr);
     SDL_GPUTextureSamplerBinding z{d.depth,nearest};
@@ -104,8 +109,14 @@ void SceneEffects::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* c
     std::stable_sort(quads.begin(),quads.end(),[&](const Quad& a,const Quad& b){
         return (view*glm::vec4(glm::vec3(a.a),1)).z<(view*glm::vec4(glm::vec3(b.a),1)).z;
     });
-    SDL_BindGPUGraphicsPipeline(pass,sprites); SDL_BindGPUFragmentSamplers(pass,0,&z,1);
-    SDL_PushGPUFragmentUniformData(cmd,0,&frame,sizeof(frame));
+    struct SpriteFrame { Frame frame; glm::mat4 shelter; };
+    SpriteFrame sprite_frame{frame,glm::mat4(0)};
+    SDL_GPUTextureSamplerBinding textures[2]={z,z};
+    if(!quads.empty()) {
+        SDL_BindGPUGraphicsPipeline(pass,sprites);
+        SDL_BindGPUFragmentSamplers(pass,0,textures,2);
+        SDL_PushGPUFragmentUniformData(cmd,0,&sprite_frame,sizeof(sprite_frame));
+    }
     struct Batch {glm::mat4 vp; glm::vec4 right,up,eye; Quad quads[48];};
     Batch batch{vp,camera[0],camera[1],camera[3],{}};
     for(size_t i=0;i<quads.size();i+=48){
@@ -113,6 +124,24 @@ void SceneEffects::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* c
         std::copy_n(quads.begin()+i,count,batch.quads);
         SDL_PushGPUVertexUniformData(cmd,0,&batch,offsetof(Batch,quads)+count*sizeof(Quad));
         SDL_DrawGPUPrimitives(pass,6,Uint32(count),0,0);
+    }
+    if(weather.particles) {
+        struct Precipitation {
+            glm::mat4 vp;
+            glm::vec4 right,up,eye,field,motion,tint;
+        };
+        Precipitation data{vp,camera[0],camera[1],camera[3],
+            {float(ctx.time),weather.storm.x,weather.sky.z,weather.sky.w},weather.motion,weather.tint};
+        SDL_BindGPUGraphicsPipeline(pass,precipitation);
+        if(d.shelter) {
+            textures[1]={d.shelter->atlas,d.shelter->sampler};
+            sprite_frame.frame.dimensions.z=1;
+            sprite_frame.shelter=d.shelter->projection;
+        }
+        SDL_BindGPUFragmentSamplers(pass,0,textures,2);
+        SDL_PushGPUFragmentUniformData(cmd,0,&sprite_frame,sizeof(sprite_frame));
+        SDL_PushGPUVertexUniformData(cmd,0,&data,sizeof(data));
+        SDL_DrawGPUPrimitives(pass,6,weather.particles,0,0);
     }
     SDL_EndGPURenderPass(pass);
 }

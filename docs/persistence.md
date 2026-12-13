@@ -9,6 +9,11 @@ below are part of the contract; category 23 and the full engine remain incomplet
 
 ## Save and load the running game
 
+Opening storage acquires the game directory lock before reclaiming abandoned
+`.write-<pid>-<sequence>.tmp` files from interrupted saves. Only regular files
+with the engine's temporary naming convention are eligible. A locked directory
+reports a busy error and preserves the active writer's temporary file.
+
 Open **Save Storage** at startup, then execute **Save Game** or **Load Game** with
 a slot label. Their **Accepted** output means the request was queued. It does
 not mean I/O succeeded. **Game Save Pending** stays true until the host processes
@@ -60,8 +65,9 @@ source/build definitions and the full project assets directory, plus scene/prefa
 models elsewhere in the project and their external glTF/GLB buffers/images, plus platform,
 pointer size, SDL/mixer versions and the packaged UI font. Resource paths are
 relative, so relocation and Preview/generated execution remain compatible.
-Changing even an unused asset invalidates old checkpoints; migration is not
-implemented. The combined resource set is limited to 4096 regular files and 1 GiB
+Changing even an unused asset invalidates old checkpoints. Use **Load Progress**
+to recover selected typed values across builds as described below.
+The combined resource set is limited to 4096 regular files and 1 GiB
 total, with no links. Model documents outside `assets/` are limited to 64 MiB;
 dependency URIs must resolve to local files beneath the model's directory.
 Percent-encoded names and Unicode paths are supported. Hashing occurs during
@@ -76,6 +82,73 @@ can remove stale files without overwriting unrelated or manually modified output
 Sources and collisions are checked and copied to temporary storage before changing
 the previous output. Replacement of the entire build is not a single filesystem
 transaction; after interruption, rebuild or use a fresh build directory.
+
+To move or rename a model inside the project, save first, then choose
+**Assets → Inspect assets… → Move Model…**. Pick a new path under
+<code>assets/</code> with the same GLB or glTF extension. Confirming the move
+updates the manifest, entities, prefab definitions and overrides, LOD mappings,
+portable UI model attributes and literal Spawn Entity mesh inputs in all
+saved scenes and functions. Review paths built in scripts or assembled from
+strings separately. The editor reopens the project and clears Undo history.
+To reverse the move, move the model back to its previous path.
+
+External buffers and images keep the relative paths encoded in the model.
+Shared files stay available at their original paths. The editor checks the
+new files before updating references and removes private originals last.
+An identical buffer or image already listed at the destination gets one
+manifest entry. A model used as another model's buffer or image must stay
+in place until you update that dependency.
+
+Keep other writers idle during a move. The editor checks documents before
+each replacement and checks the full snapshot again before retiring files.
+On Windows, Move Model and editor saves use the backup from
+[ReplaceFileW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew)
+to check the document actually replaced, including on volumes without hard
+links. If another editor wrote or renamed a document between checks, the
+move stops and restores the newer version. Rollback first moves the published
+file aside for comparison and restores the backup only to a free path.
+If that path is occupied, compare the reported recovery files with the
+current document before resuming. A process holding an open file handle can
+still modify the file after comparison.
+
+During cleanup, the editor moves the model and its private dependencies
+aside before checking them against the copies being kept. If a file changes
+or reappears, the editor restores dependencies first and keeps new files
+at their current paths. Check the console after a move or the error message
+after a failed save for retained paths. Files in a project folder named
+`.model-cleanup-*` can contain an additional edit. Compare these files
+before deciding which version to keep.
+
+If interrupted, reopen the project, select the original and repeat the move
+to the same destination. Confirm **Resume** only for your interrupted move.
+Different content at the destination blocks the move. Use **Load Progress**
+for continuity after changing paths because exact checkpoints include the
+asset inventory.
+
+If a model moves outside the project, open **Assets → Inspect assets… → Import
+problems**, select the missing GLB or glTF under `assets/`, and choose **Relink
+Missing Model…**. Select the moved file. The editor copies missing files back
+to the original paths, reuses matching buffers and images already there and
+refuses conflicting files. Keep external dependencies in their original relative
+folders beside either copy. Scene, graph, prefab and LOD references keep their
+original paths.
+
+Asset Inspector saves SHA-256 fingerprints of complete models and their
+dependencies in local editor settings. With a previous inspection at this
+project path, Relink accepts a renamed model of the same format and verifies
+the file contents. Without a fingerprint, select the original filename and
+verify the source yourself. For deliberate changes use **Reimport Model…**.
+Checkpoint compatibility requires the entire original asset set, including
+paths. A second copy inside `assets/` also changes that set.
+
+**Reimport Model…** validates the source and its dependencies before replacing
+project files. A file that appears at a missing destination during validation
+blocks the import. If a later replacement fails, the editor moves each installed
+dependency to a private directory and checks its SHA-256 before undoing the
+change. A new file at the original path takes precedence. When recovery needs
+your help, compare the paths in the error message. Files named `original-*`
+hold the previous project versions and `pending-*` can hold a concurrent edit.
+Keep external exporters idle while updating existing files.
 
 These operations are synchronous at the boundary. Audio reconstruction replays
 its bounded journal and can stall for long histories; a practical latency bound
@@ -94,6 +167,44 @@ example of explicit progress variables.
 update the HUD and log. S/L or the buttons save/load; F requests an invalid save
 slot and M requests a missing load slot to demonstrate failure handling. Its
 separate Game ID is `node-engine-game-save-events-demo`.
+
+## Keep player progress across releases
+
+Open the same **Game ID** in each release. Use **Save Progress** for persistent
+gameplay values such as score, chapter, completed objectives and inventory IDs.
+Choose one complete list of **Names** and a positive integer **Schema** for the
+slot. A progress-only graph runs independently of checkpoint hashing. Use a
+separate progress slot for small, frequent saves when checkpoints are large.
+
+1. In release A, save `["score", "visits"]` with **Schema** 1.
+2. In release B, initialize the new variables and run **Load Progress** with
+   **Schema** 2, **Names** `["points", "visits", "chapter"]`, and **Previous Names**
+   `{"points":"score","chapter":""}`. The map points from each current name to
+   its old name. An empty source explicitly keeps the initialized value for a
+   new field. Unlisted fields retain their names. Only older schemas use the map.
+3. Branch on **Value**. On success, apply the loaded variables to the new world
+   and UI. After checking the result, **Save Progress** with schema 2 and the new
+   list commits the upgrade. Loading alone leaves the original file intact. On
+   failure, report **Get Save Error** and let the player retry before saving.
+
+**Get Progress Version** returns the game's schema, 0 for a valid legacy slot
+and -1 on error. For several possible source schemas, branch on this value
+and supply a direct mapping for each. To change a field's type, load it into
+a temporary variable of the original type, convert it in the graph, then save
+the new typed list with a higher schema. Newer schemas reject older readers
+and writers. Saving with the same schema requires the same names and types.
+Duplicate sources, missing fields, unknown migration targets, incompatible
+types or a migration that reads no values fail before applying any variables.
+
+For legacy slots, **Load Progress** first checks each named **Save Variables**
+entry and then the checkpoint's scene/global variables. Checkpoint entity
+declarations hold defaults and are excluded. Only explicitly requested values
+are imported. A graph may use **On Load Failed** to offer this recovery path
+for an older **Save Game**. It never installs an incompatible scene, timer, UI
+or physics state. Keep stable gameplay IDs and resolve them against new content.
+After a **Save Progress** succeeds, its record becomes the only source for
+**Load Progress** in that slot. Independent variables, JSON and checkpoints
+remain accessible to their original nodes.
 
 ## Author a save flow
 
@@ -134,6 +245,8 @@ so wiring data ports cannot trigger repeated reads unexpectedly.
 | 23014–23015 | Save Operation Succeeded / Get Save Error | last operation's status/message; pure queries |
 | 23016–23017 | Save Game / Load Game | **Accepted** boolean; deferred boundary request |
 | 23018 | Game Save Pending | pending boolean; pure query |
+| 23021–23022 | Save Progress / Load Progress | success boolean for the versioned group |
+| 23023 | Get Progress Version | game schema, 0 for legacy or -1 on error |
 | 23101 | On Save Completed | Slot; exec handler after successful write |
 | 23102 | On Save Failed | Slot, Error; exec handler after failed processing |
 | 23103 | On Load Completed | Slot; exec handler in the restored game |
@@ -171,6 +284,13 @@ checks the envelope and progress value types; only Load Game performs full
 program/resource and subsystem restoration validation. Explicit Save Game may
 replace an old incompatible checkpoint in an otherwise valid slot.
 
+**Save Progress** upgrades the slot container to format version 3, adding
+`progress` with a positive `schema` and a typed `variables` table. A version-3
+slot may also contain a checkpoint. Further **Save Game** operations preserve
+the progress record and format version. **Get Save Version** reads the container
+version, while **Get Progress Version** reads the game-defined schema. Keep
+separate slots if an older executable must still read its original container.
+
 Writes validate the complete result before touching the existing save, flush a
 new temporary file and replace the destination atomically. Temporary files are
 cleaned after handled failures; files left by a process kill are ignored. A
@@ -180,7 +300,7 @@ waiting inside a graph. Existing damaged or future-version data is never silentl
 overwritten by a variable/JSON update or Create Save Slot. Delete Save Slot can
 explicitly remove a damaged regular file.
 
-Limits: 1024 slots per game, 16 MiB per version-1 slot, 80 MiB per version-2 slot
+Limits: 1024 slots per game, 16 MiB per progress-only slot, 80 MiB per checkpoint slot
 (with a 64 MiB checkpoint), 64 JSON nesting levels including
 the envelope, and the existing runtime value limits (1 MiB per string, 65536
 items per collection). JSON records are at most 1 MiB each. Duplicate JSON keys,

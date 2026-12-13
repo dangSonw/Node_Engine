@@ -4,6 +4,7 @@
 #include <array>
 namespace rt {
 class Display;
+struct AnimationUploads;
 struct WaterUniforms;
 struct Atmosphere;
 class Reflections {
@@ -26,7 +27,7 @@ class Reflections {
 public:
     explicit Reflections(SDL_GPUDevice*);
     ~Reflections();
-    SDL_GPUTexture* render(Display&,SDL_GPUCommandBuffer*,SDL_GPUTexture*,const Json&,const Json&,
+    SDL_GPUTexture* render(Display&,AnimationUploads&,SDL_GPUCommandBuffer*,SDL_GPUTexture*,const Json&,const Json&,
         const Atmosphere&,const WaterUniforms&,const std::vector<RenderEntity>&,glm::mat4 view,glm::mat4 projection,double time);
 };
 }

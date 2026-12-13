@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDialogButtonBox, QLabel
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QLabel, QPushButton
 from editor.core.mesh_bake import bake_boolean, box_proxy, read_geometry, simplified_asset
 from editor.core.scene import entity, set_entity_property
 from .procedural_mesh import MeshDialog
@@ -15,6 +15,10 @@ class SolidToolsDialog(MeshDialog):
         self.timer.timeout.connect(self.finish_task)
         source = entity(scene, eid)
         self.form.addRow('Source', QLabel(source['name']))
+        if not boolean:
+            self.edit_mesh = QPushButton('Edit vertices, edges and faces…')
+            self.edit_mesh.clicked.connect(self.edit_geometry)
+            self.form.addRow(self.edit_mesh)
         self.operation = QComboBox()
         self.form.addRow('Operation', self.operation)
         if boolean:
@@ -42,6 +46,24 @@ class SolidToolsDialog(MeshDialog):
         if boolean and not self.other.count():
             self.error.setText('Create a second mesh entity first.')
             self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+
+    def edit_geometry(self):
+        from editor.core.mesh_direct import open_mesh
+        from .mesh_direct import DirectMeshDialog
+        try:
+            mesh = open_mesh(self.root, entity(self.scene, self.eid).get('mesh', ''))
+            dialog = DirectMeshDialog(self.root, mesh, self)
+            try:
+                if dialog.exec() != QDialog.Accepted:
+                    return
+                self.after = set_entity_property(self.scene, self.eid, 'mesh', dialog.relative)
+                self.selection = self.eid
+                self.description = 'Edit mesh geometry'
+                self.accept()
+            finally:
+                dialog.deleteLater()
+        except (OSError, ValueError, RecursionError) as error:
+            self.error.setText(str(error))
 
     def reject(self):
         if self.task is None:
@@ -74,6 +96,8 @@ class SolidToolsDialog(MeshDialog):
             return after, eid, f'LOD baked · {triangles:,} → {reduced:,} triangles'
 
         self.buttons.setEnabled(False)
+        if not self.boolean:
+            self.edit_mesh.setEnabled(False)
         self.operation.setEnabled(False)
         self.error.setText('Processing geometry…')
         worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='mesh-bake')
@@ -90,6 +114,8 @@ class SolidToolsDialog(MeshDialog):
             self.after, self.selection, self.description = task.result()
         except Exception as error:
             self.buttons.setEnabled(True)
+            if not self.boolean:
+                self.edit_mesh.setEnabled(True)
             self.operation.setEnabled(True)
             self.error.setText(str(error))
             return

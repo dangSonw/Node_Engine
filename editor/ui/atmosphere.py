@@ -40,8 +40,13 @@ def edit_atmosphere(window):
     shadows=checkbox('Directional sun shadows',bool(key and key.get('casts_shadow')))
     hdr=checkbox('HDR and tone mapping',post.get('enabled',False))
     aa=checkbox('FXAA (requires HDR)',post.get('fxaa',True))
-    aa.setEnabled(hdr.isChecked())
-    hdr.toggled.connect(aa.setEnabled)
+    taa=checkbox('Temporal AA with FXAA fallback',post.get('taa',False))
+    def update_aa():
+        taa.setEnabled(hdr.isChecked())
+        aa.setEnabled(hdr.isChecked() and not taa.isChecked())
+    hdr.toggled.connect(update_aa)
+    taa.toggled.connect(update_aa)
+    update_aa()
     planar=checkbox('Planar reflections',reflection.get('enabled',True) and reflection.get('planar',True))
     ssr=checkbox('Screen-space reflections',reflection.get('enabled',True) and reflection.get('ssr',True))
     for field in (planar,ssr): field.setEnabled(bool(reflection.get('entity')))
@@ -71,7 +76,7 @@ def edit_atmosphere(window):
         key=dict(kind='directional',direction=[.345,.225,-1],color=[1,.86,.65],intensity=2.9)
         scene.setdefault('lights',[]).insert(0,key)
     if key is not None: key['casts_shadow']=shadows.isChecked()
-    scene['post_process']={**post,'enabled':hdr.isChecked(),'fxaa':aa.isChecked()}
+    scene['post_process']={**post,'enabled':hdr.isChecked(),'fxaa':aa.isChecked(),'taa':taa.isChecked()}
     if reflection.get('entity'):
         reflection.update(planar=planar.isChecked(),ssr=ssr.isChecked(),
                           enabled=planar.isChecked() or ssr.isChecked())

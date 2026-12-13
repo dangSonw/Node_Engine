@@ -12,6 +12,46 @@ sound asset and have independent position, volume, loop and pause state.
 The node's Loop setting repeats the whole sound; embedded file loop points are
 ignored so they cannot silently override one-shot playback or its duration.
 
+## Contact sounds
+
+Import clips under **Scene > Sounds…**, open **Contact sounds…** and add a
+pair. Select two rigid-body surfaces or choose **Any** for either side. Manual
+entries show friction and restitution for custom bodies in the scene. Choose a
+dry clip, optionally a wet clip, minimum approach speed in world units per
+second and volume. Confirm both dialogs to apply the library and rules as one
+undoable change. Remove a clip from its rules before deleting the asset.
+
+The first matching pair wins in either order. Put specific pairs above wildcard
+rules. Matching uses the current body coefficients before the weather friction
+adjustment. Jolt measures closing speed at the contact point before resolving
+the impact. Sensors, tangential motion, sustained contacts and separations
+produce no sound. An exposed hit in drizzle, rain or a storm uses the wet
+clip while the impact point has positive surface wetness, including during
+drying. [Weather zones](weather.md) use the same world X/Z contact point as
+friction. A shelter along the precipitation path selects the dry clip even
+with particles hidden. Snow affects friction and uses the dry clip.
+The default weather friction multiplier of 1 also supports wet sounds.
+
+The optional `features.gameplay.contact_sounds` array holds up to 32 rules.
+This example plays a half-volume clip when wood hits the default surface.
+
+```json
+[
+  {
+    "first": [0.55, 0.25], "second": [0.5, 0.0],
+    "dry": "wood_hit", "wet": "wood_splash",
+    "min_speed": 1.0, "volume": 0.5
+  }
+]
+```
+
+Each surface is a friction/restitution pair or `null` for Any. Clip fields
+refer to scene sound IDs. An empty wet ID reuses the dry clip. The mixer uses
+one voice per rule (`contact_1`, `contact_2`, …) from the shared 256-voice
+budget. Use distinct names for graph voices. Hits arriving while the rule's
+voice plays or is paused are skipped, as are hits requiring a new voice when
+the budget is full. The normal master gain, PCM capture and save replay apply.
+
 ## Nodes
 
 Category 17 contains fourteen shared native definitions, IDs **17001–17014**.

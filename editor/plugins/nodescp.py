@@ -14,19 +14,30 @@ from editor.core.app_starters import create_starter_project
 from editor.core.app_widgets import WIDGETS
 from editor.core.compiler import GraphError
 from editor.core.document import save_json
+from editor.core.feature_pipeline import (
+    MAX_WEATHER_ZONES, WEATHER_CONTROLS, WEATHER_WIND, WEATHER_ZONE_KINDS, WEATHER_ZONE_LIMIT,
+)
+from editor.core.primitives import SHAPES
+from editor.core.profile_mesh import profile_settings
 from editor.core.projects import compile_project, scene_entries
 from editor.core.registry import ROOT
+from editor.core.scene import entity
 from editor.nodescp import session_directory
-from .authoring import OPERATIONS, apply_batch
+from .animation import ANIMATION_SCHEMA, inspect_animation
+from .authoring import OPERATIONS, PROFILE_BATCH_BYTES, apply_batch
+from .chapter import CHAPTER_SCHEMA, read_chapter
+from .scene_assets import MESH_SCHEMA, inspect_mesh
 
 
+EDIT_FIELDS = 'revision operations label? function?'
 METHODS = {
     'describe': '', 'project.read': 'section? function?', 'nodes.search': 'query? offset? limit?',
-    'project.create': 'revision folder template name?', 'edit.apply': 'revision operations label? function?',
+    'project.create': 'revision folder template name?', 'edit.preview': EDIT_FIELDS, 'edit.apply': EDIT_FIELDS,
     'project.validate': '', 'project.save': 'revision', 'preview.play': 'revision',
     'preview.pause': '', 'preview.stop': '', 'preview.snapshot': '', 'status': '',
-    'build.game': 'revision', 'preview.replay': 'revision frames input? ui?',
-    'preview.capture': '', 'scene.select': 'revision scene',
+    'build.game': 'revision', 'preview.replay': 'revision frames input? ui? restart?',
+    'preview.capture': '', 'scene.select': 'revision scene', 'profile.read': 'id',
+    'animation.read': 'id clip?', 'chapter.read': '', 'mesh.read': 'id kind number',
     'app.open': 'revision', 'app.inspect': '', 'app.style': 'revision selector property value',
     'app.capture': '',
     'app.widget.insert':'revision selector widget asset?', 'app.widget.remove':'revision selector',
@@ -35,6 +46,24 @@ METHODS = {
     'scene.notes': '', 'app.tree':'', 'app.input':'revision selector value?',
 }
 REQUEST_LIMIT = 2 * 1024 * 1024
+
+
+def replay_runs(args):
+    runs = {'first': args}
+    if 'restart' in args:
+        restart = args['restart']
+        if not isinstance(restart, dict) or restart.keys() - {'frames', 'input', 'ui'}:
+            raise ValueError('Replay restart expects frames and optional input and ui')
+        runs['restart'] = restart
+    for run in runs.values():
+        frames = run.get('frames')
+        if type(frames) is not int or not 1 <= frames <= 10000:
+            raise ValueError('Replay requires 1–10000 frames')
+        if any(not isinstance(run.get(key, []), list) for key in ('input', 'ui')):
+            raise ValueError('Input and UI events must be arrays')
+    if sum(run['frames'] for run in runs.values()) > 10000:
+        raise ValueError('Replay and restart together support at most 10000 frames')
+    return runs
 
 
 class NodeSCP:
@@ -223,11 +252,7 @@ class NodeSCP:
         w = self.window
         if self.replay or w.builder.busy:
             raise ValueError('Wait for the current replay or build')
-        frames = args['frames']
-        if type(frames) is not int or not 1 <= frames <= 10000:
-            raise ValueError('Replay requires 1–10000 frames')
-        if any(not isinstance(args.get(key, []), list) for key in ('input','ui')):
-            raise ValueError('Input and UI events must be arrays')
+        runs = replay_runs(args)
         ir = compile_project(w.snapshot_project(preview=True))
         host = w.preview_executable(ir)
         if host is None:
@@ -240,36 +265,50 @@ class NodeSCP:
             raise OSError('Cannot create replay directory')
         root = Path(temp.path())
         save_json(root/'input.ir.json', ir)
-        output = root/'state.json'
-        flags = ['--ir',str(root/'input.ir.json'),'--frames',str(frames),'--output',str(output),
-                 '--project-root',str(w.project_path.parent),'--save-root',str(root/'saves')]
-        for key, flag in [('input','--input-replay'), ('ui','--ui-replay')]:
-            if key in args:
-                file = root/(key + '.json')
-                save_json(file, dict(version=1, events=args[key]))
-                flags.extend([flag,str(file)])
+        # Pin the same unsaved program and private saves across both launches.
+        flags = ['--ir', str(root/'input.ir.json'), '--project-root', str(w.project_path.parent),
+                 '--save-root', str(root/'saves')]
+        jobs = {}
+        for name, run in runs.items():
+            command = [*flags, '--frames', str(run['frames']), '--output', str(root / f'{name}.json')]
+            for key, flag in [('input', '--input-replay'), ('ui', '--ui-replay')]:
+                if key in run:
+                    file = root / f'{name}-{key}.json'
+                    save_json(file, dict(version=1, events=run[key]))
+                    command.extend([flag, str(file)])
+            jobs[name] = command
         process = QProcess(self.server)
         self.replay = (socket, process, temp)
-        def finish(code):
+        states = {}
+
+        def finish(code, status=QProcess.CrashExit):
             if not self.replay or self.replay[1] is not process:
                 return
-            self.replay = None
+            name = 'restart' if states else 'first'
             try:
-                if code != 0:
+                if code != 0 or status != QProcess.NormalExit:
                     detail = bytes(process.readAllStandardError()).decode('utf-8','replace')
                     raise ValueError(detail[-2000:] or process.errorString())
-                if output.stat().st_size > 32 * 1024 * 1024:
+                output = root / f'{name}.json'
+                if sum((root / f'{key}.json').stat().st_size for key in (*states, name)) > 32 * 1024 * 1024:
                     raise ValueError('Replay snapshot exceeds 32 MiB')
-                self.reply(socket, request_id, result=json.loads(output.read_text('utf-8')))
+                states[name] = json.loads(output.read_text('utf-8'))
+                if name == 'first' and 'restart' in jobs and socket in self.clients:
+                    process.start(str(executable), jobs['restart'])
+                    return
+                result = states if 'restart' in jobs else states['first']
+                self.reply(socket, request_id, result=result)
             except (ValueError, OSError) as error:
-                self.reply(socket, request_id, error=str(error))
-            finally:
-                temp.remove()
-                process.deleteLater()
-        process.finished.connect(lambda code, status: finish(code))
+                detail = f'{name}: {error}' if 'restart' in jobs else str(error)
+                self.reply(socket, request_id, error=detail)
+            self.replay = None
+            temp.remove()
+            process.deleteLater()
+
+        process.finished.connect(finish)
         process.errorOccurred.connect(lambda error: finish(-1) if error == QProcess.FailedToStart else None)
         process.setWorkingDirectory(str(w.project_path.parent))
-        process.start(str(executable), flags)
+        process.start(str(executable), jobs['first'])
 
     def revision(self):
         w = self.window
@@ -282,7 +321,24 @@ class NodeSCP:
             return dict(protocol='NodeSCP', version=1, methods=METHODS, operations=OPERATIONS,
                         templates=['2d','3d','sandbox','app2d','viewer','portable'],
                         widgets={category:list(widgets) for category, widgets in WIDGETS.items()},
-                        sections=['summary','graph','scene'], guide=str(ROOT / 'docs/nodescp.md'),
+                        primitives=dict(shapes=list(SHAPES), segments=dict(min=3, max=128, default=32)),
+                        animation=ANIMATION_SCHEMA,
+                        mesh=MESH_SCHEMA,
+                        chapter=CHAPTER_SCHEMA,
+                        profiles=dict(modes=['Extrude', 'Sweep', 'Revolve'], detail=dict(min=3, max=64, default=16),
+                                      max_points=128, max_batch_bytes=PROFILE_BATCH_BYTES),
+                        weather=dict(kinds=list(WEATHER_WIND), wind_defaults=WEATHER_WIND,
+                                     controls={key:dict(min=lo, max=hi, default=value)
+                                               for key, (_, lo, hi, value) in WEATHER_CONTROLS.items()},
+                                     optional=['lightning', 'intensity_variable', 'zones'],
+                                     zones=dict(max_items=MAX_WEATHER_ZONES, kinds=list(WEATHER_ZONE_KINDS),
+                                                required=['min', 'max', 'dry_seconds'], optional=['surface'],
+                                                axes=['x', 'z'], coordinate_range=[-WEATHER_ZONE_LIMIT, WEATHER_ZONE_LIMIT],
+                                                bounds='min inclusive, max exclusive, first match wins, float32',
+                                                dry_seconds='Overrides scene drying time in seconds.',
+                                                surface='Multiplies scene surface strength. Defaults to 1.')),
+                        sprites=dict(formats=['png', 'jpg', 'jpeg'], filters=['nearest', 'linear']),
+                        sections=['summary','graph','scene','textures'], guide=str(ROOT / 'docs/nodescp.md'),
                         revision='Read project.read before editing or saving.')
         if method == 'status':
             return dict(project=str(w.project_path or ''), preview=w.runtime.state, ready=w.runtime.ready,
@@ -301,6 +357,18 @@ class NodeSCP:
                         for s in specs[skip:skip + limit]])
         if not w.project_path:
             raise ValueError('Open a project first')
+        if method == 'animation.read':
+            return dict(revision=self.revision(), **inspect_animation(w.project_path.parent, w.scene, args))
+        if method == 'mesh.read':
+            return dict(revision=self.revision(), **inspect_mesh(w.project_path.parent, w.scene, args))
+        if method == 'chapter.read':
+            return dict(revision=self.revision(), scene_id=w.scene_id,
+                        **read_chapter(w.scene, w.adapter.event_definitions))
+        if method == 'profile.read':
+            mesh = entity(w.scene, args['id']).get('mesh', '')
+            mode, profile, path, detail = profile_settings(w.project_path.parent, mesh)
+            return dict(revision=self.revision(), id=args['id'], mesh=mesh, mode=mode,
+                        profile=profile, path=path, detail=detail)
         if method == 'project.read':
             result = dict(revision=self.revision(), name=w.project.get('name', w.project_path.stem), path=str(w.project_path), scene_id=w.scene_id,
                           scenes=[s['id'] for s in scene_entries(w.project)], dirty=w.dirty,
@@ -309,6 +377,12 @@ class NodeSCP:
             section = args.get('section', 'summary')
             if section == 'scene':
                 result['scene'] = w.scene
+            elif section == 'textures':
+                root = w.project_path.parent
+                result['textures'] = sorted(
+                    path.relative_to(root).as_posix() for path in (root / 'assets').rglob('*')
+                    if path.suffix.lower() in ('.png', '.jpg', '.jpeg') and path.is_file()
+                    and path.resolve().is_relative_to(root / 'assets'))
             elif section == 'graph':
                 graph = w.adapter.document()
                 if 'function' in args:
@@ -399,10 +473,14 @@ class NodeSCP:
             path = create_starter_project(w.project_path.parent.parent / folder, args.get('name', folder), args['template'])
             w.switch_project(path)
             return dict(created=str(path), opening=True)
-        if method == 'edit.apply':
-            elements = apply_batch(w, args['operations'], args.get('function'), args.get('label','NodeSCP edit'))
+        if method in ('edit.preview', 'edit.apply'):
+            preview = method == 'edit.preview'
+            result = apply_batch(w, args['operations'], args.get('function'), args.get('label', 'NodeSCP edit'),
+                                 preview=preview)
+            if preview:
+                return dict(revision=args['revision'], **result)
             w.schedule_live_graph()
-            return dict(revision=self.revision(), elements=elements)
+            return dict(revision=self.revision(), elements=result)
         if method == 'project.save':
             if not w.save_project():
                 raise ValueError(w.console.toPlainText().splitlines()[-1])

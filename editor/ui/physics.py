@@ -1,7 +1,8 @@
 """Edit one complete collider atomically, using the shared scene validator."""
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (QDialog, QFormLayout, QComboBox, QLineEdit,
     QCheckBox, QLabel, QDialogButtonBox, QHBoxLayout)
-from editor.core.physics import default_body, default_character, validate_body
+from editor.core.physics import SURFACE_PRESETS, default_body, default_character, validate_body
 
 
 class RigidBodyDialog(QDialog):
@@ -9,9 +10,14 @@ class RigidBodyDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('Rigid Body and Collider')
         form = QFormLayout(self)
+        form.setVerticalSpacing(3)
         value = body or default_body()
         self.choices, self.fields, self.flags = {}, {}, {}
-        for key, options in [('shape', ['box', 'sphere', 'capsule']),
+        shapes = ['box', 'sphere', 'capsule']
+        self.parts = value.get('parts')
+        if self.parts:
+            shapes.append(value['shape'])
+        for key, options in [('shape', shapes),
                              ('motion', ['static', 'kinematic', 'dynamic'])]:
             widget = QComboBox(); widget.addItems(options); widget.setCurrentText(value[key])
             widget.setAccessibleName('Rigid body ' + key)
@@ -23,11 +29,27 @@ class RigidBodyDialog(QDialog):
             row.addWidget(QLabel(axis)); row.addWidget(widget)
         form.addRow('Box half extents', row)
         for key, label in [('radius','Sphere/capsule radius'), ('half_height','Capsule half cylinder height'),
-                           ('mass','Mass'), ('friction','Friction'), ('restitution','Restitution'),
+                           ('mass','Mass'),
                            ('gravity_scale','Gravity multiplier'), ('linear_damping','Linear damping'),
                            ('angular_damping','Angular damping'), ('mask','Collision layer mask')]:
             widget = QLineEdit(str(value[key])); widget.setAccessibleName('Rigid body ' + key)
             self.fields[key] = widget; form.addRow(label, widget)
+        self.surface = QComboBox()
+        self.surface.setAccessibleName('Rigid body physical material')
+        self.surface.addItems(['Manual', *SURFACE_PRESETS])
+        self.surface.setToolTip('Set sliding friction and bounce independently of the visual material.')
+        form.addRow('Physical material', self.surface)
+        coefficients = QHBoxLayout()
+        for key, label in [('friction', 'Friction (0–10)'), ('restitution', 'Restitution (0–1)')]:
+            widget = QLineEdit(str(value[key]))
+            widget.setAccessibleName('Rigid body ' + key)
+            self.fields[key] = widget
+            coefficients.addWidget(QLabel(label))
+            coefficients.addWidget(widget)
+            widget.textChanged.connect(self.match_surface)
+        form.addRow(coefficients)
+        self.surface.currentTextChanged.connect(self.apply_surface)
+        self.match_surface()
         for key, label in [('enabled','Enabled'), ('sensor','Trigger (sensor)'),
                            ('continuous','Continuous collision detection')]:
             widget = QCheckBox(label); widget.setChecked(value[key])
@@ -50,6 +72,21 @@ class RigidBodyDialog(QDialog):
         self.character.toggled.connect(self.update_character)
         self.update_character()
 
+    def apply_surface(self, name):
+        for key, value in SURFACE_PRESETS.get(name, {}).items():
+            with QSignalBlocker(self.fields[key]):
+                self.fields[key].setText(str(value))
+
+    def match_surface(self):
+        try:
+            values = {key: float(self.fields[key].text()) for key in ('friction', 'restitution')}
+        except ValueError:
+            values = {}
+        name = next((name for name, preset in SURFACE_PRESETS.items() if values == preset), 'Manual')
+        # Preserve typed text even when a partial edit happens to match a preset.
+        with QSignalBlocker(self.surface):
+            self.surface.setCurrentText(name)
+
     def update_character(self, *_):
         enabled = self.character.isChecked()
         if enabled:
@@ -64,7 +101,7 @@ class RigidBodyDialog(QDialog):
     def update_shape(self, *_):
         shape = self.choices['shape'].currentText()
         for widget in self.extents: widget.setEnabled(shape == 'box')
-        self.fields['radius'].setEnabled(shape != 'box')
+        self.fields['radius'].setEnabled(shape in ('sphere', 'capsule'))
         self.fields['half_height'].setEnabled(shape == 'capsule')
 
     def accept(self):
@@ -74,6 +111,8 @@ class RigidBodyDialog(QDialog):
                          for key, widget in self.fields.items()})
             body.update({key: widget.isChecked() for key, widget in self.flags.items()})
             body['half_extents'] = [float(widget.text()) for widget in self.extents]
+            if body['shape'] in ('compound', 'mesh'):
+                body['parts'] = self.parts
             if self.character.isChecked():
                 body['character'] = {key:float(widget.text()) for key,widget in self.character_fields.items()}
             validate_body(body)

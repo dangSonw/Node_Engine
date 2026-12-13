@@ -16,4 +16,17 @@ The WebGL viewer embeds Google's @google/model-viewer 4.0.0 under its Apache 2.0
 
 To run the native 3D game and physics graph on Android, open **examples/AndroidPhysicsCube/AndroidPhysicsCube.nen** and use **Build → Build Android Game APK**. The debug APK in the project's **dist** directory contains arm64-v8a and x86_64 libraries. The native builder uses JDK 17, Android SDK platform 35, build tools 34.0.0 and NDK r27c. Set `ANDROID_HOME`, `ANDROID_NDK_HOME` and `JAVA_HOME` for a custom installation. `NODE_ENGINE_SDL_IMAGE` and `NODE_ENGINE_SDL_MIXER` can point at the unpacked SDL_image 3.4.8 and SDL_mixer 3.2.4 release sources. This workstation already has the tools in `.work/mobile-tools`. Tap the cube preview to drop it again.
 
+The Android game library exports the SDL entry point, its application callbacks
+and any JNI entry points. The [linker map](../cmake/android-game.map.txt) lets
+the NDK discard unused C++ code from static dependencies. Ninja relinks the
+game library when the map changes. After adding a native entry point that a
+loader resolves by name, include it in the map and verify it on each target ABI.
+
+For the Android 26 minimum API, the game and SDL libraries use Android packed
+relocations. NDK r27c links these libraries with 16 KiB ELF segment alignment.
+When changing the toolchain or adding a library, check both the ELF load
+segments and the uncompressed library offsets in the final APK. The Android
+[page size guide](https://developer.android.com/guide/practices/page-sizes)
+describes both checks.
+
 The **Application · HTML / Android** palette includes date, time, color, numeric and file inputs, a validated form, a bound slider, expandable sections, a tree, a filterable list, a modal, telemetry and an annotated model viewer. The telemetry widget accepts two numeric columns of increasing time in seconds and value, with an optional `time,value` header. Enter samples or select a local CSV, play at recorded time, scrub the slider and set the high alarm threshold. The gauge spans the loaded minimum and maximum. Model annotations use model-space positions and surface normals in the RML source.

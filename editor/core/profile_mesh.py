@@ -1,7 +1,10 @@
 """Bake profile extrusions, spline sweeps and surfaces of revolution to glTF."""
 from math import cos,isfinite,sin,tau
 from PySide6.QtGui import QVector3D as V, QQuaternion
-from .primitives import mesh_document
+from .assets import model_document
+from .primitives import _mesh_file, mesh_document
+from .projects import project_child
+from .scene import asset_path
 
 
 def points(values,dim,minimum=2):
@@ -10,7 +13,7 @@ def points(values,dim,minimum=2):
     result=[]
     for p in values:
         if not isinstance(p,(tuple,list)) or len(p)!=dim or not all(
-            type(a) in (float,int) and isfinite(a) and abs(a)<=10000 for a in p):
+            type(a) in (float,int) and abs(a)<=10000 and isfinite(a) for a in p):
             raise ValueError(f'Each point needs {dim} finite coordinates in ±10000.')
         if result and tuple(p)==result[-1]: raise ValueError('Adjacent points must differ.')
         result.append(tuple(p))
@@ -75,13 +78,64 @@ def indexed_mesh(name,vertices,uv,faces,colors=None):
                          uv,indices,colors=colors)
 
 
+def _prepare_profile(mode, profile, control, detail):
+    """Validate authoring inputs without building the vertex and index buffers."""
+    if type(detail) is not int or not 3 <= detail <= 64:
+        raise ValueError('Use 3–64 subdivisions.')
+    if mode == 'Revolve':
+        section = points(profile, 2)
+        if any(r < 0 for r, _ in section) or any(a[1] >= b[1] for a, b in zip(section, section[1:])):
+            raise ValueError('Lathe radius must be nonnegative and heights must increase.')
+        if not any(radius for radius, _ in section):
+            raise ValueError('The surface contains no triangles.')
+        return section, [], []
+    if mode not in ('Sweep', 'Extrude'):
+        raise ValueError('Unknown profile operation.')
+    ring, cap = polygon(profile)
+    if mode == 'Extrude':
+        path = [V(*p) for p in points(control, 3)]
+        if len(path) != 2:
+            raise ValueError('Extrude uses exactly two path points.')
+    else:
+        path = spline(control, detail)
+    if len(path) * len(ring) > 100000:
+        raise ValueError('Reduce path subdivisions or profile points (100,000 vertex limit).')
+    return ring, cap, path
+
+
+def profile_settings(root, relative):
+    """Load the original inputs from a project-local NodeEngine profile glTF."""
+    asset_path(relative)
+    if not relative.startswith('assets/') or not relative.lower().endswith('.gltf'):
+        raise ValueError('Select a mesh created with Model from Profile.')
+    source = project_child(root, relative)
+    if not source.is_file() or source.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError('Profile mesh is missing or exceeds 8 MiB.')
+    try:
+        asset = model_document(source)['asset']
+    except RecursionError as error:
+        raise ValueError('Profile mesh JSON is too deeply nested.') from error
+    settings = asset.get('extras')
+    if asset.get('generator') != 'NodeEngine' or not isinstance(settings, dict):
+        raise ValueError('Select a mesh created with Model from Profile.')
+    mode = settings.get('operation')
+    profile = settings.get('profile')
+    control = settings.get('path')
+    detail = settings.get('detail')
+    if mode == 'Revolve':
+        # The lathe has no path. Earlier callers could supply null for this field.
+        if control is None:
+            control = []
+        elif control != []:
+            points(control, 3)
+    _prepare_profile(mode, profile, control, detail)
+    return mode, profile, control, detail
+
+
 def profile_mesh(mode,profile,control,detail=12):
-    if type(detail) is not int or not 3<=detail<=64: raise ValueError('Use 3–64 subdivisions.')
+    section, cap, path = _prepare_profile(mode, profile, control, detail)
     vertices=[]; uv=[]; faces=[]
     if mode=='Revolve':
-        section=points(profile,2)
-        if any(r<0 for r,_ in section) or any(a[1]>=b[1] for a,b in zip(section,section[1:])):
-            raise ValueError('Lathe radius must be nonnegative and heights must increase.')
         for j,(radius,height) in enumerate(section):
             for k in range(detail):
                 theta=tau*k/detail
@@ -100,13 +154,8 @@ def profile_mesh(mode,profile,control,detail=12):
             for k in range(detail):
                 a=start+k; b=start+(k+1)%detail
                 faces.extend((center,a,b) if j==0 else (center,b,a))
-    elif mode in ('Sweep','Extrude'):
-        ring,cap=polygon(profile)
-        if mode=='Extrude':
-            path=[V(*p) for p in points(control,3)]
-            if len(path)!=2: raise ValueError('Extrude uses exactly two path points.')
-        else: path=spline(control,detail)
-        if len(path)*len(ring)>100000: raise ValueError('Reduce path subdivisions or profile points (100,000 vertex limit).')
+    else:
+        ring = section
         previous=None; n=len(ring)
         for j,origin in enumerate(path):
             tangent=(path[min(len(path)-1,j+1)]-path[max(0,j-1)]).normalized()
@@ -127,7 +176,18 @@ def profile_mesh(mode,profile,control,detail=12):
             vertices.extend(vertices[j*n:j*n+n]); uv.extend(ring)
             for a,b,c in zip(cap[::3],cap[1::3],cap[2::3]):
                 faces.extend((start+a,start+b,start+c) if j else (start+a,start+c,start+b))
-    else: raise ValueError('Unknown profile operation.')
     model=indexed_mesh(mode,vertices,uv,faces)
     model['asset']['extras']={'operation':mode,'profile':profile,'path':control,'detail':detail}
     return model
+
+
+def profile_file(mode, profile, path, detail):
+    """Return the same content-addressed file as Model from Profile, plus local geometry metrics."""
+    model = profile_mesh(mode, profile, path, detail)
+    relative, content = _mesh_file('procedural', mode.lower(), model)
+    primitive = model['meshes'][0]['primitives'][0]
+    positions = model['accessors'][primitive['attributes']['POSITION']]
+    indices = model['accessors'][primitive['indices']]
+    metrics = dict(mesh=relative, vertices=positions['count'], triangles=indices['count'] // 3,
+                   bounds=dict(min=positions['min'], max=positions['max']))
+    return content, metrics

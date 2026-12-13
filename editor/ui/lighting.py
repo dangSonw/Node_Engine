@@ -1,7 +1,7 @@
 from copy import deepcopy
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton)
+    QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox)
 
 
 class LightingDialog(QDialog):
@@ -10,7 +10,7 @@ class LightingDialog(QDialog):
         self.scene = window.scene
         three = self.scene.get('features', {}).get('3d', {})
         self.lights = deepcopy(three.get('lights', []))
-        self.settings = deepcopy(three.get('shadows', {}))
+        self.settings = three.get('shadows', {})
         self.setWindowTitle('Scene Lighting')
         form = QFormLayout(self)
         self.index = QComboBox()
@@ -18,6 +18,14 @@ class LightingDialog(QDialog):
         row = QHBoxLayout()
         for widget in (self.index, new, remove): row.addWidget(widget)
         form.addRow('Light', row)
+        self.light_budget = QSpinBox()
+        self.light_budget.setRange(1, 32)
+        self.light_budget.setValue(three.get('light_budget', 4))
+        self.light_budget.setToolTip('More lights increase per-pixel shading cost. The atmosphere sun takes priority.')
+        form.addRow('Active light limit', self.light_budget)
+        self.budget_status = QLabel()
+        self.budget_status.setWordWrap(True)
+        form.addRow(self.budget_status)
         self.kind = QComboBox()
         self.kind.addItems(['directional', 'point', 'spot'])
         form.addRow('Type', self.kind)
@@ -52,6 +60,7 @@ class LightingDialog(QDialog):
         self.debug.addItems(['Shaded scene','Cascade coverage','Shadow visibility'])
         self.debug.setCurrentIndex(self.settings.get('debug',0))
         form.addRow('View',self.debug)
+        self.initial_shadows = self.shadow_values()
         self.error=QLabel()
         form.addRow(self.error)
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
@@ -59,12 +68,43 @@ class LightingDialog(QDialog):
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
         self.current=-1
+        self.index.addItems([f'Light {i+1}' for i in range(len(self.lights))])
         self.index.currentIndexChanged.connect(self.select)
         self.kind.currentTextChanged.connect(self.update_kind)
-        for i,light in enumerate(self.lights[:4]): self.index.addItem(f'Light {i+1}')
         new.clicked.connect(self.add_light)
         remove.clicked.connect(self.remove_light)
         self.select(self.index.currentIndex())
+        self.light_budget.valueChanged.connect(self.update_budget)
+        self.kind.currentTextChanged.connect(self.update_budget)
+        for field in [self.intensity, *self.fields['color']]:
+            field.valueChanged.connect(self.update_budget)
+        self.index.currentIndexChanged.connect(self.update_budget)
+        self.update_budget()
+
+    def update_budget(self):
+        sun = bool(self.scene.get('features', {}).get('3d', {}).get('atmosphere'))
+        active = int(sun)
+        disabled = 0
+        skipped = []
+        limit = self.light_budget.value()
+        for i, light in enumerate(self.lights):
+            if i == self.current:
+                light = self.light_values()
+            if sun and light.get('kind') == 'directional':
+                sun = False
+                continue
+            if light.get('intensity', 1) <= 0 or max(light.get('color', [1, 1, 1])) <= 0:
+                disabled += 1
+            elif active < limit:
+                active += 1
+            else:
+                skipped.append(str(i + 1))
+        message = f'{active} active, {disabled} off or black'
+        if skipped:
+            numbers = ', '.join(skipped[:6])
+            suffix = '…' if len(skipped) > 6 else ''
+            message += f'. Over limit ({len(skipped)}) — lights {numbers}{suffix}'
+        self.budget_status.setText(message)
 
     def update_kind(self,kind):
         self.casts.setEnabled(kind=='directional')
@@ -72,18 +112,42 @@ class LightingDialog(QDialog):
         for field in self.fields['position']: field.setEnabled(kind!='directional')
         for field in self.fields['direction']: field.setEnabled(kind!='point')
 
+    def shadow_values(self):
+        return dict(distance=self.distance.value(), bias=self.bias.value(), debug=self.debug.currentIndex())
+
+    def light_values(self):
+        values = dict(kind=self.kind.currentText(), intensity=self.intensity.value(),
+                      angle=self.angle.value(), casts_shadow=self.casts.isChecked())
+        for key, fields in self.fields.items():
+            values[key] = [field.value() for field in fields]
+        return values
+
     def save_current(self):
-        if self.current<0: return
-        light=self.lights[self.current]
-        light.update(kind=self.kind.currentText(),intensity=self.intensity.value(),
-                     angle=self.angle.value(),casts_shadow=self.casts.isChecked())
-        for key,fields in self.fields.items(): light[key]=[field.value() for field in fields]
+        if self.current < 0:
+            return
+        light = self.lights[self.current]
+        # Spin boxes can round or clamp imported values. Keep untouched components exact.
+        for key, value in self.light_values().items():
+            initial = self.initial_light[key]
+            if value == initial:
+                continue
+            if key in self.fields and key in light:
+                value = [old if a == b else b for old, a, b in zip(light[key], initial, value)]
+            light[key] = value
 
     def select(self,index):
         self.save_current()
         self.current=index
         self.kind.setEnabled(index>=0)
-        if index<0: return
+        self.intensity.setEnabled(index>=0)
+        for field in self.fields['color']:
+            field.setEnabled(index>=0)
+        if index < 0:
+            self.casts.setEnabled(False)
+            self.angle.setEnabled(False)
+            for field in self.fields['direction'] + self.fields['position']:
+                field.setEnabled(False)
+            return
         light=self.lights[index]
         self.kind.setCurrentText(light.get('kind','point'))
         self.update_kind(self.kind.currentText())
@@ -92,12 +156,14 @@ class LightingDialog(QDialog):
         self.casts.setChecked(light.get('casts_shadow',False))
         for key,default in [('direction',[.3,.8,.5]),('color',[1,1,1]),('position',[0,2,0])]:
             for widget,value in zip(self.fields[key],light.get(key,default)): widget.setValue(value)
+        self.initial_light = self.light_values()
 
     def add_light(self):
-        if len(self.lights)>=4:
-            self.error.setText('The renderer supports four active lights.')
+        if len(self.lights)>=1024:
+            self.error.setText('A scene can contain up to 1024 lights.')
             return
-        self.lights.append({'kind':'directional'})
+        self.lights.append(dict(kind='directional', direction=[.3,.8,.5], position=[0,2,0],
+                                intensity=1, color=[1,1,1], angle=30, casts_shadow=False))
         self.index.addItem(f'Light {len(self.lights)}')
         self.index.setCurrentIndex(len(self.lights)-1)
 
@@ -107,20 +173,26 @@ class LightingDialog(QDialog):
         self.current=-1
         self.lights.pop(index)
         self.index.removeItem(index)
-        if len(self.lights)>=4: self.index.addItem('Light 4')
+        self.error.clear()
         for i in range(self.index.count()): self.index.setItemText(i,f'Light {i+1}')
 
     def apply(self):
         self.save_current()
-        for i,light in enumerate(self.lights[:4]):
+        for i,light in enumerate(self.lights):
             if light.get('kind') in ('spot','directional') and sum(v*v for v in light.get('direction',[0,1,0]))<1e-8:
                 self.error.setText(f'Light {i+1} needs a nonzero direction.')
                 return
         self.accept()
 
     def result_scene(self):
-        scene=deepcopy(self.scene)
-        three=scene.setdefault('features',{}).setdefault('3d',{})
-        three['lights']=self.lights
-        three['shadows']={'distance':self.distance.value(),'bias':self.bias.value(),'debug':self.debug.currentIndex()}
+        scene = deepcopy(self.scene)
+        if self.light_budget.value() != scene.get('features', {}).get('3d', {}).get('light_budget', 4):
+            scene.setdefault('features', {}).setdefault('3d', {})['light_budget'] = self.light_budget.value()
+        original = scene.get('features', {}).get('3d', {}).get('lights', [])
+        if self.lights != original:
+            scene.setdefault('features', {}).setdefault('3d', {})['lights'] = deepcopy(self.lights)
+        for key, value in self.shadow_values().items():
+            if value != self.initial_shadows[key]:
+                three = scene.setdefault('features', {}).setdefault('3d', {})
+                three.setdefault('shadows', {})[key] = value
         return scene

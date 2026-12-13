@@ -16,10 +16,19 @@ def fingerprint(root=ROOT):
     files += [p for p in (root/'runtime').rglob('*') if p.is_file() and p.suffix in ('.cpp','.hpp','.spv')]
     files += [p for p in (root/'deps/flecs-4.1.6').glob('*') if p.suffix in ('.c','.h')]
     digest=hashlib.sha256()
+    buffer=memoryview(bytearray(256*1024))
     for path in sorted(files):
         digest.update(path.relative_to(root).as_posix().encode()+b'\0')
-        digest.update(path.read_bytes()+b'\0')
+        with path.open('rb') as stream:
+            while count:=stream.readinto(buffer):
+                digest.update(buffer[:count])
+        digest.update(b'\0')
     return digest.hexdigest()
+
+
+def binary_hash(executable):
+    with executable.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def record(directory, expected, node_code=None):
@@ -28,7 +37,7 @@ def record(directory, expected, node_code=None):
         raise RuntimeError('Native sources changed during build; build again before preview')
     exe=directory/('node_view.exe' if os.name=='nt' else 'node_view')
     save_json(directory/'runtime-build.json',{'fingerprint':expected,
-        'binary_sha256':hashlib.sha256(exe.read_bytes()).hexdigest(), 'node_code':node_code})
+        'binary_sha256':binary_hash(exe), 'node_code':node_code})
 
 
 def current(executable, expected=None, node_code=None):
@@ -37,7 +46,7 @@ def current(executable, expected=None, node_code=None):
         data=json.loads((executable.parent/'runtime-build.json').read_text('utf-8'))
         return (data['fingerprint']==(expected or fingerprint()) and
                 (node_code is None or data.get('node_code')==node_code) and
-                data['binary_sha256']==hashlib.sha256(executable.read_bytes()).hexdigest())
+                data['binary_sha256']==binary_hash(executable))
     except (OSError,ValueError,KeyError,TypeError):
         return False
 

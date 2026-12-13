@@ -12,11 +12,11 @@ Mở [Willowmere.nen](Willowmere.nen) để chỉnh cảnh trong NodeEngine 1.7.
 
 ## Thử ánh sáng và tải GPU
 
-Khi đang Play hoặc đang chạy bản Windows, nhấn **Tab** để mở bảng bán trong suốt ở góc trên trái. Trong **Environment**, thử ánh sáng, sương, chu kỳ ngày đêm, gió và sóng ngay khi cảnh đang chạy. Trong **Graphics**, chỉnh HDR, FXAA, phơi sáng, bloom, bóng nắng, phản chiếu, bán kính model chi tiết, tỷ lệ render, giới hạn FPS, VSync và âm thanh. Các thay đổi ở đây áp dụng cho phiên chơi hiện tại. Nhấn **Tab** hoặc **Esc** để đóng bảng.
+Khi đang Play hoặc đang chạy bản Windows, nhấn **Tab** để mở bảng bán trong suốt ở góc trên trái. Trong **Environment**, thử ánh sáng, sương, chu kỳ ngày đêm, gió và sóng ngay khi cảnh đang chạy. Trong **Graphics**, chỉnh HDR, TAA, FXAA, phơi sáng, bloom, bóng nắng, phản chiếu, bán kính model chi tiết, tỷ lệ render, giới hạn FPS, VSync và âm thanh. Các thay đổi ở đây áp dụng cho phiên chơi hiện tại. Nhấn **Tab** hoặc **Esc** để đóng bảng.
 
 Trong **Scene → Atmosphere and render quality…**, chọn **Dawn**, **Day**, **Sunset**, **Night**, **Fantasy**, **Dark fantasy** hoặc **Mystic**. Đổi **Distance fog multiplier** để chỉnh sương. Chọn một trong bốn thời điểm đầu rồi đặt **Day length** thành 60 và bấm Play để xem trọn một ngày trong một phút. Giá trị 0 giữ cố định thời điểm. Thay đổi trong hộp thoại hỗ trợ Undo và lưu cùng scene.
 
-Bán kính **High-detail model radius** quyết định khoảng cách sử dụng model nhiều cành con của thông trên đảo. Cùng hộp thoại có bóng nắng, phản chiếu phẳng, phản chiếu screen-space, HDR, FXAA và giới hạn FPS/VSync cho EXE. Dùng **Edit → Settings → General** để chỉnh riêng FPS lúc điều hướng, FPS khi Play, VSync và tỷ lệ render của editor. Viewport đang dừng chỉ vẽ lại khi có thay đổi.
+Bán kính **High-detail model radius** quyết định khoảng cách sử dụng model nhiều cành con của thông trên đảo. Trong **Graphics**, **LOD hysteresis** mặc định là 0,08 để tránh đổi model liên tục khi đi gần ngưỡng. **Natural Ultra** bật TAA và tự chuyển sang FXAA nếu thiếu shader TAA. **Economy** và **Balanced** dùng FXAA. Dùng **Edit → Settings → General** để chỉnh riêng FPS lúc điều hướng, FPS khi Play, VSync và tỷ lệ render của editor. Viewport đang dừng chỉ vẽ lại khi có thay đổi.
 
 ![Các ảnh chụp từ EXE ở cùng góc máy, lần lượt là bình minh, hoàng hôn, ban đêm và huyền bí](../../docs/images/games/willowmere-lighting.jpg)
 
@@ -46,7 +46,7 @@ Giải nén toàn bộ `Willowmere-Windows-x64.zip` rồi mở `Willowmere.exe`.
 | Tạo một cơn gió làm rung cây và mặt hồ | G |
 | Đóng ứng dụng | Nút đóng cửa sổ |
 
-Camera đi theo hướng nhìn trên mặt phẳng ngang và giữ độ cao mắt so với mặt đất. Vùng đi bộ giới hạn X từ −19 đến 19 và Z từ −26 đến 13. Bờ hồ có thể đi vòng. Graph kiểm tra mặt đất tại bước kế tiếp để chặn hướng đi xuống nước. Graph quét một hình cầu ở tầm chân để chặn thân cây và các tảng đá lớn. Hoa, cỏ và sỏi nhỏ có thể đi qua.
+Camera đi theo hướng nhìn trên mặt phẳng ngang và giữ độ cao mắt so với mặt đất. Vùng đi bộ giới hạn X từ −19 đến 19 và Z từ −26 đến 13. Bờ hồ có thể đi vòng. Graph kiểm tra mặt đất tại bước kế tiếp để chặn hướng đi xuống nước. Graph quét một hình cầu ở tầm chân để phát hiện thân cây và đá lớn. Khi đi chéo vào vật cản, camera trượt dọc bề mặt nếu lần quét thứ hai cho thấy đường trống. Hoa, cỏ và sỏi nhỏ có thể đi qua.
 
 ## Scene và graph
 

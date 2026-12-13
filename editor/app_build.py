@@ -1,6 +1,5 @@
 """Export, sign, verify and install a NodeEngine portable app using the Android SDK."""
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -9,12 +8,13 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from editor.core.android_app import NS, settings
+from editor.core.android_cache import cached_file, digest, inputs, phase, workspace
 from editor.core.app_sources import app_sources
 from editor.core.document import load_project, write_text_if_changed
-from editor.core.portable_layout import export_android, layout_html
+from editor.core.portable_layout import android_files, export_android, layout_html
 from editor.core.projects import compile_project, project_snapshot
 from editor.core.registry import ROOT
 
@@ -58,6 +58,55 @@ def prepare(project, directory):
     return archive,settings(manifest,uid)
 
 
+def stage_apk(project, work):
+    html, manifest, uid = app_html(project)
+    for member, data in android_files(html, manifest['name'], uid, project=manifest, root=project.parent):
+        if member.startswith('app/src/main/'):
+            target = work/member
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    return settings(manifest, uid)
+
+
+def compile_android(src, work, cache, bt, jdk, android):
+    aapt = binary(bt, 'aapt2')
+    java = binary(jdk, 'java')
+    javac = binary(jdk, 'javac')
+    d8 = bt/'lib/d8.jar'
+    with phase('Android toolchain and source fingerprints'):
+        platform = digest(android)
+        compiler = {str(p): digest(p) for p in (Path(java), Path(javac), jdk.parent/'release',
+                    jdk.parent/'lib/modules') if p.is_file()}
+        resources = [digest(aapt), inputs(src/'res')]
+        sources = [compiler, platform, '--release 8 UTF-8', 'deterministic-jar-v1', inputs(src/'java')]
+
+    def compile_classes(archive):
+        classes = work/'classes'
+        classes.mkdir()
+        run(javac, '--release', '8', '-encoding', 'UTF-8', '-classpath', android,
+            '-d', classes, *sorted((src/'java').glob('*.java')))
+        with ZipFile(archive, 'w') as jar:
+            for file in sorted(classes.rglob('*.class')):
+                # D8 keys on the whole JAR. Use ZipInfo's fixed date so identical
+                # bytecode still hits the cache after a new javac invocation.
+                entry = ZipInfo(file.relative_to(classes).as_posix())
+                jar.writestr(entry, file.read_bytes(), compress_type=ZIP_DEFLATED)
+
+    def compile_dex(target):
+        run(java, '-cp', d8, 'com.android.tools.r8.D8', '--lib', android, '--min-api', '26',
+            '--output', work, cache/'classes.jar')
+        shutil.copyfile(work/'classes.dex', target)
+
+    with workspace(cache):
+        cached_file(cache/'res.zip', resources, lambda target:
+                    run(aapt, 'compile', '--dir', src/'res', '-o', target))
+        cached_file(cache/'classes.jar', sources, compile_classes)
+        cached_file(cache/'classes.dex', [digest(cache/'classes.jar'), digest(d8), platform,
+                                         compiler, 'min-api 26'], compile_dex)
+        for name in ('res.zip', 'classes.dex'):
+            shutil.copyfile(cache/name, work/name)
+
+
 def build(project,output,*,release=False,keystore=None,alias=None):
     sdk=sdk_home()
     available=sorted((p for p in (sdk/'build-tools').glob('*') if re.fullmatch(r'\d+\.\d+\.\d+',p.name)),
@@ -96,9 +145,8 @@ def build(project,output,*,release=False,keystore=None,alias=None):
     output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=output.parent,prefix='.node-build-') as tmp:
         work=Path(tmp)
-        archive,cfg=prepare(project,work)
-        with ZipFile(archive) as z:
-            z.extractall(work)
+        with phase('Export app'):
+            cfg=stage_apk(project,work)
         src=work/'app/src/main'
         manifest=ET.parse(src/'AndroidManifest.xml')
         manifest.getroot().set('package',cfg['package'])
@@ -107,25 +155,22 @@ def build(project,output,*,release=False,keystore=None,alias=None):
         xml=work/'manifest.xml'
         manifest.write(xml,encoding='utf-8',xml_declaration=True)
         aapt=binary(bt,'aapt2')
-        run(aapt,'compile','--dir',src/'res','-o',work/'res.zip')
+        # Only unsigned intermediates are shared. Link and sign every freshly exported page.
+        compile_android(src,work,project.parent/'generated/android-portable',bt,jdk,android)
         raw=work/'unsigned.apk'
-        run(aapt,'link','-I',android,'--manifest',xml,'--min-sdk-version','26','--target-sdk-version','35',
-            '--version-code',cfg['versionCode'],'--version-name',cfg['versionName'],'-A',src/'assets','-o',raw,work/'res.zip')
-        classes=work/'classes'
-        classes.mkdir()
-        run(binary(jdk,'javac'),'--release','8','-encoding','UTF-8','-classpath',android,'-d',classes,
-            *sorted((src/'java').glob('*.java')))
-        run(java,'-cp',bt/'lib/d8.jar','com.android.tools.r8.D8','--lib',android,'--min-api','26',
-            '--output',work,*sorted(classes.rglob('*.class')))
+        with phase('Link APK'):
+            run(aapt,'link','-I',android,'--manifest',xml,'--min-sdk-version','26','--target-sdk-version','35',
+                '--version-code',cfg['versionCode'],'--version-name',cfg['versionName'],'-A',src/'assets','-o',raw,work/'res.zip')
         with ZipFile(raw,'a') as z:
             z.write(work/'classes.dex','classes.dex')
         aligned=work/'aligned.apk'
         run(binary(bt,'zipalign'),'-f','4',raw,aligned)
         signed=work/'signed.apk'
         signer=[java,'-jar',bt/'lib/apksigner.jar']
-        run(*signer,'sign','--ks',keystore,'--ks-key-alias',alias,'--ks-pass','env:NODEENGINE_SIGN_PASS',
-            '--v4-signing-enabled','false','--out',signed,aligned,env=env)
-        run(*signer,'verify','--verbose',signed)
+        with phase('Sign and verify APK'):
+            run(*signer,'sign','--ks',keystore,'--ks-key-alias',alias,'--ks-pass','env:NODEENGINE_SIGN_PASS',
+                '--v4-signing-enabled','false','--out',signed,aligned,env=env)
+            run(*signer,'verify','--verbose',signed)
         os.replace(signed,output)
     return cfg
 
@@ -158,11 +203,11 @@ def main():
     cfg=build(project,output,release=args.release,keystore=args.keystore,alias=args.alias)
     if args.device:
         deploy(output,cfg,args.device)
-    print(f"{output}  SHA-256 {hashlib.sha256(output.read_bytes()).hexdigest()}")
+    print(f"{output}  SHA-256 {digest(output)}")
 
 
 if __name__=='__main__':
     try:
         main()
-    except (ValueError,OSError,subprocess.SubprocessError) as error:
+    except (ValueError,OSError,RuntimeError,subprocess.SubprocessError) as error:
         sys.exit(str(error))

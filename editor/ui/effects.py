@@ -1,7 +1,25 @@
 from copy import deepcopy
 from uuid import uuid4
-from PySide6.QtWidgets import (QComboBox,QDialog,QDialogButtonBox,QDoubleSpinBox,QFormLayout,
-    QHBoxLayout,QLabel,QPushButton)
+
+from PySide6.QtCore import QSignalBlocker
+from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QFormLayout, QHBoxLayout, QPushButton, QSpinBox)
+
+
+EMITTER_PRESETS = {
+    'Sparks': dict(radius=.07, opacity=1, rate=85, lifetime=.85, speed=4.5,
+                   gravity=9.8, softness=.08, color=[3, 1.25, .18]),
+    'Embers': dict(radius=.06, opacity=.95, rate=18, lifetime=2.7, speed=1.25,
+                   gravity=-.12, softness=.12, color=[2.4, .36, .04]),
+    'Steam': dict(radius=.38, opacity=.18, rate=32, lifetime=1.8, speed=1.2,
+                  gravity=-.4, softness=.55, color=[.82, .93, 1]),
+    'Smoke': dict(radius=.65, opacity=.24, rate=16, lifetime=4, speed=.52,
+                  gravity=-.18, softness=.8, color=[.16, .17, .2]),
+    'Falling petals': dict(radius=.09, opacity=.9, rate=12, lifetime=4, speed=1.75,
+                           gravity=1.6, softness=.08, color=[1, .34, .52]),
+}
+DEFAULT_COLOR = [1, .48, .12]
+DEFAULT_SEED = 42
 
 
 class EffectsDialog(QDialog):
@@ -12,9 +30,11 @@ class EffectsDialog(QDialog):
         self.setWindowTitle('Scene Effects')
         form=QFormLayout(self)
         self.index=QComboBox()
-        add,remove=QPushButton('Add effect'),QPushButton('Remove')
+        self.add_button = QPushButton('Add effect')
+        self.remove_button = QPushButton('Remove')
         row=QHBoxLayout()
-        for w in (self.index,add,remove):row.addWidget(w)
+        for w in (self.index, self.add_button, self.remove_button):
+            row.addWidget(w)
         form.addRow(row)
         self.kind=QComboBox()
         for k,n in [('emitter','Particle emitter'),('trail','Motion trail'),('decal','Projected decal'),('fog','Fog volume')]:
@@ -23,6 +43,15 @@ class EffectsDialog(QDialog):
         for e in self.scene['entities']: self.anchor.addItem(e.get('name',e['id']),e['id'])
         form.addRow('Effect',self.kind)
         form.addRow('Attached entity',self.anchor)
+        self.preset = QComboBox()
+        self.preset.addItems(['Custom', *EMITTER_PRESETS])
+        self.preset.setToolTip('Choose a starting point, then adjust the particle settings below.')
+        form.addRow('Emitter preset', self.preset)
+        self.seed = QSpinBox()
+        self.seed.setRange(0, 1_000_000)
+        self.seed.setValue(DEFAULT_SEED)
+        self.seed.setToolTip('Reuse a seed to repeat the launch directions, or change it to vary the pattern.')
+        form.addRow('Random seed', self.seed)
         self.fields={}
         for key,title,lo,hi,default in [('radius','Radius / half extent',.01,100,.3),('opacity','Opacity',0,1,.75),
                 ('rate','Particles per second',0,256,24),('lifetime','Lifetime (s)',.05,20,1.5),('speed','Initial speed',0,100,2),
@@ -35,7 +64,7 @@ class EffectsDialog(QDialog):
             self.fields[key]=(field,default)
         self.rgb=[]
         row=QHBoxLayout()
-        for value in (1,.48,.12):
+        for value in DEFAULT_COLOR:
             field=QDoubleSpinBox()
             field.setRange(0,10)
             field.setValue(value)
@@ -51,37 +80,94 @@ class EffectsDialog(QDialog):
         self.index.currentIndexChanged.connect(self.select)
         self.kind.currentIndexChanged.connect(self.relevance)
         self.select(self.index.currentIndex())
-        add.clicked.connect(self.add_effect)
-        remove.clicked.connect(self.remove_effect)
-        add.setEnabled(self.anchor.count()>0)
+        self.add_button.clicked.connect(self.add_effect)
+        self.remove_button.clicked.connect(self.remove_effect)
+        self.preset.currentTextChanged.connect(self.apply_preset)
+        for key, (field, _) in self.fields.items():
+            if key != 'density':
+                field.valueChanged.connect(self.match_preset)
+        for field in self.rgb:
+            field.valueChanged.connect(self.match_preset)
+
+    def apply_preset(self, name):
+        if not self.preset.isEnabled() or name not in EMITTER_PRESETS:
+            return
+        values = EMITTER_PRESETS[name]
+        for key, (field, _) in self.fields.items():
+            if key in values:
+                with QSignalBlocker(field):
+                    field.setValue(values[key])
+        for field, value in zip(self.rgb, values['color']):
+            with QSignalBlocker(field):
+                field.setValue(value)
+        # Applying a preset explicitly replaces even values that rounded to the same number.
+        self.entries[self.current].update(deepcopy(values))
+        self.initial.update(values)
+
+    def match_preset(self):
+        values = {key: field.value() for key, (field, _) in self.fields.items() if key != 'density'}
+        values['color'] = [field.value() for field in self.rgb]
+        name = next((name for name, preset in EMITTER_PRESETS.items() if values == preset), 'Custom')
+        with QSignalBlocker(self.preset):
+            self.preset.setCurrentText(name)
 
     def relevance(self):
-        kind=self.kind.currentData()
+        active = self.current >= 0
+        self.add_button.setEnabled(self.anchor.count() > 0 and len(self.entries) < 32)
+        self.remove_button.setEnabled(active)
+        self.kind.setEnabled(active)
+        self.anchor.setEnabled(active)
+        for field in (self.fields['radius'][0], self.fields['opacity'][0], *self.rgb):
+            field.setEnabled(active)
+        kind = self.kind.currentData() if active else None
+        self.preset.setEnabled(kind == 'emitter')
+        self.seed.setEnabled(kind == 'emitter')
         for k in ('rate','speed','gravity'):self.fields[k][0].setEnabled(kind=='emitter')
         for k in ('lifetime','softness'):self.fields[k][0].setEnabled(kind in ('emitter','trail'))
         self.fields['density'][0].setEnabled(kind=='fog')
 
+    def values(self):
+        values = {key: field.value() for key, (field, _) in self.fields.items()}
+        values.update(kind=self.kind.currentData(), entity=self.anchor.currentData(),
+                      seed=self.seed.value(), color=[field.value() for field in self.rgb])
+        return values
+
     def save_current(self):
         if self.current<0:return
         entry=self.entries[self.current]
-        entry.update({k:f.value() for k,(f,_) in self.fields.items()})
-        entry.update(kind=self.kind.currentData(),entity=self.anchor.currentData(),color=[f.value() for f in self.rgb])
+        # Spin boxes round on display. Keep untouched precision and absent optional keys.
+        values = self.values()
+        for key, value in values.items():
+            if value != self.initial[key]:
+                if key == 'color':
+                    original = entry.get('color', DEFAULT_COLOR)
+                    value = [old if shown == new else new
+                             for old, shown, new in zip(original, self.initial[key], value)]
+                entry[key] = value
+        self.initial = values
         self.index.setItemText(self.current,entry['kind'])
 
     def select(self,index):
         self.save_current()
         self.current=index
-        if index<0:return
+        if index < 0:
+            self.relevance()
+            return
         entry=self.entries[index]
         self.kind.setCurrentIndex(self.kind.findData(entry['kind']))
         self.anchor.setCurrentIndex(self.anchor.findData(entry['entity']))
+        self.seed.setValue(entry.get('seed', DEFAULT_SEED))
         for k,(f,default) in self.fields.items():f.setValue(entry.get(k,default))
-        for f,v in zip(self.rgb,entry.get('color',[1,.48,.12])):f.setValue(v)
+        for f,v in zip(self.rgb,entry.get('color',DEFAULT_COLOR)):f.setValue(v)
+        self.initial = self.values()
+        self.match_preset()
         self.relevance()
 
     def add_effect(self):
-        if len(self.entries)>=32:return
-        self.entries.append({'id':uuid4().hex,'kind':'emitter','entity':self.anchor.currentData()})
+        if not self.add_button.isEnabled():
+            return
+        anchor = self.anchor.currentData() or self.anchor.itemData(0)
+        self.entries.append({'id': uuid4().hex, 'kind': 'emitter', 'entity': anchor})
         self.index.addItem('emitter')
         self.index.setCurrentIndex(len(self.entries)-1)
 
@@ -95,5 +181,6 @@ class EffectsDialog(QDialog):
     def result_scene(self):
         self.save_current()
         scene=deepcopy(self.scene)
-        scene.setdefault('features',{}).setdefault('3d',{})['effects']=self.entries
+        if self.entries or 'effects' in scene.get('features', {}).get('3d', {}):
+            scene.setdefault('features', {}).setdefault('3d', {})['effects'] = deepcopy(self.entries)
         return scene

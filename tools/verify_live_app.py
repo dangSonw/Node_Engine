@@ -1,8 +1,10 @@
 """Exercise the actual LifePlan Designer on an isolated project copy."""
 import argparse
 import json
+import math
 from pathlib import Path
 import shutil
+from statistics import median
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
@@ -14,6 +16,59 @@ from editor.ui.main_window import MainWindow
 from editor.core.document import load_project
 from editor.core.app_sources import app_sources
 from editor.core.portable_layout import layout_html
+
+
+def measure_updates(view, root, js, wait):
+    """Measure from starting each save to observing the new value in WebEngine."""
+    css=root/'src/style.css'
+    function=root/'src/valid-interval.js'
+    startup=root/'src/app.js'
+    original={p:p.read_text('utf8') for p in (css,function,startup)}
+    samples={key:[] for key in ('css','label','function','startup')}
+
+    def measure(key, edit, condition):
+        previous=view.page
+        start=monotonic()
+        edit()
+        try:
+            wait(lambda:not view.applying and not view.candidate and js(condition),key+' update')
+        except AssertionError as error:
+            raise AssertionError((condition,view.notice.text(),view.last_update)) from error
+        elapsed=round(1000*(monotonic()-start),2)
+        assert (previous is view.page)==(key!='startup')
+        assert js("document.querySelector('#entry [name=title]')?.value")=='Unsaved QA'
+        samples[key].append(dict(visibleMs=elapsed,**view.last_update))
+
+    for index in range(1,6):
+        measure('css',lambda:css.write_text(original[css]+f'\n#entry {{outline-offset:{index}px}}','utf8'),
+                f"getComputedStyle(document.querySelector('#entry')).outlineOffset==='{index}px'")
+        measure('label',lambda:view.apply('#brand','text',f'QA {index}'),
+                f"document.getElementById('brand').textContent==='QA {index}.'")
+        measure('function',lambda:function.write_text(f'function(){{return {index}}}','utf8'),
+                f'lifeplanValidInterval()==={index}')
+        measure('startup',lambda:startup.write_text(original[startup]+f'\nwindow.qaReload={index};','utf8'),
+                f'window.qaReload==={index}')
+    # Coalesced writes, atomic replacement and a second changed file in the same batch.
+    for index in range(10,14):
+        css.write_text(original[css]+f'\n#entry {{outline-offset:{index}px}}','utf8')
+    replacement=css.with_suffix('.tmp')
+    replacement.write_text(original[css]+'\n#entry {outline-offset:17px}','utf8')
+    replacement.replace(css)
+    function.write_text(original[function],'utf8')
+    wait(lambda:js("getComputedStyle(document.querySelector('#entry')).outlineOffset==='17px' && "
+                   "lifeplanValidInterval('09:00','10:00')===true"),'atomic and multi-file edit')
+    assert view.sources==app_sources(root,view.window.project,view.layout_id)
+    css.write_text(original[css],'utf8')
+    startup.write_text(original[startup],'utf8')
+    view.apply('#brand','text','LifePlan QA')
+    wait(lambda:view.candidate is None and js("!window.qaReload && document.querySelector('#entry [name=title]')?.value==='Unsaved QA'"),
+         'restore after simultaneous changes')
+    assert view.sources==app_sources(root,view.window.project,view.layout_id)
+    report={}
+    for key,rows in samples.items():
+        times=sorted(row['visibleMs'] for row in rows)
+        report[key]=dict(medianMs=median(times),p95Ms=times[math.ceil(.95*len(times))-1],samples=rows)
+    return report
 
 
 def verify(project,report):
@@ -130,6 +185,7 @@ def verify(project,report):
         startup.write_text(valid+'\nwindow.__qaStartup=3;',encoding='utf8')
         changed_page(previous)
         assert js('window.__qaStartup')==3
+        timings=measure_updates(view,root,js,wait)
         view.apply(title,'placeholder','QA title')
         wait(lambda:js("document.querySelector('#entry [name=title]').placeholder")=='QA title','dynamic placeholder')
         js("document.querySelector('#entry [name=title]').setAttribute('placeholder','From app')")
@@ -166,7 +222,9 @@ def verify(project,report):
         assert f'{selector} {{ margin-bottom: 12px' in html and 'NE_PICK' not in html
         assert 'QA title' in html and 'neSetContentRules' in html
         result=dict(layout=asset['id'],selected=selector,styleApplyMs=latency,watchFunctionMs=logic_latency,
+                    updates=timings,
                     passes=['F5 LifePlan','selection','annotation','CSS edit','undo','redo','function hot reload',
+                            'rapid saves','atomic replacement','simultaneous source edits',
                             'bad function rollback','CSS file watcher','form and orientation','save and export',
                             'Alt-drag and undo','authored text','NodeSCP control tree and input',
                             'NodeSCP saved activity','plugin device action','insert running widget','undo structure',

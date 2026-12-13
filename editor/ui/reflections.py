@@ -13,7 +13,10 @@ class ReflectionDialog(QDialog):
         self.surface.addItem('Disabled','')
         for e in self.scene['entities']:
             if e.get('mesh'): self.surface.addItem(e.get('name',e['id']),e['id'])
-        self.surface.setCurrentIndex(max(0,self.surface.findData(data.get('entity',''))))
+        entity = data.get('entity', '')
+        if self.surface.findData(entity) < 0:
+            self.surface.addItem(f'Missing surface ({entity})', entity)
+        self.surface.setCurrentIndex(self.surface.findData(entity))
         form.addRow('Reflective top face',self.surface)
         self.planar=QCheckBox('Render mirrored scene')
         self.ssr=QCheckBox('Trace screen-space reflections')
@@ -31,16 +34,25 @@ class ReflectionDialog(QDialog):
             box.setValue(data.get(key,default))
             self.fields[key]=box
             form.addRow(label,box)
+        self.initial = self.values()
         buttons=QDialogButtonBox(QDialogButtonBox.Ok|QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
 
+    def values(self):
+        return dict(entity=self.surface.currentData(), ssr=self.ssr.isChecked(),
+                    planar=self.planar.isChecked(), **{k: v.value() for k, v in self.fields.items()})
+
     def result_scene(self):
-        scene=deepcopy(self.scene)
-        three=scene.setdefault('features',{}).setdefault('3d',{})
-        if not self.surface.currentData(): three.pop('reflections',None)
-        else:
-            three['reflections']={k:v.value() for k,v in self.fields.items()}
-            three['reflections'].update(entity=self.surface.currentData(),ssr=self.ssr.isChecked(),planar=self.planar.isChecked())
+        scene = deepcopy(self.scene)
+        values = self.values()
+        if not values['entity']:
+            scene.get('features', {}).get('3d', {}).pop('reflections', None)
+        elif values != self.initial:
+            three = scene.setdefault('features', {}).setdefault('3d', {})
+            settings = three.setdefault('reflections', {})
+            for key, value in values.items():
+                if not self.initial['entity'] or self.initial[key] != value:
+                    settings[key] = value
         return scene

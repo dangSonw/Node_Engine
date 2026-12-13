@@ -81,8 +81,10 @@ def test_live_saved_widgets(app,tmp_path):
         js("""window.list=document.querySelector('[ne-records]');document.querySelector('[ne-pref]').click();
               list.querySelector('[type=text]').value='First';list.querySelector('form').requestSubmit()""")
         wait(lambda:js("list.querySelector('li')?.textContent.includes('First')"))
-        js("list.querySelector('li button').click();list.querySelector('[type=text]').value='Second';list.querySelector('form').requestSubmit()")
+        js("""window.editButton=list.querySelector('li button');editButton.click();
+              list.querySelector('[type=text]').value='Second';list.querySelector('form').requestSubmit()""")
         wait(lambda:js("list.querySelector('li')?.textContent.includes('Second')"))
+        assert js("editButton===list.querySelector('li button')")
         live.refresh(True)
         wait(lambda:live.loaded)
         wait(lambda:js("document.querySelector('[ne-records] li')?.textContent.includes('Second')"))
@@ -94,12 +96,46 @@ def test_live_saved_widgets(app,tmp_path):
               list.querySelector('dialog').dispatchEvent(new Event('close'));
               list.querySelector('[value=Confirm]').click()""")
         wait(lambda:js("list.querySelectorAll('li').length")==0)
-        js("""let file=new File([JSON.stringify({format:'NodeEngine.records',version:1,rows:[{id:'restored',text:'Restored'}]})],
-              'backup.json',{type:'application/json'});let data=new DataTransfer();data.items.add(file);
-              let input=list.querySelector('[type=file]');input.files=data.files;input.dispatchEvent(new Event('change'))""")
+        js("""window.restoreRows=rows=>{
+                const file=new File([JSON.stringify({format:'NodeEngine.records',version:1,rows})],'backup.json',
+                                    {type:'application/json'});
+                const data=new DataTransfer();
+                data.items.add(file);
+                const input=list.querySelector('[type=file]');
+                input.files=data.files;
+                input.dispatchEvent(new Event('change'));
+              };
+              restoreRows([{id:'restored',text:'Restored'},{id:'other',text:'Other'}])""")
         wait(lambda:js("list.querySelector('dialog').open"))
         js("list.querySelector('[value=Confirm]').click()")
         wait(lambda:js("list.querySelector('li')?.textContent.includes('Restored')"))
+        js("""window.originalRow=list.querySelector('li');
+              restoreRows([{id:'other',text:'Other'},{id:'restored',text:'Renamed'}])""")
+        wait(lambda:js("list.querySelector('dialog').open"))
+        js("list.querySelector('[value=Confirm]').click()")
+        wait(lambda:js("list.querySelector('li:last-child')?.textContent.includes('Renamed')"))
+        assert js("originalRow===list.querySelector('li:last-child')")
+        js("originalRow.querySelector('button').click()")
+        assert js("list.querySelector('[type=text]').value")=='Renamed'
+        js("""restoreRows([{id:'other',text:'Replacement'},{id:'restored',text:'New label'},
+                           {id:'added',text:'<b>Literal</b>'}])""")
+        wait(lambda:js("list.querySelector('dialog').open"))
+        js("list.querySelector('[value=Confirm]').click()")
+        wait(lambda:js("list.querySelectorAll('li').length")==3)
+        assert js("""list.querySelector('li').firstChild.data==='Replacement ' &&
+                     originalRow===list.querySelector('li:nth-child(2)') &&
+                     originalRow.firstChild.data==='New label ' &&
+                     list.querySelector('li:last-child').firstChild.data==='<b>Literal</b> '""")
+        js("list.querySelector('li:last-child button').click()")
+        assert js("list.querySelector('[type=text]').value")=='<b>Literal</b>'
+        js("""window.lastButton=list.querySelector('li:last-child button');
+              restoreRows([{id:'other',text:'Replacement'},{id:'added',text:'Changed'}])""")
+        wait(lambda:js("list.querySelector('dialog').open"))
+        js("list.querySelector('[value=Confirm]').click()")
+        wait(lambda:js("list.querySelectorAll('li').length")==2)
+        assert js("lastButton===list.querySelector('li:last-child button') && !originalRow.isConnected")
+        js("lastButton.click()")
+        assert js("list.querySelector('[type=text]').value")=='Changed'
         serial=os.environ.get('NODEENGINE_TEST_APP_EMULATOR')
         if serial:
             import re

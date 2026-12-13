@@ -27,3 +27,16 @@ def pump_gui_events(request):
     yield
     application.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     application.processEvents()
+
+
+def pytest_addoption(parser):
+    parser.addoption('--clean-native', action='store_true', help='Build native fixture in a fresh temporary directory')
+
+
+@pytest.fixture(scope='session')
+def native_session(tmp_path_factory, pytestconfig):
+    # Imported test fixtures have a separate FixtureDef in each collecting module.
+    # The session owner lives here so every module sees the same build directory.
+    from tests.native_session import native_build
+    with native_build(tmp_path_factory, pytestconfig) as run:
+        yield run

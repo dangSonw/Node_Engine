@@ -1,6 +1,9 @@
 """Named scene documents and one immutable project snapshot for Preview/export."""
 from copy import deepcopy
+from functools import cache
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 from .document import load_graph, save_json, empty_graph, default_scene
@@ -10,8 +13,6 @@ from .project_format import load_manifest, validate_manifest, nen_manifest
 
 def save_project_documents(path,project,documents,*,expected=None):
     """Stage every changed document, publish the manifest last, roll back write failures."""
-    import os
-    import tempfile
     path=Path(path).resolve(); root=path.parent
     entries={entry['id']:entry for entry in scene_entries(project)}
     targets={path}
@@ -28,9 +29,49 @@ def save_project_documents(path,project,documents,*,expected=None):
             if target==path or target in changes: raise ValueError('Project document paths must be distinct')
             changes[target]=document[field]
     changes[path]=project
+    _save_json_documents(changes, expected)
+
+
+@cache
+def _windows_replace_file():
+    import ctypes
+    from ctypes import wintypes
+    replace = ctypes.WinDLL('kernel32', use_last_error=True).ReplaceFileW
+    replace.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                        wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID]
+    replace.restype = wintypes.BOOL
+    return replace
+
+
+def _replace_document(staged, target, backup):
+    if backup is None:
+        os.replace(staged, target)
+        return
+
+    # Capture the file actually displaced at publication. A copy made before
+    # replacement misses late writes and a hard link misses editor renames.
+    import ctypes
+    if not _windows_replace_file()(str(target), str(staged), str(backup), 0, None, None):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def _save_json_documents(changes, expected):
+    """Commit an ordered set of project documents, including standalone prefab assets."""
+    import tempfile
+    from .assets import _publish_new, _undo_replacement
+
     payloads={target:(json.dumps(value,indent=2,ensure_ascii=False,sort_keys=True,allow_nan=False)+'\n').encode('utf-8')
               for target,value in changes.items()}
     staged={}; backups={}; committed=[]; recovery=set()
+    originals = {}
+    copied_backups = set()
+    capture_original = os.name == 'nt' and expected is not None
+
+    def check_current(target, wanted):
+        current = target.read_bytes() if target.exists() else None
+        if current != wanted:
+            raise ValueError(f'Project file changed on disk. Reopen before saving: {target}')
+
     def stage(target,payload):
         target.parent.mkdir(parents=True,exist_ok=True)
         fd,name=tempfile.mkstemp(prefix=target.name+'.',suffix='.tmp',dir=target.parent)
@@ -43,24 +84,70 @@ def save_project_documents(path,project,documents,*,expected=None):
         return temporary
     try:
         for target,payload in payloads.items():
-            original=target.read_bytes() if target.exists() else None
-            if expected is not None and target in expected and original!=expected[target]:
-                raise ValueError(f'Project file changed on disk; reopen before saving: {target}')
-            if original==payload: continue
-            staged[target]=stage(target,payload)
-            backups[target]=stage(target,original) if original is not None else None
+            if expected is not None and target in expected:
+                original = expected[target]
+                check_current(target, original)
+            else:
+                original = target.read_bytes() if target.exists() else None
+            if original == payload:
+                continue
+            originals[target] = original
+            staged[target] = stage(target, payload)
+            if original is None:
+                backups[target] = None
+                continue
+            backup = staged[target].with_suffix('.backup.tmp')
+            if not capture_original:
+                try:
+                    os.link(target, backup)
+                except OSError:
+                    backup = stage(target, original)
+                    copied_backups.add(target)
+            backups[target] = backup
         for target,temporary in staged.items():
-            os.replace(temporary,target); committed.append(target)
+            check_current(target, originals[target])
+            backup = backups[target]
+            if backup is None:
+                if os.name == 'nt':
+                    _publish_new(temporary, target)
+                else:
+                    os.replace(temporary, target)
+            else:
+                try:
+                    _replace_document(temporary, target, backup if capture_original else None)
+                except OSError as error:
+                    # ReplaceFileW can move the original to its backup and
+                    # then fail to install the replacement (WinError 1177).
+                    if capture_original and backup.exists():
+                        try:
+                            _publish_new(backup, target)
+                        except OSError:
+                            recovery.add(backup)
+                            raise OSError(f'Project save needs recovery for {target}: {backup}') from error
+                    raise
+            committed.append(target)
+            if backup is not None and backup.read_bytes() != originals[target]:
+                raise ValueError(f'Project file changed on disk. Reopen before saving: {target}')
+        # A later write can race an earlier scene or add a reference to an
+        # untouched document. Validate the full snapshot before retiring assets.
+        for target, wanted in ((expected or {}) | payloads).items():
+            check_current(target, wanted)
     except BaseException as error:
         failures=[]
         for target in reversed(committed):
             backup=backups[target]
+            detached = staged[target].with_suffix('.rollback.tmp')
             try:
-                if backup is None: target.unlink(missing_ok=True)
-                else: os.replace(backup,target)
-            except OSError:
+                if os.name != 'nt' and target in copied_backups:
+                    # POSIX exclusive restore uses a hard link. Preserve the
+                    # original fallback for volumes that cannot create one.
+                    check_current(target, payloads[target])
+                    os.replace(backup, target)
+                else:
+                    _undo_replacement(target, backup, hashlib.sha256(payloads[target]).digest(), detached)
+            except (ValueError, OSError):
                 failures.append(target)
-                if backup is not None: recovery.add(backup)
+                recovery.update(p for p in (backup, detached) if p is not None and os.path.lexists(p))
         if failures:
             raise OSError('Project save rollback needs recovery for '+', '.join(map(str,failures))+
                           '; original backups retained: '+', '.join(map(str,recovery))) from error

@@ -58,11 +58,11 @@ Bộ 34 kiểm thử hồi quy về ánh sáng, nước, vật liệu, phản ch
 ## Giới hạn còn lại
 
 - Cảnh ban đầu có shader riêng cho vân đá, thân cây và khúc xạ đáy hồ. Bản native dùng glTF có pháp tuyến và texture, gợn sóng bề mặt, bầu trời thủ tục và sương theo khoảng cách/độ cao. Mô phỏng tán xạ thể tích và khúc xạ đáy hồ theo độ sâu là hai cải tiến kế tiếp để đưa hình ảnh gần bản đầu hơn.
-- Renderer hỗ trợ bốn nguồn sáng trong một lượt vẽ vật liệu và bóng cascade của một đèn định hướng. FXAA là bộ lọc không gian. Khử nhấp nháy tán lá khi camera chuyển động cần kỹ thuật tích lũy nhiều khung hình như TAA.
-- LOD hiện chọn các mesh tĩnh đã chuẩn bị theo bán kính và kích thước màn hình. Bản này chưa có streaming theo vùng hoặc loại vật bị che hoàn toàn bởi vật khác trong khung nhìn. Tạo LOD tự động và chuyển mức mượt sẽ giúp các cảnh rừng lớn. Mesh có xương vẫn dùng đường xử lý đỉnh riêng và tính lại pháp tuyến theo mặt.
+- Renderer hỗ trợ bốn nguồn sáng trong một lượt vẽ vật liệu và bóng cascade của một đèn định hướng. Natural Ultra dùng TAA để giảm nhấp nháy tán lá. Economy và Balanced dùng FXAA.
+- LOD hiện chọn các mesh tĩnh đã chuẩn bị theo bán kính và kích thước màn hình. Ngưỡng chuyển mức có khoảng trễ mặc định 8%. Cảnh có thể [phân vùng tài nguyên theo ô](../../docs/feature-pipeline.md#world-streaming) bằng cách gán ID từng entity. Tạo LOD tự động và loại vật bị che khuất hoàn toàn vẫn là hướng cải tiến cho cảnh rừng lớn. Mesh có xương vẫn dùng đường xử lý đỉnh riêng và tính lại pháp tuyến theo mặt.
 
 - Vùng đi bộ hiện là hình chữ nhật theo trục X/Z. Nước được chặn theo độ cao sàn tối thiểu. Một bờ có hang, cầu hoặc nhiều tầng sẽ cần vùng đa giác hoặc liên kết điều hướng riêng.
-- Bộ điều khiển dừng bước đi khi gặp vật cản. Trượt dọc tường, bước qua bậc cao và xử lý các vật thể động cần thêm logic chuyển động. Collider của thân cây và đá trong mẫu là khối hộp gần đúng.
+- Bộ điều khiển quét lần hai theo tiếp tuyến để trượt dọc vật cản. Bước qua bậc cao và xử lý các vật thể động cần thêm logic chuyển động. Collider của thân cây và đá trong mẫu là khối hộp gần đúng.
 - Cọ tạo entity riêng để tiện chọn và sửa. Các địa hình rất lớn sẽ cần phân vùng, xem trước mật độ và đo chi phí render với số instance cao hơn. Đường dây collider được lấy mẫu ở mesh nhiều hơn 4.096 tam giác.
 - Gió dùng chung một trường dao động, có biến thiên theo vị trí. Cây có thân và cành nhiều tầng sẽ cần trọng số riêng của nghệ sĩ. Phản chiếu phẳng, phép dò trên màn hình và atlas môi trường đều có giới hạn khi che khuất và ở góc nhìn sát mặt nước.
 - Kết quả kiểm chứng áp dụng cho Windows x64/Vulkan trên máy thử. Số đo FPS ở trên áp dụng cho góc máy và độ phân giải đã nêu. Android và các GPU khác chưa được kiểm tra lại.

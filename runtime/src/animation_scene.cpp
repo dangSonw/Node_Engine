@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include <tuple>
 
 namespace rt {
 namespace {
@@ -46,15 +47,15 @@ void advance_clock(const AnimationAsset& a,size_t index,double& time,double spee
 }
 void emit_notifies(Ctx& c,EntityRef entity,const AnimationPlayer& player,double previous,double next,double length) {
     if(length<=0 || !c.world) return;
-    const auto features=FeatureMetadata(c);
+    const auto& features=FeatureMetadata(c);
     if(!features.contains("3d") || !features.at("3d").is_object()) return;
     const auto& three_d=features.at("3d");
     if(!three_d.contains("animation") || !three_d.at("animation").is_object()) return;
     const auto& animation=three_d.at("animation");
-    const auto notifies=animation.value("notifies",Json::array());
-    if(!notifies.is_array()) return;
+    const auto notifies=animation.find("notifies");
+    if(notifies==animation.end() || !notifies->is_array()) return;
     const bool wrapped=player.loop && ((player.speed>=0 && next<previous) || (player.speed<0 && next>previous));
-    for(const auto& notify:notifies) {
+    for(const auto& notify:*notifies) {
         if(!notify.is_object() || notify.value("clip",player.clip)!=player.clip || !notify.contains("name") || !notify.at("name").is_string() ||
            !notify.contains("time") || !notify.at("time").is_number()) continue;
         const auto time=notify.at("time").get<double>();
@@ -135,9 +136,16 @@ void PruneAnimations(Ctx& c) {
 void AdvanceAnimations(Ctx& c) {
     check(std::isfinite(c.dt) && c.dt>=0,"Invalid animation delta time");
     PruneAnimations(c);
+    // A sample depends only on its immutable asset, clip and resolved time.
+    // Keep a few successful checks for interleaved actors without storing poses.
+    using Sample=std::tuple<const AnimationAsset*,size_t,double>;
+    std::array<Sample,4> validated{};
+    size_t cursor=0;
     for(auto& [id,p]:c.animation.players) {
         if(!p.playing || !IsEntityActive(c,{id}) || c.dt==0 || p.speed==0) continue;
-        auto next=p; const double length=duration(c,p); const double previous=p.time;
+        const auto& model=*c.animation.assets.at(p.mesh);
+        const double length=model.clips().at(p.index).duration;
+        auto next=p; const double previous=p.time;
         const double time=finite(p.time+finite(c.dt*p.speed));
         if(p.loop && length>0) { next.time=std::fmod(time,length); if(next.time<0) next.time+=length; }
         else {
@@ -145,13 +153,18 @@ void AdvanceAnimations(Ctx& c) {
             if(length==0 || (p.speed>0 && time>=length) || (p.speed<0 && time<=0)) next.playing=false;
         }
         if(!next.blend_clip.empty()) {
-            const auto& from=*c.animation.assets.at(next.mesh);
-            advance_clock(from,next.blend_index,next.blend_time,next.blend_speed,next.blend_loop,c.dt);
+            advance_clock(model,next.blend_index,next.blend_time,next.blend_speed,next.blend_loop,c.dt);
             next.blend_elapsed+=c.dt;
             if(next.blend_elapsed>=next.blend_duration) { next.blend_clip.clear(); next.blend_elapsed=next.blend_duration=0; }
         }
         emit_notifies(c,{id},next,previous,next.time,length);
-        validate_pose(c,next); p=std::move(next);
+        const Sample sample{&model,next.index,next.time};
+        if(std::find(validated.begin(),validated.end(),sample)==validated.end()) {
+            (void)model.sample(next.index,next.time);
+            validated[cursor]=sample;
+            cursor=(cursor+1)%validated.size();
+        }
+        p=std::move(next);
         // Delivery happens at the host boundary, after every player has advanced.
         if(!p.playing) QueueAnimationFinished(c,{id},p.clip);
     }

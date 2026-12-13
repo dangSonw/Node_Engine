@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.30)
-project(NodeEngine VERSION 1.7.0 LANGUAGES C CXX)
+project(NodeEngine VERSION 1.8.2 LANGUAGES C CXX)
 option(NODE_ENGINE_SDL "Build the SDL3 GPU application" ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,30 +35,41 @@ else()
 endif()
 include(cmake/UiDependencies.cmake)
 node_engine_ui_dependencies()
+# Give Ninja a per-file edge so only missing or stale runtime files are copied.
+function(node_stage_asset group source relative)
+  set(dest "${CMAKE_CURRENT_BINARY_DIR}/${relative}")
+  add_custom_command(OUTPUT "${dest}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${source}" "${dest}"
+    DEPENDS "${source}" VERBATIM)
+  set(${group}_files ${${group}_files} "${dest}" PARENT_SCOPE)
+endfunction()
+
 include(cmake/PhysicsDependencies.cmake)
 node_engine_physics_dependencies()
 include(cmake/AnimationDependencies.cmake)
 node_engine_animation_dependencies()
-add_custom_target(node_ui_assets
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/fonts"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/deps/RmlUi-6.3/Samples/assets/RobotoMono-Regular.ttf" "${CMAKE_CURRENT_BINARY_DIR}/fonts/RobotoMono-Regular.ttf"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/licenses"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/deps/SDL3-source-3.4.18/SDL3-3.4.18/LICENSE.txt" "${CMAKE_CURRENT_BINARY_DIR}/licenses/SDL3.txt"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/deps/RmlUi-6.3/Samples/assets/LICENSE.txt" "${CMAKE_CURRENT_BINARY_DIR}/licenses/RobotoMono.txt"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/deps/RmlUi-6.3/LICENSE.txt" "${CMAKE_CURRENT_BINARY_DIR}/licenses/RmlUi.txt"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/deps/freetype-2.15.0/docs/FTL.TXT" "${CMAKE_CURRENT_BINARY_DIR}/licenses/FreeType.txt")
-add_custom_target(node_audio_assets)
 include(cmake/ThirdPartyNotices.cmake)
+node_stage_asset(ui "${CMAKE_CURRENT_SOURCE_DIR}/deps/RmlUi-6.3/Samples/assets/RobotoMono-Regular.ttf" "fonts/RobotoMono-Regular.ttf")
+node_engine_notice("deps/SDL3-source-3.4.18/SDL3-3.4.18/LICENSE.txt" "SDL3.txt")
+node_engine_notice("deps/RmlUi-6.3/Samples/assets/LICENSE.txt" "RobotoMono.txt")
+node_engine_notice("deps/RmlUi-6.3/LICENSE.txt" "RmlUi.txt")
+node_engine_notice("deps/freetype-2.15.0/docs/FTL.TXT" "FreeType.txt")
+node_engine_notice("runtime/third_party/picosha2/LICENSE" "PicoSHA2.txt")
 if(WIN32)
-  add_custom_command(TARGET node_audio_assets POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SDL3::SDL3-shared>" "${CMAKE_CURRENT_BINARY_DIR}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SDL3_mixer::SDL3_mixer-shared>" "${CMAKE_CURRENT_BINARY_DIR}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:SDL3_image::SDL3_image-shared>" "${CMAKE_CURRENT_BINARY_DIR}")
+  foreach(lib SDL3 SDL3_mixer SDL3_image)
+    node_stage_asset(audio "$<TARGET_FILE:${lib}::${lib}-shared>" "${lib}.dll")
+  endforeach()
 endif()
+add_custom_target(node_ui_assets DEPENDS ${ui_files})
+add_custom_target(node_audio_assets DEPENDS ${audio_files})
 if(NODE_ENGINE_SDL)
   set(FASTGLTF_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
   add_library(node_display STATIC runtime/src/display.cpp runtime/src/shadow_map.cpp runtime/src/reflections.cpp runtime/src/vk_ray_query.cpp runtime/src/scene_effects.cpp runtime/src/scene_placement.cpp runtime/src/frame_capture.cpp runtime/src/assets.cpp)
-  target_sources(node_display PRIVATE runtime/src/gpu_timer.cpp)
+  target_sources(node_display PRIVATE runtime/src/gpu_timer.cpp runtime/src/temporal_aa.cpp runtime/src/rigid_skinning.cpp)
+  target_sources(node_display PRIVATE runtime/src/lan_game.cpp)
+  if(WIN32)
+    target_link_libraries(node_display PRIVATE ws2_32)
+  endif()
   target_include_directories(node_display PRIVATE deps/SDL3-source-3.4.18/SDL3-3.4.18/src/video/khronos)
   target_link_libraries(node_display PUBLIC node_runtime node_ui_renderer SDL3::SDL3 SDL3_image::SDL3_image-shared fastgltf::fastgltf)
   add_executable(node_view runtime/src/app.cpp)
@@ -66,6 +77,20 @@ if(NODE_ENGINE_SDL)
   if(ANDROID)
     add_library(node_android_game SHARED runtime/src/app.cpp)
     target_link_libraries(node_android_game PRIVATE node_display)
+    foreach(lib node_android_game SDL3-shared SDL3_image-shared SDL3_mixer-shared)
+      # NDK r27 defaults to 4 KiB ELF segments even in a 16 KiB aligned APK.
+      target_link_options(${lib} PRIVATE "LINKER:-z,max-page-size=16384" "LINKER:-z,common-page-size=16384")
+      # Android supports packed relocations from API 23. RELR requires API 28.
+      if(ANDROID_PLATFORM_LEVEL GREATER_EQUAL 23 OR CMAKE_SYSTEM_VERSION GREATER_EQUAL 23)
+        target_link_options(${lib} PRIVATE "LINKER:--pack-dyn-relocs=android")
+      endif()
+    endforeach()
+    # SDL loads the game entry point dynamically. Keep C++ implementation
+    # symbols from the engine and its static dependencies local to this DSO.
+    set(game_exports "${CMAKE_CURRENT_SOURCE_DIR}/cmake/android-game.map.txt")
+    target_link_options(node_android_game PRIVATE
+      "LINKER:--version-script=${game_exports}" "LINKER:--no-undefined-version")
+    set_property(TARGET node_android_game APPEND PROPERTY LINK_DEPENDS "${game_exports}")
     if(NODE_ANDROID_NODE_CODE)
       target_sources(node_android_game PRIVATE "${NODE_ANDROID_NODE_CODE}")
       target_compile_definitions(node_android_game PRIVATE NODE_ENGINE_NODE_CODE=1)
@@ -95,9 +120,13 @@ if(NODE_ENGINE_SDL)
   endif()
   # Both executables share this output directory. One prerequisite owns staging
   # so parallel link steps cannot write the same shader/DLL files concurrently.
-  add_custom_target(node_view_assets
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders" "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+  set(shader_dir "${CMAKE_CURRENT_SOURCE_DIR}/runtime/shaders")
+  file(GLOB_RECURSE shaders CONFIGURE_DEPENDS RELATIVE "${shader_dir}" "${shader_dir}/*")
+  foreach(shader IN LISTS shaders)
+    node_stage_asset(view "${shader_dir}/${shader}" "shaders/${shader}")
+  endforeach()
   include(cmake/SceneGizmo.cmake)
+  add_custom_target(node_view_assets DEPENDS ${view_files})
   foreach(target node_view node_game_view)
     if(TARGET ${target})
       set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_CURRENT_BINARY_DIR}>")
@@ -110,9 +139,6 @@ if(NODE_ENGINE_SDL)
 endif()
 add_library(node_runtime STATIC runtime/src/values.cpp runtime/src/interpreter.cpp runtime/src/events.cpp runtime/src/scene.cpp runtime/src/prefab_edits.cpp runtime/src/input.cpp runtime/src/materials.cpp runtime/src/sprites.cpp runtime/src/audio.cpp runtime/src/ui.cpp runtime/src/persistence.cpp runtime/src/checkpoint.cpp runtime/src/checkpoint_identity.cpp runtime/src/physics_scene.cpp runtime/generated/adapters.generated.cpp)
 include(cmake/CheckpointIdentity.cmake)
-add_custom_command(TARGET node_audio_assets POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/licenses"
-  COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/runtime/third_party/picosha2/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/licenses/PicoSHA2.txt")
 set_source_files_properties(runtime/src/scene.cpp PROPERTIES COMPILE_DEFINITIONS "FLECS_CPP;FLECS_CPP_NO_ENUM_REFLECTION")
 target_link_libraries(node_runtime PUBLIC flecs node_ui_session SDL3::SDL3 SDL3_mixer::SDL3_mixer-shared)
 target_include_directories(node_runtime PUBLIC runtime/include deps/include deps/glm-1.0.1)

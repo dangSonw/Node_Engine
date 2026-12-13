@@ -69,7 +69,7 @@ void Reflections::resize(Uint32 w,Uint32 h,Uint32 divisor) {
     pyramid[0]=target(gpu,halfw,halfh,SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
     pyramid[1]=target(gpu,(halfw+1)/2,(halfh+1)/2,SDL_GPU_TEXTUREFORMAT_R32_FLOAT);
 }
-SDL_GPUTexture* Reflections::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* color,
+SDL_GPUTexture* Reflections::render(Display& d,AnimationUploads& uploads,SDL_GPUCommandBuffer* cmd,SDL_GPUTexture* color,
         const Json& settings,const Json& env,const Atmosphere& air,const WaterUniforms& water,const std::vector<RenderEntity>& entities,glm::mat4 view,glm::mat4 projection,double time) {
     auto id=settings.value("entity",std::string{});
     auto surface=std::find_if(entities.begin(),entities.end(),[&](const auto& e){return e.id==id;});
@@ -92,12 +92,10 @@ SDL_GPUTexture* Reflections::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPU
     if(!reuse) p=begin(cmd,planar,mirror_depth);
     if(!reuse && enabled) {
         SDL_BindGPUGraphicsPipeline(p,mirror);
-        for(const auto& e:entities) {
-            if(e.id==id) continue;
-            const auto& m=*d.meshes.at(e.mesh);
-            if(m.outside_view(vp*reflection*e.matrix,m.wind_padding(e.wind.x))) continue;
-            auto* deform=m.animation?d.deformations.at({e.id,e.mesh}).get():nullptr;
-            SDL_GPUBufferBinding vb{deform?deform->vertex:m.vertex,0},ib{m.index,0};
+        const auto& visible=d.prepare_draws(uploads,entities,vp*reflection,DrawPass::Mirror,id);
+        for(const auto& [e,m,deform]:visible) {
+            SDL_GPUBufferBinding vb=deform?deform->binding():SDL_GPUBufferBinding{m.vertex,0};
+            SDL_GPUBufferBinding ib{m.index,0};
             SDL_BindGPUVertexBuffers(p,0,&vb,1); SDL_BindGPUIndexBuffer(p,&ib,SDL_GPU_INDEXELEMENTSIZE_32BIT);
             struct {glm::mat4 vp,model; glm::vec4 wind;} transforms{vp*reflection,e.matrix,{e.wind,0,0}};
             SDL_PushGPUVertexUniformData(cmd,0,&transforms,sizeof(transforms));
@@ -106,7 +104,7 @@ SDL_GPUTexture* Reflections::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPU
                 if((e.material && e.material->alpha_mode=="blend") || (!e.material && mat.alpha_mode==2)) continue;
                 glm::vec4 values[]={plane,e.material?glm::vec4(e.material->color,float(e.material->opacity)):mat.base_color};
                 SDL_PushGPUFragmentUniformData(cmd,0,values,sizeof(values));
-                SDL_GPUTextureSamplerBinding b{m.textures[mat.image],m.samplers[part.material]};
+                SDL_GPUTextureSamplerBinding b{m.textures[mat.image].get(),m.samplers[part.material]};
                 SDL_BindGPUFragmentSamplers(p,0,&b,1);
                 uint64_t calls=0;
                 d.mirror_triangles+=part.submit(p,vp*reflection*e.matrix,m.wind_padding(e.wind.x),1,calls);
@@ -132,20 +130,26 @@ SDL_GPUTexture* Reflections::render(Display& d,SDL_GPUCommandBuffer* cmd,SDL_GPU
     p=begin(cmd,history[output]);
     SDL_BindGPUGraphicsPipeline(p,resolve);
     const auto probe=d.meshes.find("@environment:"+env.value("atlas",std::string{}));
-    auto probeTex=probe==d.meshes.end()?planar:probe->second->textures[0];
+    auto probeTex=probe==d.meshes.end()?planar:probe->second->textures[0].get();
     auto probeSampler=probe==d.meshes.end()?linear:probe->second->samplers[0];
     SDL_GPUTextureSamplerBinding inputs[]={{color,linear},{d.depth,nearest},{pyramid[0],nearest},{pyramid[1],nearest},
         {planar,linear},{history[1-output],linear},{probeTex,probeSampler}};
     SDL_BindGPUFragmentSamplers(p,0,inputs,7);
-    struct Params {glm::mat4 inv,vp,old,local; glm::vec4 eye,plane,bounds,options,environment; Atmosphere air;};
+    struct Params {
+        glm::mat4 inv,vp,old,local;
+        glm::vec4 eye,plane,bounds,options,environment;
+        Atmosphere air;
+        glm::vec4 waterPeriod;
+    };
+    static_assert(sizeof(Params)==416 && sizeof(water.cells)==4096);
     Params data{glm::inverse(vp),vp,previous,glm::inverse(surface->matrix),glm::inverse(view)[3],plane,
         {mesh.minimum.x,mesh.minimum.z,mesh.maximum.x,mesh.maximum.z},
         {settings.value("strength",.85f),settings.value("ssr",true)?1.f:0.f,
          valid && last_id==id && glm::length(last_plane-plane)<.01f?settings.value("temporal",.75f):0.f,
          settings.value("thickness",.08f)},
         {probe==d.meshes.end()?0.f:env.value("intensity",1.f)*env.value("scale",1.f),
-         probe==d.meshes.end()?0.f:probe->second->texels[0].y*7.f,settings.value("water_fresnel",false) && water.parameters.y>0?1.f:0.f,0},air};
-    SDL_PushGPUFragmentUniformData(cmd,1,&water,water.parameters.x>0?sizeof(water):sizeof(glm::vec4));
+         probe==d.meshes.end()?0.f:probe->second->texels[0].y*7.f,settings.value("water_fresnel",false) && water.parameters.y>0?1.f:0.f,0},air,water.parameters};
+    SDL_PushGPUFragmentUniformData(cmd,1,water.cells.data(),water.parameters.x>0?sizeof(water.cells):sizeof(glm::vec4));
     SDL_PushGPUFragmentUniformData(cmd,0,&data,sizeof(data)); SDL_DrawGPUPrimitives(p,3,1,0,0); SDL_EndGPURenderPass(p);
     valid=true; previous=vp; last_plane=plane; last_id=id; output=1-output; return history[1-output];
 }

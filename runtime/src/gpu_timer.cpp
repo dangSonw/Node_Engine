@@ -17,6 +17,7 @@ struct GpuTimer::Impl {
     unsigned bits=0;
     double period=0;
     unsigned frames=0;
+    bool animation=false;
     explicit Impl(SDL_GPUDevice* gpu):gpu(gpu) {
         const auto props=SDL_GetGPUDeviceProperties(gpu);
         bits=static_cast<unsigned>(SDL_GetNumberProperty(props,"node.vulkan.timestamp_bits",0));
@@ -34,7 +35,7 @@ struct GpuTimer::Impl {
         if(!create || !reset || !timestamp || !results || !destroy) return;
         VkQueryPoolCreateInfo info{};
         info.sType=VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
-        info.queryType=VK_QUERY_TYPE_TIMESTAMP; info.queryCount=4;
+        info.queryType=VK_QUERY_TYPE_TIMESTAMP; info.queryCount=6;
         if(create(device,&info,nullptr,&pool)!=VK_SUCCESS) pool=VK_NULL_HANDLE;
     }
     ~Impl() {
@@ -51,12 +52,13 @@ void GpuTimer::collect() {
     auto& i=*impl;
     if(i.fence) {
         if(!SDL_QueryGPUFence(i.gpu,i.fence)) return;
-        uint64_t values[4]{};
-        if(i.results(i.device,i.pool,0,4,sizeof(values),values,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)==VK_SUCCESS) {
+        uint64_t values[6]{};
+        if(i.results(i.device,i.pool,0,i.animation?6:4,sizeof(values),values,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)==VK_SUCCESS) {
             std::array<double,3> ms;
             const uint64_t mask=i.bits==64?UINT64_MAX:(uint64_t(1)<<i.bits)-1;
             for(unsigned j=0;j<3;++j) ms[j]=double((values[j+1]-values[j])&mask)*i.period/1000000.;
             result=ms;
+            animation_ms=i.animation ? double((values[5]-values[4])&mask)*i.period/1000000. : 0.;
         }
         SDL_ReleaseGPUFence(i.gpu,i.fence); i.fence=nullptr;
     }
@@ -65,10 +67,20 @@ bool GpuTimer::begin(SDL_GPUCommandBuffer* command) {
     auto& i=*impl;
     collect();
     if(!i.pool || i.fence || i.frames++%8!=0) return false;
+    i.animation=false;
     const auto native=i.command(command);
     i.reset(native,i.pool,0,4);
     i.timestamp(native,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,i.pool,0);
     return true;
+}
+void GpuTimer::begin_animation(SDL_GPUCommandBuffer* command) {
+    // The upload buffer is submitted first. Its two independent queries are
+    // ready when the graphics fence for this sample signals.
+    auto& i=*impl;
+    i.animation=true;
+    const auto native=i.command(command);
+    i.reset(native,i.pool,4,2);
+    i.timestamp(native,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,i.pool,4);
 }
 void GpuTimer::mark(SDL_GPUCommandBuffer* command,unsigned index) {
     impl->timestamp(impl->command(command),VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,impl->pool,index);

@@ -564,7 +564,7 @@ inline bool IsAIState(Ctx& c, EntityRef entity, std::string state) {
 }
 inline Array<Vec2> UpdateWorldStreaming(Ctx& c, Vec2 center) {
     center=finite(center);
-    const auto features=FeatureMetadata(c);
+    const auto& features=FeatureMetadata(c);
     if(!features.contains("gameplay") || !features.at("gameplay").is_object() ||
        !features.at("gameplay").contains("world_streaming")) {
         c.streamed_chunks.clear();
@@ -576,9 +576,10 @@ inline Array<Vec2> UpdateWorldStreaming(Ctx& c, Vec2 center) {
     if(!radius_json.is_number_integer()) throw std::runtime_error("World streaming radius must be an integer");
     const auto radius=radius_json.get<std::int64_t>();
     if(radius<0 || radius>64) throw std::runtime_error("World streaming radius must be between 0 and 64");
-    const auto chunks=config.value("chunks",Json::array());
+    const Json empty=Json::array();
+    const auto& chunks=config.contains("chunks") ? config.at("chunks") : empty;
     if(!chunks.is_array() || chunks.size()>65536) throw std::runtime_error("World streaming chunks must be an array");
-    const auto cx=std::llround(center.x), cy=std::llround(center.y);
+    const auto cx=std::round(center.x), cy=std::round(center.y);
     if(std::abs(center.x-double(cx))>1e-9 || std::abs(center.y-double(cy))>1e-9)
         throw std::runtime_error("World streaming center must be an integer cell");
     Array<Vec2> loaded;
@@ -587,7 +588,7 @@ inline Array<Vec2> UpdateWorldStreaming(Ctx& c, Vec2 center) {
         if(!chunk.is_array() || chunk.size()!=2 || !chunk.at(0).is_number_integer() || !chunk.at(1).is_number_integer())
             throw std::runtime_error("Invalid world streaming chunk");
         const auto x=chunk.at(0).get<std::int64_t>(), y=chunk.at(1).get<std::int64_t>();
-        if(std::abs(x-cx)>radius || std::abs(y-cy)>radius || !seen.insert({x,y}).second) continue;
+        if(std::abs(double(x)-cx)>radius || std::abs(double(y)-cy)>radius || !seen.insert({x,y}).second) continue;
         loaded.push_back(Vec2{double(x),double(y)});
     }
     std::sort(loaded.begin(),loaded.end(),[](const Vec2& left,const Vec2& right){
@@ -784,7 +785,12 @@ inline void LoadScene(Ctx& c, const Json& scene,const Json& identity_checkpoint=
         }
     }
     c.streamed_chunks.clear();
-    if(scene.contains("streamed_chunks")) c.streamed_chunks=FromJson<Array<Vec2>>(scene.at("streamed_chunks"));
+    if(scene.contains("streamed_chunks")) {
+        c.streamed_chunks=FromJson<Array<Vec2>>(scene.at("streamed_chunks"));
+        std::sort(c.streamed_chunks.begin(),c.streamed_chunks.end(),[](Vec2 a,Vec2 b) {
+            return std::tie(a.x,a.y)<std::tie(b.x,b.y);
+        });
+    } else if(StreamsMeshes(c)) UpdateWorldStreaming(c,{0,0});
     c.health.clear(); c.shields.clear();
     const auto loaded_features=FeatureMetadata(c);
     const auto gameplay=loaded_features.value("gameplay",Json::object());
@@ -886,7 +892,7 @@ inline Json Snapshot(const Ctx& c) {
         scene["inventories"]=std::move(inventories);
     }
     if(!c.ai_states.empty()) scene["ai_states"]=c.ai_states;
-    if(!c.streamed_chunks.empty()) scene["streamed_chunks"]=ToJson(c.streamed_chunks);
+    if(StreamsMeshes(c) || !c.streamed_chunks.empty()) scene["streamed_chunks"]=ToJson(c.streamed_chunks);
     if(!c.health.empty()) scene["health"]=c.health;
     if(!c.shields.empty()) scene["shields"]=c.shields;
     if(!c.quests.empty()) {

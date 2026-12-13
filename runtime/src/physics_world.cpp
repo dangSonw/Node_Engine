@@ -18,6 +18,7 @@
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 #include "physics_world.hpp"
+#include "surface_weather.hpp"
 #include "physics_checkpoint_codec.hpp"
 #include <array>
 #include <set>
@@ -159,6 +160,10 @@ struct PhysicsWorld::Impl final : JPH::ContactListener {
     std::map<BodyPair,PhysicsContact> touching;
     std::set<BodyPair> dormant;
     std::vector<PhysicsContact> events;
+    double exposed_friction=1;
+    SurfaceLevels surface_levels{};
+    bool wet_impacts=false;
+    JPH::Vec3 to_sky{0,72,0};
     std::map<std::string,Character> characters;
     explicit Impl(Vec3 gravity) {
         world.Init(MaxBodies,0,16384,16384,layers,broad_filter,layer_filter);
@@ -266,15 +271,41 @@ struct PhysicsWorld::Impl final : JPH::ContactListener {
         return ignored.contains(Ordered(names.at(a.GetID().GetIndexAndSequenceNumber()),names.at(b.GetID().GetIndexAndSequenceNumber())))
             ?JPH::ValidateResult::RejectAllContactsForThisBodyPair:JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
     }
-    void contact(const JPH::Body& a,const JPH::Body& b,const JPH::ContactManifold& manifold) {
+    void contact(const JPH::Body& a,const JPH::Body& b,const JPH::ContactManifold& manifold,JPH::ContactSettings& settings,bool added) {
         auto first=names.at(a.GetID().GetIndexAndSequenceNumber()), second=names.at(b.GetID().GetIndexAndSequenceNumber());
         Vec3 normal=Vector(manifold.mWorldSpaceNormal);
         if(first>second) { std::swap(first,second); normal=-normal; }
         Vec3 point=manifold.mRelativeContactPointsOn1.empty()?Vector(manifold.mBaseOffset):Vector(manifold.GetWorldSpaceContactPointOn1(0));
-        touching[{a.GetID().GetIndexAndSequenceNumber(),b.GetID().GetIndexAndSequenceNumber()}]={first,second,"",point,normal,a.IsSensor()||b.IsSensor()};
+        const BodyPair pair{a.GetID().GetIndexAndSequenceNumber(),b.GetID().GetIndexAndSequenceNumber()};
+        PhysicsContact impact{first,second,"",point,normal,a.IsSensor()||b.IsSensor()};
+        if(added && !impact.sensor) {
+            // Sample before the solver removes the relative speed, including rotation.
+            const auto location=Position(point);
+            impact.closing_speed=(a.GetPointVelocity(location)-b.GetPointVelocity(location)).Dot(manifold.mWorldSpaceNormal);
+        }
+        const bool friction=exposed_friction!=1 && std::abs(normal.y)>.5;
+        if(!impact.sensor && (friction || (wet_impacts && impact.closing_speed>0))) {
+            // A sliding body can cross a zone boundary without leaving the floor.
+            const double coverage=surface_levels.at(point.x,point.z);
+            struct CoverFilter final : JPH::BodyFilter {
+                JPH::BodyID first,second;
+                bool ShouldCollide(const JPH::BodyID& id) const override { return id!=first && id!=second; }
+                bool ShouldCollideLocked(const JPH::Body& body) const override { return !body.IsSensor(); }
+            } cover;
+            cover.first=a.GetID();
+            cover.second=b.GetID();
+            // Jolt already holds the body locks in both contact callbacks.
+            JPH::RayCastResult hit;
+            const JPH::RRayCast ray(Position(point),to_sky);
+            if(coverage>0 && !world.GetNarrowPhaseQueryNoLock().CastRay(ray,hit,{},{},cover)) {
+                if(friction) settings.mCombinedFriction*=float(1.+(exposed_friction-1.)*coverage);
+                impact.wet=wet_impacts;
+            }
+        }
+        touching.insert_or_assign(pair,std::move(impact));
     }
-    void OnContactAdded(const JPH::Body& a,const JPH::Body& b,const JPH::ContactManifold& m,JPH::ContactSettings&) override { contact(a,b,m); }
-    void OnContactPersisted(const JPH::Body& a,const JPH::Body& b,const JPH::ContactManifold& m,JPH::ContactSettings&) override { contact(a,b,m); }
+    void OnContactAdded(const JPH::Body& a,const JPH::Body& b,const JPH::ContactManifold& m,JPH::ContactSettings& s) override { contact(a,b,m,s,true); }
+    void OnContactPersisted(const JPH::Body& a,const JPH::Body& b,const JPH::ContactManifold& m,JPH::ContactSettings& s) override { contact(a,b,m,s,false); }
     void OnContactRemoved(const JPH::SubShapeIDPair& pair) override {
         touching.erase({pair.GetBody1ID().GetIndexAndSequenceNumber(),pair.GetBody2ID().GetIndexAndSequenceNumber()});
     }
@@ -352,6 +383,10 @@ void PhysicsWorld::validate(const PhysicsBody& p) {
     if(p.shape=="compound" && p.motion!="static") for(const auto& part:p.parts) if(part.shape=="mesh") throw std::runtime_error("Compound bodies containing mesh parts must be static");
 }
 PhysicsBody PhysicsWorld::settings(const std::string& id) const { return impl->get(id).settings; }
+std::array<double,2> PhysicsWorld::surface(const std::string& id) const {
+    const auto& body=impl->get(id).settings;
+    return {body.friction,body.restitution};
+}
 void PhysicsWorld::shape(const std::string& id,Vec3 half_extents,double radius,double half_height) {
     if(has_character(id)) throw std::runtime_error("Resize a character through character_resize");
     auto p=settings(id); p.half_extents=half_extents; p.radius=radius; p.half_height=half_height; validate(p);
@@ -585,8 +620,14 @@ bool PhysicsWorld::reshape_character(const std::string& id,const PhysicsBody& ge
     mass(id,next.mass); impl->refresh_character(id); return true;
 }
 void PhysicsWorld::gravity(Vec3 value) { impl->world.SetGravity(Vector(Range(value,1e5,"gravity"))); }
-void PhysicsWorld::step(double seconds) {
+void PhysicsWorld::step(double seconds,double exposed_friction,Vec3 to_sky,bool wet_impacts,const SurfaceLevels* levels) {
     Range(seconds,1e-6,.1,"step duration");
+    impl->exposed_friction=Range(exposed_friction,0,2,"exposed friction");
+    impl->surface_levels.count=0;
+    impl->surface_levels.background=levels ? levels->background : 1.;
+    if(levels && levels->count) impl->surface_levels=*levels;
+    impl->wet_impacts=wet_impacts;
+    impl->to_sky=Vector(Range(to_sky,1e5,"direction to sky"));
     impl->advance_characters(seconds);
     auto before=impl->touching;
     for(auto pair:impl->dormant) impl->touching.erase(pair);

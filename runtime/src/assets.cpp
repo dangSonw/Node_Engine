@@ -4,11 +4,66 @@
 #include <fastgltf/tools.hpp>
 #include <fastgltf/glm_element_traits.hpp>
 #include <cstring>
+#include <condition_variable>
 #include <fstream>
+#include <future>
 #include <limits>
+#include <mutex>
 #include <span>
+#include <thread>
+#if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
+#include <tmmintrin.h>
+#endif
 
 namespace rt {
+#if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
+__attribute__((target("ssse3")))
+static uint32_t expand_rgb_blocks(const uint8_t* src,uint8_t* dst,uint32_t width) {
+    const auto pack=_mm_setr_epi8(0,1,2,-1,3,4,5,-1,6,7,8,-1,9,10,11,-1);
+    const auto alpha=_mm_set1_epi32(-16777216);
+    uint32_t x=0;
+    // A 16-byte read needs at least six RGB pixels left in this row.
+    for(;x+6<=width;x+=4) {
+        const auto rgb=_mm_loadu_si128(reinterpret_cast<const __m128i*>(src+3*x));
+        const auto rgba=_mm_or_si128(_mm_shuffle_epi8(rgb,pack),alpha);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst+4*x),rgba);
+    }
+    return x;
+}
+#endif
+
+void ImageData::copy_to(void* destination) const {
+    const size_t row_bytes=size_t(width)*4;
+    if(!surface) {
+        std::memset(destination,255,bytes());
+    } else if(surface->format==SDL_PIXELFORMAT_RGB24) {
+        // Expand opaque pixels directly in the transfer buffer. The decoder
+        // can pad rows, and the last pixel has only three readable bytes.
+        const auto* pixels=static_cast<const uint8_t*>(surface->pixels);
+        auto* output=static_cast<uint8_t*>(destination);
+        for(uint32_t y=0;y<height;++y) {
+            const auto* src=pixels+size_t(y)*surface->pitch;
+            auto* dst=output+y*row_bytes;
+            uint32_t x=0;
+#if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
+            if(__builtin_cpu_supports("ssse3")) x=expand_rgb_blocks(src,dst,width);
+#endif
+            for(;x<width;++x) {
+                dst[x*4]=src[x*3];
+                dst[x*4+1]=src[x*3+1];
+                dst[x*4+2]=src[x*3+2];
+                dst[x*4+3]=255;
+            }
+        }
+    } else if(size_t(surface->pitch)==row_bytes) {
+        std::memcpy(destination,surface->pixels,bytes());
+    } else {
+        auto* output=static_cast<uint8_t*>(destination);
+        const auto* pixels=static_cast<const uint8_t*>(surface->pixels);
+        for(uint32_t y=0;y<height;++y)
+            std::memcpy(output+y*row_bytes,pixels+size_t(y)*surface->pitch,row_bytes);
+    }
+}
 namespace {
 constexpr size_t image_limit=64*1024*1024, decoded_limit=256*1024*1024, index_limit=3000000;
 void check(bool okay,const char* message) { if(!okay) throw std::runtime_error(message); }
@@ -54,7 +109,8 @@ void geometry_buffers(const fastgltf::Asset& asset) {
         }
     }
 }
-void check_image_dimensions(std::span<const std::byte> bytes) {
+size_t check_image_dimensions(std::span<const std::byte> bytes) {
+    check(!bytes.empty() && bytes.size()<=image_limit,"Encoded texture exceeds 64 MiB or is empty");
     auto u8=[&](size_t i){return std::to_integer<uint32_t>(bytes[i]);};
     auto u16=[&](size_t i){return (u8(i)<<8)|u8(i+1);};
     auto u32=[&](size_t i){return (u16(i)<<16)|u16(i+2);};
@@ -83,10 +139,9 @@ void check_image_dimensions(std::span<const std::byte> bytes) {
     } else throw std::runtime_error("Base-color textures must be PNG or JPEG");
     check(width && height && width<=8192 && height<=8192 && uint64_t(width)*height*4<=image_limit,
           "Texture header exceeds 8192 per axis or 64 MiB, or is invalid");
+    return size_t(width)*height*4;
 }
-ImageData decode_pixels(std::span<const std::byte> bytes) {
-    check(!bytes.empty() && bytes.size()<=image_limit,"Encoded texture exceeds 64 MiB or is empty");
-    check_image_dimensions(bytes); // Reject decompression bombs before the decoder allocates pixels.
+ImageData decode_pixels(std::span<const std::byte> bytes,size_t expected) {
     auto* io=SDL_IOFromConstMem(bytes.data(),bytes.size());
     if(!io) throw std::runtime_error(SDL_GetError());
     if(!IMG_isPNG(io) && !IMG_isJPG(io)) {
@@ -96,18 +151,19 @@ ImageData decode_pixels(std::span<const std::byte> bytes) {
     if(!loaded) throw std::runtime_error("Cannot decode texture: "+std::string(SDL_GetError()));
     check(loaded->w>0 && loaded->h>0 && loaded->w<=8192 && loaded->h<=8192 &&
           uint64_t(loaded->w)*loaded->h*4<=image_limit,"Decoded texture exceeds 8192 per axis or 64 MiB");
-    std::unique_ptr<SDL_Surface,decltype(&SDL_DestroySurface)> rgba(
-        SDL_ConvertSurface(loaded.get(),SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
-    if(!rgba) throw std::runtime_error(SDL_GetError());
-    ImageData image; image.width=rgba->w; image.height=rgba->h;
-    image.rgba.resize(size_t(image.width)*image.height*4);
-    for(uint32_t y=0;y<image.height;++y)
-        std::memcpy(image.rgba.data()+size_t(y)*image.width*4,
-                    static_cast<uint8_t*>(rgba->pixels)+size_t(y)*rgba->pitch,image.width*4);
+    check(size_t(loaded->w)*loaded->h*4==expected,"Decoded texture size differs from its header");
+    const bool direct=loaded->format==SDL_PIXELFORMAT_RGBA32 || loaded->format==SDL_PIXELFORMAT_RGB24;
+    if(!direct || SDL_SurfaceHasColorKey(loaded.get()) ||
+       SDL_GetSurfaceColorspace(loaded.get())!=SDL_COLORSPACE_SRGB || SDL_MUSTLOCK(loaded.get())) {
+        loaded.reset(SDL_ConvertSurface(loaded.get(),SDL_PIXELFORMAT_RGBA32));
+        if(!loaded) throw std::runtime_error(SDL_GetError());
+    }
+    ImageData image; image.width=loaded->w; image.height=loaded->h;
+    image.surface=std::move(loaded);
     return image;
 }
-ImageData decode_image(const fastgltf::Asset& asset,size_t index,const std::filesystem::path& root) {
-    std::vector<std::byte> external;
+std::span<const std::byte> image_source(const fastgltf::Asset& asset,size_t index,
+                                       const std::filesystem::path& root,std::vector<std::byte>& external) {
     std::span<const std::byte> bytes;
     std::visit([&](const auto& source) {
         using T=std::decay_t<decltype(source)>;
@@ -135,8 +191,21 @@ ImageData decode_image(const fastgltf::Asset& asset,size_t index,const std::file
             bytes={source.bytes.data(),source.bytes.size()};
         } else throw std::runtime_error("Unsupported texture data source");
     },asset.images.at(index).data);
-    return decode_pixels(bytes);
+    return bytes;
 }
+
+// The decoder borrows a span from the model. Wait even if geometry validation
+// or another image fails before the results can be collected.
+struct ImageJob {
+    size_t slot;
+    std::future<ImageData> result;
+    std::shared_ptr<ModelImage> shared;
+    void finish(MeshData& mesh) {
+        mesh.images[slot]=result.get();
+        if(shared) shared->remember(mesh.images[slot]);
+    }
+    ~ImageJob() { if(result.valid()) result.wait(); }
+};
 
 SDL_GPUSamplerAddressMode wrap(fastgltf::Wrap value) {
     switch(value) {
@@ -197,18 +266,23 @@ MaterialData material_data(const fastgltf::Asset& asset,const fastgltf::Material
     return result;
 }
 }
-MeshData LoadSprite(const std::filesystem::path& root,const Json& asset) {
+static ImageData scene_image(const std::filesystem::path& file,SceneImages& images) {
+    if(auto existing=images.find(file);existing!=images.end()) return existing->second;
+    const auto length=std::filesystem::file_size(file);
+    check(length && length<=image_limit,"Encoded texture exceeds 64 MiB or is empty");
+    std::vector<std::byte> bytes(length);
+    std::ifstream input(file,std::ios::binary);
+    check(bool(input.read(reinterpret_cast<char*>(bytes.data()),length)),"Cannot read texture");
+    return images.emplace(file,decode_pixels(bytes,check_image_dimensions(bytes))).first->second;
+}
+MeshData LoadSprite(const std::filesystem::path& root,const Json& asset,SceneImages& images) {
     ReadSpriteAssets(Json::array({asset}));
     const auto folder=std::filesystem::canonical(root/"assets");
     check(folder==std::filesystem::canonical(root)/"assets","Sprite assets directory must stay inside the project");
     const auto file=std::filesystem::canonical(root/std::filesystem::u8path(asset.at("texture").get<std::string>()));
     const auto local=file.lexically_relative(folder);
     check(!local.empty() && *local.begin()!=".." && !local.is_absolute(),"Sprite texture escapes assets directory");
-    const auto length=std::filesystem::file_size(file);
-    check(length && length<=image_limit,"Encoded texture exceeds 64 MiB or is empty");
-    std::vector<std::byte> bytes(length); std::ifstream input(file,std::ios::binary);
-    check(bool(input.read(reinterpret_cast<char*>(bytes.data()),length)),"Cannot read sprite texture");
-    auto image=decode_pixels(bytes);
+    auto image=scene_image(file,images);
     const uint32_t columns=asset.at("columns"),rows=asset.at("rows");
     check(image.width%columns==0 && image.height%rows==0,"Sprite grid must divide texture dimensions exactly");
     const float width=asset.at("width"),height=asset.at("height"),px=asset.at("pivot")[0],py=asset.at("pivot")[1];
@@ -228,14 +302,15 @@ MeshData LoadSprite(const std::filesystem::path& root,const Json& asset) {
     mesh.parts.push_back({0,6,0,glm::vec3((left+right)/2,(bottom+top)/2,0)});
     return mesh;
 }
-MeshData LoadTilemap(const std::filesystem::path& root,const Json& tilemap,const Json& sprite_asset) {
-    const auto base=LoadSprite(root,sprite_asset);
+MeshData LoadTilemap(const MeshData& atlas,const Json& tilemap,const Json& sprite_asset) {
+    MeshData mesh;
+    mesh.images=atlas.images;
+    mesh.materials=atlas.materials;
     const int width=tilemap.at("width"), height=tilemap.at("height");
     const auto& tiles=tilemap.at("tiles");
     check(tiles.is_array() && tiles.size()==static_cast<std::size_t>(width*height),"Invalid tilemap tiles");
     const int columns=sprite_asset.at("columns"), rows=sprite_asset.at("rows");
     const float tile_width=tilemap.at("tile_width"), tile_height=tilemap.at("tile_height");
-    MeshData mesh=base; mesh.vertices.clear(); mesh.indices.clear(); mesh.parts.clear();
     bool any=false; float minimum_x=std::numeric_limits<float>::max(), minimum_y=std::numeric_limits<float>::max();
     float maximum_x=std::numeric_limits<float>::lowest(), maximum_y=std::numeric_limits<float>::lowest();
     for(int y=0;y<height;++y) for(int x=0;x<width;++x) {
@@ -257,18 +332,14 @@ MeshData LoadTilemap(const std::filesystem::path& root,const Json& tilemap,const
     mesh.parts.push_back({0,static_cast<uint32_t>(mesh.indices.size()),0,glm::vec3((minimum_x+maximum_x)*.5f,(minimum_y+maximum_y)*.5f,0)});
     return mesh;
 }
-MeshData LoadRuntimeTexture(const std::filesystem::path& root,const std::string& relative,const std::string& filter) {
+MeshData LoadRuntimeTexture(const std::filesystem::path& root,const std::string& relative,SceneImages& images) {
     check(!relative.empty() && relative.find('\\')==std::string::npos,"Runtime texture path must use forward slashes");
     const auto project=std::filesystem::canonical(root);
     const auto file=std::filesystem::canonical(root/std::filesystem::u8path(relative));
     const auto local=file.lexically_relative(project);
     check(!local.empty() && !local.is_absolute() && *local.begin()!="..","Runtime texture escapes the project");
-    const auto length=std::filesystem::file_size(file);
-    check(length && length<=image_limit,"Runtime texture exceeds 64 MiB or is empty");
-    std::vector<std::byte> bytes(length); std::ifstream input(file,std::ios::binary);
-    check(bool(input.read(reinterpret_cast<char*>(bytes.data()),length)),"Cannot read runtime texture");
     MeshData mesh;
-    mesh.images.push_back(decode_pixels(bytes));
+    mesh.images.push_back(scene_image(file,images));
     // Runtime-only textures are uploaded through the same GPU resource path as
     // sprites.  A tiny hidden quad keeps the resource valid for SDL_GPU while
     // no scene entity references this key until a future texture binding does.
@@ -276,17 +347,126 @@ MeshData LoadRuntimeTexture(const std::filesystem::path& root,const std::string&
                    {.001f,.001f,0,1,1,1,1,1,0},{-.001f,.001f,0,1,1,1,1,0,0}};
     mesh.indices={0,1,2,0,2,3}; mesh.minimum={-.001,-.001,0}; mesh.maximum={.001,.001,0};
     MaterialData material; material.unlit=true; material.alpha_mode=2;
-    material.sampler.min_filter=material.sampler.mag_filter=filter=="nearest" ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR;
+    material.sampler.min_filter=material.sampler.mag_filter=SDL_GPU_FILTER_LINEAR;
     material.sampler.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
     material.sampler.address_mode_u=material.sampler.address_mode_v=material.sampler.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     mesh.materials.push_back(material); mesh.parts.push_back({0,6,0,{0,0,0}});
     return mesh;
 }
-MeshData LoadGltf(const std::filesystem::path& path) {
+// Share two lazy workers between foreground loads and cell prefetch. There is
+// no queue: a busy decoder never delays a foreground request for another asset.
+class ImageDecoders {
+    struct Worker {
+        std::mutex mutex;
+        std::condition_variable wake;
+        std::packaged_task<ImageData()> task;
+        std::thread thread;
+        bool stopping=false;
+
+        void run() {
+            std::unique_lock lock(mutex);
+            for(;;) {
+                wake.wait(lock,[&]{ return task.valid() || stopping; });
+                if(!task.valid()) break;
+                // Keep this slot busy until the decoder releases its input.
+                task();
+                task={};
+            }
+            SDL_CleanupTLS();
+        }
+        ~Worker() {
+            if(!thread.joinable()) return;
+            {
+                std::lock_guard lock(mutex);
+                stopping=true;
+            }
+            wake.notify_one();
+            thread.join();
+        }
+    };
+    std::array<Worker,2> workers;
+public:
+    bool start(ImageJob& job,size_t slot,std::span<const std::byte> bytes,size_t decoded) {
+        if(bytes.size()<32*1024 || decoded>8*1024*1024) return false;
+        for(auto& worker:workers) {
+            std::unique_lock lock(worker.mutex,std::try_to_lock);
+            if(!lock || worker.task.valid()) continue;
+            if(!worker.thread.joinable()) {
+                try {
+                    worker.thread=std::thread(&Worker::run,&worker);
+                } catch(const std::system_error&) {
+                    return false;
+                }
+            }
+            std::packaged_task<ImageData()> task([bytes,decoded]{ return decode_pixels(bytes,decoded); });
+            job.slot=slot;
+            job.result=task.get_future();
+            worker.task=std::move(task);
+            worker.wake.notify_one();
+            return true;
+        }
+        return false;
+    }
+};
+
+std::shared_ptr<ImageDecoders> CreateImageDecoders() {
+    if(std::thread::hardware_concurrency()<4) return {};
+    return std::make_shared<ImageDecoders>();
+}
+
+static fastgltf::Expected<fastgltf::Asset> read_model(const std::filesystem::path& path) try {
+    // Read the GLB binary chunk straight into the parser's destination.
+    // Check the stream after parsing as fastgltf 0.9.1 does not report short reads.
+    fastgltf::GltfFileStream data(path);
+    if(!data.isOpen()) throw std::runtime_error("Cannot read glTF: "+path.string());
     fastgltf::Parser parser(fastgltf::Extensions::KHR_materials_unlit | fastgltf::Extensions::KHR_texture_transform);
-    auto data=fastgltf::GltfDataBuffer::FromPath(path);
-    if(data.error()!=fastgltf::Error::None) throw std::runtime_error("Cannot read glTF: "+path.string());
-    auto result=parser.loadGltf(data.get(),path.parent_path(),fastgltf::Options::LoadExternalBuffers | fastgltf::Options::GenerateMeshIndices);
+    auto result=parser.loadGltf(data,path.parent_path(),fastgltf::Options::LoadExternalBuffers | fastgltf::Options::GenerateMeshIndices);
+    if(data.bytesRead()>data.totalSize()) throw std::runtime_error("Cannot read glTF: "+path.string());
+    return result;
+} catch(const std::filesystem::filesystem_error&) {
+    throw std::runtime_error("Cannot read glTF: "+path.string());
+}
+ImageData ModelImage::decode() const {
+    return decode_pixels(std::as_bytes(std::span(encoded)),size_t(width)*height*4);
+}
+
+std::shared_ptr<ModelImage> ModelImages::slot(std::string_view encoded) {
+    // Match exact PNG/JPEG contents, including for image views in different
+    // GLBs. Bound the temporary cost on scenes with mostly unique images.
+    constexpr size_t limit=4*1024*1024;
+    if(encoded.size()>limit) return nullptr;
+    auto pos=images.lower_bound(encoded);
+    if(pos!=images.end() && pos->first==encoded) return pos->second;
+    if(images.size()>=4096 || key_bytes+encoded.size()>limit) return nullptr;
+    auto source=std::make_shared<ModelImage>(encoded);
+    images.emplace_hint(pos,source->encoded,source);
+    key_bytes+=encoded.size();
+    return source;
+}
+
+// A glTF image can supply both sRGB color and linear normal data. They
+// share decoded pixels but require different GPU texture formats.
+static void separate_normal_views(MeshData& mesh) {
+    std::map<size_t,size_t> views;
+    for(const auto& material:mesh.materials) {
+        if(material.normal_image!=std::numeric_limits<size_t>::max())
+            views.emplace(material.normal_image,material.normal_image);
+    }
+    if(views.empty()) return;
+    for(const auto& material:mesh.materials) {
+        auto view=views.find(material.image);
+        if(view!=views.end() && view->second==material.image) {
+            view->second=mesh.images.size();
+            mesh.images.push_back(mesh.images[material.image]);
+        }
+    }
+    for(auto& material:mesh.materials) {
+        if(auto view=views.find(material.normal_image);view!=views.end()) material.normal_image=view->second;
+    }
+}
+
+MeshData LoadGltf(const std::filesystem::path& path,ImageDecoders* decoders,ModelImages* shared) {
+    auto result=read_model(path);
     if(result.error()!=fastgltf::Error::None)
         throw std::runtime_error("Invalid glTF: "+std::string(fastgltf::getErrorMessage(result.error())));
     auto& asset=result.get();
@@ -302,6 +482,43 @@ MeshData LoadGltf(const std::filesystem::path& path) {
     mesh.maximum=Vec3(std::numeric_limits<double>::lowest());
     std::map<size_t,size_t> materials,images;
     size_t decoded_bytes=4;
+    std::array<ImageJob,2> jobs;
+    size_t scheduled=0;
+    const auto load_image=[&](size_t index) {
+        const auto [it,inserted]=images.try_emplace(index,mesh.images.size());
+        if(!inserted) return it->second;
+        std::vector<std::byte> external;
+        const auto bytes=image_source(asset,index,path.parent_path(),external);
+        const auto decoded=check_image_dimensions(bytes);
+        decoded_bytes+=decoded;
+        check(decoded_bytes<=decoded_limit,"Model decoded texture budget exceeds 256 MiB");
+        const std::string_view encoded{reinterpret_cast<const char*>(bytes.data()),bytes.size()};
+        auto cached=shared ? shared->slot(encoded) : nullptr;
+        if(cached) {
+            // A previous source in this model may still be decoding the same bytes.
+            for(auto& job:jobs) if(job.shared==cached && job.result.valid()) job.finish(mesh);
+            if(cached->width) {
+                // A full scene still owns its pixels. A streamed mesh can
+                // release them after upload while preserving the GPU key.
+                auto& image=mesh.images.emplace_back();
+                image.width=cached->width;
+                image.height=cached->height;
+                image.surface=cached->surface.lock();
+                if(!image.surface) image.previous=cached;
+                return it->second;
+            }
+        }
+        // External files use a local buffer and must finish before it goes away.
+        if(external.empty() && decoders && scheduled<jobs.size() && decoders->start(jobs[scheduled],it->second,bytes,decoded)) {
+            jobs[scheduled].shared=cached;
+            ++scheduled;
+            mesh.images.emplace_back();
+        } else {
+            mesh.images.push_back(decode_pixels(bytes,decoded));
+            if(cached) cached->remember(mesh.images.back());
+        }
+        return it->second;
+    };
     fastgltf::iterateSceneNodes(asset,asset.defaultScene.value_or(0),fastgltf::math::fmat4x4(),
         [&](fastgltf::Node& node, fastgltf::math::fmat4x4 transform) {
         if(!node.meshIndex) return;
@@ -316,26 +533,12 @@ MeshData LoadGltf(const std::filesystem::path& path) {
                 if(material && material->pbrData.baseColorTexture) {
                     const auto& texture=asset.textures.at(material->pbrData.baseColorTexture->textureIndex);
                     check(texture.imageIndex.has_value(),"Base-color texture has no supported PNG/JPEG source");
-                    const auto image=*texture.imageIndex;
-                    if(!images.contains(image)) {
-                        auto decoded=decode_image(asset,image,path.parent_path());
-                        decoded_bytes+=decoded.rgba.size();
-                        check(decoded_bytes<=decoded_limit,"Model decoded texture budget exceeds 256 MiB");
-                        images[image]=mesh.images.size(); mesh.images.push_back(std::move(decoded));
-                    }
-                    value.image=images.at(image);
+                    value.image=load_image(*texture.imageIndex);
                 }
                 if(material && material->normalTexture) {
                     const auto& texture=asset.textures.at(material->normalTexture->textureIndex);
                     check(texture.imageIndex.has_value(),"Normal texture has no supported PNG/JPEG source");
-                    const auto image=*texture.imageIndex;
-                    if(!images.contains(image)) {
-                        auto decoded=decode_image(asset,image,path.parent_path());
-                        decoded_bytes+=decoded.rgba.size();
-                        check(decoded_bytes<=decoded_limit,"Model decoded texture budget exceeds 256 MiB");
-                        images[image]=mesh.images.size(); mesh.images.push_back(std::move(decoded));
-                    }
-                    value.normal_image=images.at(image);
+                    value.normal_image=load_image(*texture.imageIndex);
                 }
                 materials[key]=mesh.materials.size(); mesh.materials.push_back(value);
             }
@@ -354,6 +557,7 @@ MeshData LoadGltf(const std::filesystem::path& path) {
             std::vector<Vertex> vertices;
             std::vector<DeformVertex> deformation;
             vertices.reserve(accessor.count);
+            if(mesh.animation) deformation.reserve(accessor.count);
             Vec3 minimum(std::numeric_limits<double>::max()),maximum(std::numeric_limits<double>::lowest());
             fastgltf::iterateAccessor<fastgltf::math::fvec3>(asset,accessor,[&](fastgltf::math::fvec3 p) {
                 auto world=transform*fastgltf::math::fvec4(p[0],p[1],p[2],1.0f);
@@ -460,8 +664,15 @@ MeshData LoadGltf(const std::filesystem::path& path) {
                         v.shade=.35f+.65f*std::max(0.f,glm::dot(n,light));
                     });
                     const auto offset=uint32_t(mesh.vertices.size());
-                    mesh.vertices.insert(mesh.vertices.end(),vertices.begin(),vertices.end());
-                    for(auto index:local_indices) mesh.indices.push_back(offset+index);
+                    if(mesh.vertices.empty()) {
+                        // Most static assets have one primitive. Its validated arrays
+                        // are already in the final layout, including zero-based indices.
+                        mesh.vertices=std::move(vertices);
+                        mesh.indices=std::move(local_indices);
+                    } else {
+                        mesh.vertices.insert(mesh.vertices.end(),vertices.begin(),vertices.end());
+                        for(auto index:local_indices) mesh.indices.push_back(offset+index);
+                    }
                     indexed=true;
                 }
             }
@@ -486,6 +697,8 @@ MeshData LoadGltf(const std::filesystem::path& path) {
         }
     });
     check(!mesh.vertices.empty() && !mesh.indices.empty(),"Model has no valid triangles");
+    for(auto& job:jobs) if(job.result.valid()) job.finish(mesh);
+    separate_normal_views(mesh);
     return mesh;
 }
 }

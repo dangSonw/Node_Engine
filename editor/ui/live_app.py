@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+from time import monotonic
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (QComboBox, QFormLayout, QHBoxLayout, QLabel, QLin
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineScript
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
-from editor.core.app_sources import app_sources
+from editor.core.app_sources import PreviewSources, app_sources
 from editor.core.app_widgets import WIDGETS, widget_fragment
 from editor.core.document import write_text_if_changed
 from editor.core.live_design import (CONTENT, PROPERTIES, SELECTOR, authored_node, content_change, content_delta,
@@ -80,6 +81,9 @@ class LiveApp(QDialog):
         self.loaded=False
         self.page_error=False
         self.sources=None
+        self.source_cache=PreviewSources()
+        self.scheduled_at=None
+        self.last_update={}
         self.markup=''
         self.selection={}
         self.notes=[]
@@ -166,7 +170,7 @@ class LiveApp(QDialog):
         self.watch=QFileSystemWatcher(self)
         self.timer=QTimer(self)
         self.timer.setSingleShot(True)
-        self.timer.setInterval(160)
+        self.timer.setInterval(45)
         self.timer.timeout.connect(self.refresh)
         self.watch.fileChanged.connect(self.schedule)
         self.watch.directoryChanged.connect(self.schedule)
@@ -182,7 +186,10 @@ class LiveApp(QDialog):
         self.web.setMinimumWidth(width)
         self.web.setMaximumWidth(width or 16777215)
 
-    def schedule(self,*_):
+    def schedule(self,path=None):
+        if path:
+            self.source_cache.invalidate(path)
+        self.scheduled_at=monotonic()
         self.timer.start()
 
     def on_load(self,ok):
@@ -215,12 +222,16 @@ class LiveApp(QDialog):
             self.close()
             return
         try:
-            sources=app_sources(self.project_path.parent,self.window.project,self.layout_id)
-            markup=asset['rml']
-            self.set_watch(sources.paths)
-            if self.candidate is not None:
+            if self.candidate is not None or (self.applying and not force):
                 self.refresh_pending=True
                 return
+            debounce=(monotonic()-self.scheduled_at)*1000 if self.scheduled_at else 0
+            self.scheduled_at=None
+            if force:
+                self.source_cache=PreviewSources()
+            sources=app_sources(self.project_path.parent,self.window.project,self.layout_id,cache=self.source_cache)
+            markup=asset['rml']
+            self.set_watch(sources.paths)
             if force:
                 html=layout_html(markup,self.window.project['name'],self.project_path.parent,sources=sources)
                 write_text_if_changed(self.file,html)
@@ -233,11 +244,10 @@ class LiveApp(QDialog):
                 self.generation+=1
                 self.web.setUrl(QUrl.fromLocalFile(str(self.file)))
                 return
-            if self.applying:
-                self.refresh_pending=True
-                return
             if not self.loaded or (markup==self.markup and self.sources==sources):
                 return
+            self.last_update=dict(debounceMs=round(debounce,2),
+                                  filesRead=[p.name for p in self.source_cache.reads],mode='patch')
             if (sources.scripts!=self.sources.scripts or set(sources.functions)!=set(self.sources.functions)
                     or sources.icons!=self.sources.icons or sources.language!=self.sources.language):
                 self.swap_page(markup,sources)
@@ -249,11 +259,16 @@ class LiveApp(QDialog):
             # Define all replacement functions before publishing any of them.
             functions=',\n'.join(f'{json.dumps(k)}:({v}\n)' for k,v in sources.functions.items()
                         if v!=self.sources.functions[k])
-            rules=content_rules(ET.fromstring(markup))
-            old_rules=content_rules(ET.fromstring(self.markup))
             overrides=''
-            if rules!=old_rules:
-                overrides=(ASSETS/'app-content.js').read_text('utf8')+'\nneSetContentRules('+json.dumps(rules)+');'
+            if markup!=self.markup:
+                rules=content_rules(ET.fromstring(markup))
+                if rules!=content_rules(ET.fromstring(self.markup)):
+                    overrides=(ASSETS/'app-content.js').read_text('utf8')+'\nneSetContentRules('+json.dumps(rules)+');'
+                design=design_css(markup)
+                if design!=design_css(self.markup):
+                    overrides+='document.getElementById("ne-design").textContent='+json.dumps(design)+';'
+            if sources.styles!=self.sources.styles:
+                overrides+='document.getElementById("ne-project-css").textContent='+json.dumps(sources.styles)+';'
             script=(
                 '(()=>{const updated={'+functions+'}; const edits='+json.dumps(edits)+';'
                 'for(const [id,p,old] of edits){const el=document.getElementById(id);if(!el)return false;'
@@ -263,9 +278,7 @@ class LiveApp(QDialog):
                 'if(p==="text"){if(el.firstChild?.nodeType===3){if(v===null)el.firstChild.remove();else el.firstChild.data=v;}'
                 'else if(v!==null)el.prepend(document.createTextNode(v));}'
                 'else if(v===null)el.removeAttribute(p);else el.setAttribute(p,v);}'
-                'Object.assign(globalThis,updated);'
-                'document.getElementById("ne-project-css").textContent='+json.dumps(sources.styles)+';'
-                'document.getElementById("ne-design").textContent='+json.dumps(design_css(markup))+';'+overrides+'return true;})()')
+                'Object.assign(globalThis,updated);'+overrides+'return true;})()')
             self.generation+=1
             self.applying=True
             version=self.generation
@@ -295,6 +308,7 @@ class LiveApp(QDialog):
             self.notice.setText(str(e))
 
     def swap_page(self,markup,sources):
+        self.last_update['mode']='swap'
         html=layout_html(markup,self.window.project['name'],self.project_path.parent,sources=sources)
         write_text_if_changed(self.file,html)
         self.ticket=uuid4().hex

@@ -1,6 +1,7 @@
 #include "runtime.hpp"
 #include <SDL3/SDL.h>
 #include <atomic>
+#include <charconv>
 #include <fstream>
 #include <system_error>
 #ifdef _WIN32
@@ -99,6 +100,28 @@ public:
     StorageLock(const StorageLock&) = delete;
     StorageLock& operator=(const StorageLock&) = delete;
 };
+
+// Called only with the game directory locked. Interrupted writers can leave
+// a partial file, so match the exact temporary naming convention without
+// parsing its contents. A read-only save directory can still be opened.
+void RemoveInterruptedWrites(const fs::path& directory) {
+    std::error_code error;
+    for(fs::directory_iterator it(directory,error),end; !error && it!=end; it.increment(error)) {
+        const auto encoded=it->path().filename().u8string();
+        if(!encoded.starts_with(u8".write-") || !encoded.ends_with(u8".tmp")) continue;
+        const std::string name(encoded.begin(),encoded.end());
+        const char* first=name.data()+7;
+        const char* last=name.data()+name.size()-4;
+        std::uint32_t pid;
+        std::uint64_t number;
+        auto process=std::from_chars(first,last,pid);
+        if(process.ec!=std::errc{} || *first=='0' || process.ptr==last || *process.ptr!='-') continue;
+        auto sequence=std::from_chars(process.ptr+1,last,number);
+        if(sequence.ec!=std::errc{} || process.ptr[1]=='0' || sequence.ptr!=last) continue;
+        std::error_code ignored;
+        if(fs::is_regular_file(it->symlink_status(ignored))) fs::remove(it->path(),ignored);
+    }
+}
 template<class T, class F> T Operation(Ctx& c, T failure, F&& body) {
     c.saves.ok=false; c.saves.error.clear();
     try {
@@ -131,11 +154,35 @@ std::int64_t Header(const Ctx& c, const std::string& slot, const Json& data) {
     Require(version>0, "Invalid save version");
     return version;
 }
+void ValidateVariables(const Json& variables) {
+    Require(variables.is_object(), "Expected a saved variable table");
+    CollectionSize(variables.size());
+    for(const auto& [name,value]:variables.items()) {
+        VariableName(name);
+        Require(value.is_object() && value.size()==2, "Invalid saved variable");
+        (void)ValueFromJson(value.at("type").get<std::string>(),value.at("value"));
+    }
+}
+std::int64_t ProgressVersion(const Json& data) {
+    if(!data.contains("progress")) return 0;
+    const auto schema=FromJson<std::int64_t>(data.at("progress").at("schema"));
+    Require(schema>0, "Progress schema must be positive");
+    return schema;
+}
 void Validate(const Ctx& c, const std::string& slot, const Json& data) {
     const auto version=Header(c,slot,data);
-    Require(version==1 || version==2, "Unsupported save version; migration is required");
-    Require(data.size()==(version==1 ? 6 : 7) && data.at("variables").is_object() && data.at("json").is_object(), "Invalid save document");
-    if(version==1) Require(data.dump().size()<=16*1024*1024,"Version 1 save exceeds 16 MiB");
+    Require(version<=3, "Unsupported save version; migration is required");
+    const bool has_checkpoint=data.contains("checkpoint");
+    Require(data.contains("progress")==(version==3) &&
+            (version==3 || has_checkpoint==(version==2)) &&
+            data.size()==6u+has_checkpoint+(version==3) && data.at("json").is_object(), "Invalid save document");
+    if(version==3) {
+        const auto& progress=data.at("progress");
+        Require(progress.is_object() && progress.size()==2 && !progress.at("variables").empty(), "Invalid progress record");
+        (void)ProgressVersion(data);
+        ValidateVariables(progress.at("variables"));
+    }
+    if(!has_checkpoint) Require(data.dump().size()<=16*1024*1024,"Progress slot exceeds 16 MiB");
     else {
         const auto& checkpoint=data.at("checkpoint");
         const bool legacy=checkpoint.is_object()&&checkpoint.value("version",Json())==1;
@@ -160,12 +207,8 @@ void Validate(const Ctx& c, const std::string& slot, const Json& data) {
             checkpoint.dump().size()<=64*1024*1024,
             "Invalid game checkpoint envelope");
     }
-    CollectionSize(data.at("variables").size()); CollectionSize(data.at("json").size());
-    for(const auto& [name,value]:data.at("variables").items()) {
-        VariableName(name);
-        Require(value.is_object() && value.size()==2, "Invalid saved variable");
-        (void)ValueFromJson(value.at("type").get<std::string>(),value.at("value"));
-    }
+    ValidateVariables(data.at("variables"));
+    CollectionSize(data.at("json").size());
     for(const auto& [key,value]:data.at("json").items()) { VariableName(key); StringSize(value.dump().size()); }
 }
 Json Read(Ctx& c, const std::string& slot, bool missing_ok=false, bool header_only=false) {
@@ -182,7 +225,7 @@ Json Read(Ctx& c, const std::string& slot, bool missing_ok=false, bool header_on
     file.read(text.data(),static_cast<std::streamsize>(size));
     Require(file.gcount()==static_cast<std::streamsize>(size) && file.peek()==std::char_traits<char>::eof(), "Save file changed during read");
     auto data=Parse(text);
-    if(data.is_object() && data.value("version",Json())==1) Require(size<=16*1024*1024,"Version 1 save exceeds 16 MiB");
+    if(data.is_object() && !data.contains("checkpoint")) Require(size<=16*1024*1024,"Progress slot exceeds 16 MiB");
     if(header_only) (void)Header(c,slot,data); else Validate(c,slot,data);
     return data;
 }
@@ -201,7 +244,7 @@ Array<std::string> Slots(const Ctx& c) {
 void Write(Ctx& c, const std::string& slot, const Json& data) {
     Validate(c,slot,data);
     const auto text=data.dump()+"\n";
-    Require(text.size()<=MaxSaveBytes && (data.at("version")!=1 || text.size()<=16*1024*1024), "Save file exceeds its version's size limit");
+    Require(text.size()<=MaxSaveBytes && (data.contains("checkpoint") || text.size()<=16*1024*1024), "Save file exceeds its version's size limit");
     (void)Parse(text); // The complete envelope must meet the reader's depth limit.
     const auto path=c.saves.directory/Filename(slot);
     if(!PlainFile(path)) Require(Slots(c).size()<MaxSlots, "At most 1024 save slots are allowed");
@@ -248,16 +291,78 @@ void Write(Ctx& c, const std::string& slot, const Json& data) {
         throw;
     }
 }
-void Names(const Array<std::string>& names) {
+std::set<std::string> Names(const Array<std::string>& names) {
     Require(!names.empty(), "Choose at least one variable to save or load");
     CollectionSize(names.size()); std::set<std::string> unique;
     for(const auto& name:names) {
         VariableName(name);
         Require(unique.insert(name).second, "Duplicate variable name");
     }
+    return unique;
 }
-const Value& Variable(const Ctx& c, const std::string& name) {
-    return GetVariableValue(c,name);
+Json SavedVariable(const Ctx& c,const std::string& name) {
+    const auto& value=GetVariableValue(c,name);
+    std::visit([](const auto& item){CheckValue(item);},value);
+    auto serialized=VariableJson(value);
+    if(serialized.is_number()) return {{"type","float"},{"value",serialized}};
+    return serialized;
+}
+const Json& SavedEntry(const Json& data,const std::string& name,bool progress) {
+    const bool versioned=progress && data.contains("progress");
+    const auto& variables=(versioned ? data.at("progress") : data).at("variables");
+    if(variables.contains(name)) return variables.at(name);
+    Require(progress && !versioned && data.contains("checkpoint"), "Variable is absent from save slot");
+    // Explicitly selected legacy values can survive a changed world. An entity
+    // declaration represents its default, not the active owner's saved value.
+    const auto& scene=data.at("checkpoint").at("scene");
+    if(scene.contains("variable_scopes")) {
+        const auto& scopes=scene.at("variable_scopes");
+        Require(scopes.is_object() && scopes.value(name,std::string{})!="entity",
+                "Cannot import an entity default from a checkpoint");
+    }
+    const auto& saved=scene.at("variables");
+    Require(saved.contains(name), "Variable is absent from checkpoint");
+    return saved.at(name);
+}
+void RestoreVariables(Ctx& c,const Json& data,const Array<std::string>& names,
+                      const Map<std::string>& previous_names,bool progress) {
+    // Stage only the affected scopes and the current owner, never every entity.
+    std::optional<VariableStore> scene,globals,owner;
+    std::set<std::string> sources;
+    for(const auto& name:names) {
+        const auto& expected=GetVariableValue(c,name);
+        const auto alias=previous_names.find(name);
+        const auto& source=alias==previous_names.end() ? name : alias->second;
+        if(source.empty()) continue; // Explicit new field, retain its initialized value.
+        VariableName(source);
+        Require(sources.insert(source).second, "Duplicate source variable in progress migration");
+        const auto& saved=SavedEntry(data,source,progress);
+        Require(saved.is_number() || (saved.is_object() && saved.size()==2), "Invalid saved variable");
+        Value value=saved.is_number() ? Value(FromJson<double>(saved))
+            : ValueFromJson(saved.at("type").get<std::string>(),saved.at("value"));
+        ValidateStoredUserValue(c,value);
+        if(ValueType(value)!=ValueType(expected))
+            throw std::runtime_error("Saved variable type mismatch: "+name);
+        const auto scope=c.variable_scopes.find(name);
+        if(scope!=c.variable_scopes.end() && scope->second=="global") {
+            if(!globals) globals=c.global_variables;
+            globals->at(name)=std::move(value);
+        } else if(scope!=c.variable_scopes.end() && scope->second=="entity") {
+            if(!owner) {
+                owner.emplace();
+                if(c.entity_variables.contains(c.self)) *owner=c.entity_variables.at(c.self);
+            }
+            owner->insert_or_assign(name,std::move(value));
+            CollectionSize(owner->size());
+        } else {
+            if(!scene) scene=c.variables;
+            scene->at(name)=std::move(value);
+        }
+    }
+    Require(!sources.empty(), "Progress migration must load at least one saved value");
+    if(owner) c.entity_variables[c.self].swap(*owner);
+    if(globals) c.global_variables.swap(*globals);
+    if(scene) c.variables.swap(*scene);
 }
 }
 bool OpenSaveStorage(Ctx& c, std::string game) {
@@ -278,6 +383,7 @@ bool OpenSaveStorage(Ctx& c, std::string game) {
         fs::create_directories(directory);
         directory=fs::canonical(directory);
         StorageLock lock(directory);
+        RemoveInterruptedWrites(directory);
         c.saves.directory=std::move(directory); c.saves.game=std::move(game);
         c.saves.ok=true; return true;
     } catch(const std::exception& e) { c.saves.error=e.what(); return false; }
@@ -305,37 +411,58 @@ Array<std::string> ListSaveSlots(Ctx& c) {
 bool SaveVariables(Ctx& c,std::string slot,Array<std::string> names) {
     return Operation(c,false,[&] {
         Names(names); auto data=Read(c,slot,true);
-        for(const auto& name:names) {
-            const auto& value=Variable(c,name);
-            std::visit([](const auto& item){CheckValue(item);},value);
-            auto serialized=VariableJson(value);
-            if(serialized.is_number()) serialized={{"type","float"},{"value",serialized}};
-            data["variables"][name]=std::move(serialized);
-        }
+        for(const auto& name:names) data["variables"][name]=SavedVariable(c,name);
         Write(c,slot,data); return true;
     });
 }
 bool LoadVariables(Ctx& c,std::string slot,Array<std::string> names) {
     return Operation(c,false,[&] {
         Names(names); const auto data=Read(c,slot);
-        auto variables=c.variables;
-        auto globals=c.global_variables;
-        auto entities=c.entity_variables;
-        for(const auto& name:names) {
-            const auto& expected=Variable(c,name);
-            Require(data.at("variables").contains(name), "Variable is absent from save slot");
-            const auto& saved=data.at("variables").at(name);
-            auto value=ValueFromJson(saved.at("type").get<std::string>(),saved.at("value"));
-            ValidateStoredUserValue(c,value);
-            if(ValueType(value)!=ValueType(expected))
-                throw std::runtime_error("Saved variable type mismatch: "+name);
-            const auto scope=c.variable_scopes.find(name);
-            if(scope!=c.variable_scopes.end() && scope->second=="global") globals[name]=std::move(value);
-            else if(scope!=c.variable_scopes.end() && scope->second=="entity") entities[c.self][name]=std::move(value);
-            else variables[name]=std::move(value);
-        }
-        c.variables.swap(variables); c.global_variables.swap(globals); c.entity_variables.swap(entities); return true;
+        RestoreVariables(c,data,names,{},false);
+        return true;
     });
+}
+bool SaveProgress(Ctx& c,const std::string& slot,std::int64_t schema,const Array<std::string>& names) {
+    return Operation(c,false,[&] {
+        Names(names);
+        Require(schema>0, "Progress schema must be positive");
+        auto data=Read(c,slot,true);
+        const auto existing=ProgressVersion(data);
+        Require(existing<=schema, "Cannot overwrite newer progress");
+        Json variables=Json::object();
+        for(const auto& name:names) variables[name]=SavedVariable(c,name);
+        if(existing==schema) {
+            const auto& prior=data.at("progress").at("variables");
+            Require(prior.size()==variables.size(), "Changed progress fields require a newer schema");
+            for(const auto& [name,value]:variables.items())
+                Require(prior.contains(name) && prior.at(name).at("type")==value.at("type"),
+                        "Changed progress fields require a newer schema");
+        }
+        data["version"]=3;
+        data["progress"]["schema"]=schema;
+        data["progress"]["variables"]=std::move(variables);
+        Write(c,slot,data);
+        return true;
+    });
+}
+bool LoadProgress(Ctx& c,const std::string& slot,std::int64_t schema,const Array<std::string>& names,
+                  const Map<std::string>& previous_names) {
+    return Operation(c,false,[&] {
+        const auto targets=Names(names);
+        Require(schema>0, "Progress schema must be positive");
+        const auto data=Read(c,slot);
+        const auto existing=ProgressVersion(data);
+        Require(existing<=schema, "Progress was saved by a newer schema");
+        if(existing<schema) {
+            for(const auto& [name,_]:previous_names)
+                Require(targets.contains(name), "Unknown target in progress migration");
+            RestoreVariables(c,data,names,previous_names,true);
+        } else RestoreVariables(c,data,names,{},true);
+        return true;
+    });
+}
+std::int64_t GetProgressVersion(Ctx& c,const std::string& slot) {
+    return Operation(c,std::int64_t{-1},[&] { return ProgressVersion(Read(c,slot)); });
 }
 bool SaveVariable(Ctx& c,std::string slot,std::string name) { return SaveVariables(c,std::move(slot),{std::move(name)}); }
 bool LoadVariable(Ctx& c,std::string slot,std::string name) { return LoadVariables(c,std::move(slot),{std::move(name)}); }
@@ -361,7 +488,9 @@ bool ValidateSaveData(Ctx& c,std::string slot) {
 }
 bool WriteGameCheckpoint(Ctx& c,const std::string& slot,const Json& checkpoint) {
     return Operation(c,false,[&] {
-        auto data=Read(c,slot,true); data["version"]=2; data["checkpoint"]=checkpoint;
+        auto data=Read(c,slot,true);
+        if(!data.contains("progress")) data["version"]=2;
+        data["checkpoint"]=checkpoint;
         Write(c,slot,data); return true;
     });
 }

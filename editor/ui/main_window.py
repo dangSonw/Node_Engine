@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from copy import deepcopy
 from shiboken6 import isValid
-from PySide6.QtCore import Qt, QSettings, QTimer, QTemporaryDir, QSaveFile, QIODevice
+from PySide6.QtCore import Qt, QSettings, QTimer, QTemporaryDir, QSaveFile, QIODevice, QSignalBlocker
 from PySide6.QtGui import QAction, QImage, QKeySequence, QShortcut, QWindow
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QDockWidget,
@@ -230,6 +230,7 @@ class MainWindow(QMainWindow):
         self.splitter.setSizes([680, 500])
         self.setCentralWidget(self.splitter)
         self.hierarchy = SceneHierarchy()
+        self._hierarchy_items = {}
         self.hierarchy.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.hierarchy.modelDropped.connect(self.place_asset)
         self.hierarchy.setMinimumWidth(180)
@@ -386,11 +387,14 @@ class MainWindow(QMainWindow):
         scene_menu.addAction(self.action('Create Primitive…', self.configure_shape))
         scene_menu.addAction(self.action('Prefab and Component Palette', self.show_scene_palette))
         scene_menu.addAction(self.action('Model from Profile…',self.create_profile))
+        from .procedural_mesh import edit_selected_profile
+        scene_menu.addAction(self.action('Edit Selected Profile…', lambda: edit_selected_profile(self)))
         scene_menu.addAction(self.action('Create Mesh Array…', self.create_mesh_array))
         scene_menu.addAction(self.action('Bake Navigation Mesh…', self.bake_navigation))
         scene_menu.addAction(self.action('Planar and Screen-space Reflections…', self.edit_reflections))
         scene_menu.addAction(self.action('Trace Surface Ray…', self.trace_surface_ray))
         scene_menu.addAction(self.action('Scene Effects…', self.edit_effects))
+        scene_menu.addAction(self.action('Weather…', self.edit_weather))
         scene_menu.addAction(self.action('Water Surface…', self.edit_water))
         scene_menu.addAction(self.action('Scene Lighting…', self.edit_lighting))
         scene_menu.addAction(self.action('Surface Shader Graph…', self.edit_surface_graph))
@@ -420,6 +424,10 @@ class MainWindow(QMainWindow):
         scene_menu.addAction(self.action('Structs and Enums…', self.edit_user_types))
         scene_menu.addAction(self.action('Input Actions and Axes…', self.edit_input))
         scene_menu.addAction(self.action('Materials…', self.edit_material_library))
+        scene_menu.addAction(self.action('Creator Library…', self.open_creator_library))
+        scene_menu.addAction(self.action('Animation Notifies…', self.edit_animation_notifies))
+        scene_menu.addAction(self.action('Dialogue…', self.edit_dialogue))
+        scene_menu.addAction(self.action('Cutscene Timeline…', self.edit_cutscene))
         scene_menu.addAction(self.action('Sprites…', self.edit_sprite_library))
         scene_menu.addAction(self.action('Sounds…', self.edit_sound_library))
         scene_menu.addAction(self.action('UI Templates…', self.edit_ui_library))
@@ -1143,7 +1151,11 @@ class MainWindow(QMainWindow):
         return [eid for item in self.hierarchy.selectedItems() if (eid := item.data(0, Qt.UserRole))]
 
     def refresh_hierarchy(self, selection=None, inspect=True):
-        self.hierarchy.blockSignals(True)
+        with QSignalBlocker(self.hierarchy):
+            self._rebuild_hierarchy()
+        self._select_hierarchy(selection, inspect)
+
+    def _rebuild_hierarchy(self):
         self.hierarchy.clear()
         root = QTreeWidgetItem([f"Scene: {self.scene_id}"])
         self.hierarchy.addTopLevelItem(root)
@@ -1154,7 +1166,7 @@ class MainWindow(QMainWindow):
             designer = QPushButton('Open Live App Designer')
             designer.clicked.connect(self.open_live_app)
             self.hierarchy.setItemWidget(link, 0, designer)
-        items = {}
+        items = self._hierarchy_items = {}
         entities = {e['id']: e for e in self.scene.get('entities', [])}
         for entity in self.scene.get("entities", []):
             active = scene_api.is_active(self.scene, entity['id'], entities)
@@ -1166,14 +1178,24 @@ class MainWindow(QMainWindow):
             item = items[entity['id']]
             items.get(entity.get('parent', ''), root).addChild(item)
             item.setExpanded(True)
-        ids = selection if isinstance(selection, (tuple,list)) else (selection,)
-        for eid in ids:
-            if eid in items:
-                if not self.hierarchy.selectedItems():
-                    self.hierarchy.setCurrentItem(items[eid])
-                items[eid].setSelected(True)
         root.setExpanded(True)
-        self.hierarchy.blockSignals(False)
+
+    def _select_hierarchy(self, selection, inspect=True):
+        ids = selection if isinstance(selection, (tuple, list)) else (selection,)
+        first = None
+        with QSignalBlocker(self.hierarchy):
+            self.hierarchy.clearSelection()
+            for eid in ids:
+                item = self._hierarchy_items.get(eid)
+                if item is None:
+                    continue
+                if first is None:
+                    first = item
+                    self.hierarchy.setCurrentItem(item)
+                    self.hierarchy.scrollToItem(item)
+                item.setSelected(True)
+            if first is None:
+                self.hierarchy.setCurrentItem(None)
         if inspect:
             self.select_entity()
         else:
@@ -1401,15 +1423,27 @@ class MainWindow(QMainWindow):
             self.adapter.graph.undo_stack().push(SceneCommand(self, label, after, selection))
 
     def apply_scene(self, scene, selection):
+        """Take ownership of a fresh document restored by SceneCommand."""
         before = self.scene
-        self.scene = deepcopy(scene)
+        self.scene = scene
         if any(before.get(k)!=scene.get(k) for k in ('prefab_assets','component_definitions','material_assets','sprite_assets')):
             self.scene_palette.populate()
         if before.get('component_definitions', []) != scene.get('component_definitions', []):
             self.adapter.configure_components(scene.get('component_definitions', []))
             self.refresh_library()
-        self.refresh_hierarchy(selection, inspect=not getattr(self, '_preserve_entity_fields', False))
-        self.document_changed()
+        # Moving an object does not change the tree. Keep the rows, expansion
+        # state and viewport unless a displayed field or hierarchy order changed.
+        previous_entities = before.get('entities', [])
+        entities = scene.get('entities', [])
+        rebuild = len(previous_entities) != len(entities) or any(
+            old.get(key) != new.get(key)
+            for old, new in zip(previous_entities, entities)
+            for key in ('id', 'name', 'parent', 'active', 'layer')
+        )
+        refresh = self.refresh_hierarchy if rebuild else self._select_hierarchy
+        refresh(selection, inspect=not getattr(self, '_preserve_entity_fields', False))
+        # The shared undo stack emits indexChanged after this command, which
+        # already updates the document signature and dirty state.
         if not self.runtime.ready:
             if self.editing_scene: self.sync_scene_on_connect=True
             return
@@ -1579,6 +1613,13 @@ class MainWindow(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def edit_weather(self):
+        from .weather import WeatherDialog
+        dialog = WeatherDialog(self)
+        if dialog.exec() == QDialog.Accepted:
+            self.push_scene('Edit weather', dialog.result_scene(), self.selected_entity_id())
+        dialog.deleteLater()
+
     def edit_effects(self):
         from .effects import EffectsDialog
         dialog=EffectsDialog(self)
@@ -1667,6 +1708,33 @@ class MainWindow(QMainWindow):
             self.console.appendPlainText(f'Install the designer extra in the editor environment: pip install ".[designer]" ({e})')
         except (OSError,ValueError) as e:
             self.console.appendPlainText(str(e))
+
+    def open_creator_library(self):
+        from .creator_library import CreatorLibraryDialog
+        dialog = CreatorLibraryDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def edit_cutscene(self):
+        from .cutscene import CutsceneDialog
+        dialog = CutsceneDialog(self)
+        if dialog.exec() == QDialog.Accepted:
+            self.push_scene('Edit cutscene timeline', dialog.result_scene(), self.selected_entity_id())
+        dialog.deleteLater()
+
+    def edit_dialogue(self):
+        from .dialogue import DialogueDialog
+        dialog = DialogueDialog(self)
+        if dialog.exec() == QDialog.Accepted:
+            self.push_scene('Edit dialogue', dialog.result_scene(), self.selected_entity_id())
+        dialog.deleteLater()
+
+    def edit_animation_notifies(self):
+        from .animation_notifies import AnimationNotifiesDialog
+        dialog = AnimationNotifiesDialog(self)
+        if dialog.exec() == QDialog.Accepted:
+            self.push_scene('Edit animation notifies', dialog.result_scene(), self.selected_entity_id())
+        dialog.deleteLater()
 
     def edit_sound_library(self):
         if not self.project_path: return
@@ -2178,13 +2246,16 @@ class MainWindow(QMainWindow):
         return None
 
     def edit_scene_ir(self):
+        from editor.core.cutscene import without_cutscene
+        from editor.core.dialogue import without_dialogue
         graph=empty_graph()
         document=self.adapter.document()
         for key in ('struct_definitions','enum_definitions','component_definitions'):
             if key in document:
                 graph[key]=document[key]
+        scene = without_dialogue(without_cutscene(self.scene))
         return compile_project(dict(version=2,entry_scene=self.scene_id,
-                                    scenes={self.scene_id:dict(graph=graph,scene=self.scene)}))
+                                    scenes={self.scene_id:dict(graph=graph,scene=scene)}))
 
     def open_scene_view(self):
         if not self.project_path or self.closing or self.runtime.active or self.builder.busy:
@@ -2361,7 +2432,7 @@ class MainWindow(QMainWindow):
             if self.hud_editor:
                 self.hud_editor.hide()
             self.play_selection={k:message.get(k) for k in ('entity','x','y')}
-            self.refresh_hierarchy(message.get('entity'))
+            self._select_hierarchy(message.get('entity'))
         elif event == 'gizmo_changed':
             self.transform_tools.commit(message)
         elif event == "release_focus":
@@ -2380,6 +2451,8 @@ class MainWindow(QMainWindow):
                 parts.extend([f"{message['scene_draws']} mesh draws",f"{message['scene_triangles']:,} triangles",
                               f"{message['scene_width']} × {message['scene_height']}"])
             self.metrics.setText('  ·  '.join(parts))
+            # Telemetry does not change the selection, runtime state or tools.
+            return
         elif event in ('scene_loaded','scene_changed','scene_restored'):
             self.runtime_scene=message.get('scene',self.scene_id)
             self.console.appendPlainText(f"Runtime scene: {self.runtime_scene}")
@@ -2459,7 +2532,7 @@ class MainWindow(QMainWindow):
         if not self.actions:
             return
         for name in ('Scene Lighting…', 'Surface Shader Graph…', 'HDR and Post Processing…', 'Water Surface…',
-                     'Scene Effects…', 'Planar and Screen-space Reflections…', 'Sky and Reflection Probe…'):
+                     'Scene Effects…', 'Weather…', 'Planar and Screen-space Reflections…', 'Sky and Reflection Probe…'):
             self.actions[name].setEnabled(self.project_path is not None and not self.builder.busy)
         self.actions['Trace Surface Ray…'].setEnabled(self.runtime.ready and self.editing_scene)
         self.actions['Project Markdown…'].setEnabled(self.project_path is not None)
@@ -2478,6 +2551,8 @@ class MainWindow(QMainWindow):
         self.transform_tools.sync()
         eid = self.selected_entity_id()
         has_mesh = bool(eid and scene_api.entity(self.scene,eid).get('mesh'))
+        self.actions['Edit Selected Profile…'].setEnabled(
+            bool(self.project_path and has_mesh and len(self.selected_entity_ids()) == 1))
         for label in ('Create Mesh Array…', 'Boolean Solids…', 'LOD and Collision Proxy…'):
             self.actions[label].setEnabled(has_mesh)
         for label in ('Focus Game View','Separate Game View'):
@@ -2510,6 +2585,10 @@ class MainWindow(QMainWindow):
         self.actions['Structs and Enums…'].setEnabled(self.project_path is not None and not self.builder.busy)
         self.actions['Input Actions and Axes…'].setEnabled(self.project_path is not None)
         self.actions['Materials…'].setEnabled(self.project_path is not None)
+        self.actions['Creator Library…'].setEnabled(self.project_path is not None)
+        self.actions['Animation Notifies…'].setEnabled(self.project_path is not None)
+        self.actions['Dialogue…'].setEnabled(self.project_path is not None)
+        self.actions['Cutscene Timeline…'].setEnabled(self.project_path is not None)
         self.actions['Sprites…'].setEnabled(self.project_path is not None)
         self.actions['Sounds…'].setEnabled(self.project_path is not None)
         self.actions['New Function…'].setEnabled(self.project_path is not None)

@@ -24,7 +24,7 @@ A portable project's `.nen` file identifies the entry layout and the project-loc
 }
 ```
 
-Each declared function file contains one JavaScript function expression. Call the named function at use time so edits reach existing event handlers. The watcher coalesces file changes for 160 ms. CSS, compatible authored content and named function edits keep the running page and its draft inputs. Syntax errors retain the last working function. Changing startup code, adding a function or restructuring the layout stages a new page automatically. The Designer preserves named form fields, focus and scroll, and swaps pages after the replacement loads and restores successfully. Passwords and file selections stay private. Apps can set `NodeEnginePreview.ready` to a promise and provide synchronous `capture()` and asynchronous `restore(data)` hooks for routes, modal dialogs and other app state. Keep captured state JSON-serializable. LifePlan uses these hooks to retain calendar navigation and drafts. A native Android Activity change requires a new APK.
+Each declared function file contains one JavaScript function expression. Call the named function at use time so edits reach existing event handlers. The watcher coalesces file changes for 45 ms and reads changed sources from disk. Reload app clears the preview cache. CSS, compatible authored content and named function edits keep the running page and its draft inputs. Syntax errors retain the last working function. Changing startup code, adding a function or restructuring the layout stages a new page automatically. The Designer preserves named form fields, focus and scroll, and swaps pages after the replacement loads and restores successfully. Passwords and file selections stay private. Apps can set `NodeEnginePreview.ready` to a promise and provide synchronous `capture()` and asynchronous `restore(data)` hooks for routes, modal dialogs and other app state. Keep captured state JSON-serializable. LifePlan uses these hooks to retain calendar navigation and drafts. A native Android Activity change requires a new APK.
 
 ## Inspect from AI
 
@@ -43,15 +43,17 @@ python -m editor.app_build .\MyApp.nen --device emulator-5554
 python -m editor.app_build .\MyApp.nen --release --keystore .\release.p12 --alias myapp
 ```
 
-For CLI signing, supply the keystore password through `NODEENGINE_SIGN_PASS` in the process environment. Omit `--device` to build without installing. NodeSCP exposes the connected devices in `device.list`, starts a debug build or device run through `app.build`, and reports completion and logs in `status`. An installed device plugin can call `window.register_device_target(label, callback)` in `start`. The callback receives the saved project path. Dispose the returned QAction with `deleteLater()` in `stop`. The plugin supplies the target-specific toolchain.
+Portable APK builds reuse checked resources, Java classes and DEX in `generated/android-portable`. Each export links the current HTML and signs and verifies a fresh APK. For CLI signing, supply the keystore password through `NODEENGINE_SIGN_PASS` in the process environment. Omit `--device` to build without installing. NodeSCP exposes the connected devices in `device.list`, starts a debug build or device run through `app.build`, and reports completion and logs in `status`. An installed device plugin can call `window.register_device_target(label, callback)` in `start`. The callback receives the saved project path. Dispose the returned QAction with `deleteLater()` in `stop`. The plugin supplies the target-specific toolchain.
 
 ## Reusable components
 
 The widget palette includes 11 offline icons, a saved preference and an editable saved list. The list uses IndexedDB transactions and supports confirmation, JSON backup and restore. Android uses the system document picker. Project icons are selected by name. The portable exporter adds the list implementation and Android backup bridge only to layouts that use them. The inspector runs inside the editor and is excluded from exported apps.
 
+When you save a list item, the app checks the latest stored list in the same transaction. If the text already matches, it refreshes the view without writing the list again. A confirmed restore writes the entire validated backup directly. This replaces edits made in other windows before the restore. The list updates on screen after the transaction succeeds.
+
 ## Reproduce the LifePlan checks
 
-Run from the NodeEngine checkout using its virtual environment. `verify_live_app` works on a temporary copy. `bench_lifeplan` needs the `bench` extra. Supplying an APK clears **vn.lifeplan.calendar** on the specified test emulator. Use a dedicated AVD.
+Run from the NodeEngine checkout using its virtual environment. `verify_live_app` works on a temporary copy and reports median and p95 update latency for CSS, labels, functions and startup code. The active benchmark discovers calendar tabs and confirms each visible change. An incomplete run has an empty median and includes the transition counts. `bench_lifeplan` needs the `bench` extra. Supplying an APK clears **vn.lifeplan.calendar** on the specified test emulator. Use a dedicated AVD.
 
 ```powershell
 $project = '..\LifePlan\LifePlan.nen'  # Set this to your separate LifePlan checkout.

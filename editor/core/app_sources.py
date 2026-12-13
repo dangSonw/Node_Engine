@@ -19,7 +19,31 @@ class AppSources:
         return '\n'.join(f'globalThis[{json.dumps(name)}] = ({body}\n);' for name,body in self.functions.items())
 
 
-def app_sources(root, project, layout_id):
+class PreviewSources:
+    """Per-preview cache. A file notification takes priority over unchanged metadata."""
+
+    def __init__(self):
+        self.entries = {}
+        self.reads = []
+
+    def invalidate(self, path):
+        self.entries.pop(Path(path), None)
+
+    def read(self, path):
+        stat = path.stat()
+        signature = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        previous = self.entries.get(path)
+        if previous and previous[0] == signature:
+            return previous[1]
+        self.reads.append(path)
+        value = path.read_text('utf-8-sig')
+        self.entries[path] = (signature, value)
+        return value
+
+
+def app_sources(root, project, layout_id, *, cache=None):
+    if cache:
+        cache.reads.clear()
     spec = project.get('portable_app', {})
     if not isinstance(spec,dict):
         raise ValueError('portable_app must be an object')
@@ -40,7 +64,7 @@ def app_sources(root, project, layout_id):
         if total > 16*1024*1024:
             raise ValueError('Portable sources exceed 16 MiB')
         paths.append(path)
-        value=path.read_text('utf-8-sig')
+        value=cache.read(path) if cache else path.read_text('utf-8-sig')
         if re.search(r'</(?:script|style)\b',value,re.I):
             raise ValueError(f'Unexpected HTML closing tag in {name}')
         return value
@@ -71,10 +95,14 @@ def app_sources(root, project, layout_id):
     if not isinstance(names,list) or not all(isinstance(n,str) for n in names):
         raise ValueError('Expected a list of app icon names')
     icons={}
+    catalog_path=ROOT/'editor/assets/app-icons.json'
     if names:
-        catalog=json.loads((ROOT/'editor/assets/app-icons.json').read_text('utf8'))
+        catalog=json.loads(cache.read(catalog_path) if cache else catalog_path.read_text('utf8'))
         for name in names:
             if name not in catalog:
                 raise ValueError(f'Unknown app icon: {name}')
             icons[name]=catalog[name]
+    if cache:
+        for unused in cache.entries.keys()-set(paths)-{catalog_path}:
+            cache.invalidate(unused)
     return AppSources(styles,scripts,result,tuple(paths),language,icons)

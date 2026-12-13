@@ -5,10 +5,9 @@ import os
 from pathlib import Path
 import subprocess
 import pytest
-from editor.core.registry import ROOT
 from editor.core.compiler import compile_graph
-from editor.core.document import default_scene, save_json, write_text_if_changed
-from editor.core.codegen import export, generate_adapters
+from editor.core.document import default_scene, save_json
+from editor.core.codegen import export
 from tests.test_core import sample, node, link
 
 
@@ -20,48 +19,14 @@ def tool(name):
         return None
 
 
-@pytest.fixture(scope="module")
-def native(tmp_path_factory):
-    cmake, ninja, compiler = tool("cmake"), tool("ninja"), tool("clang++")
-    if not all((cmake, ninja, compiler)):
-        pytest.skip("Native build tools not installed")
-    reusable = os.environ.get('NODE_ENGINE_NATIVE_TEST_BUILD')
-    build = Path(reusable).resolve() if reusable else tmp_path_factory.mktemp("native")
-    build.mkdir(parents=True, exist_ok=True)
-    c_compiler = Path(compiler).with_name('clang' + Path(compiler).suffix)
-    cache = build/'CMakeCache.txt'
-    if reusable and cache.exists():
-        for line in cache.read_text('utf-8').splitlines():
-            if line.startswith('CMAKE_CXX_COMPILER:'):
-                compiler = line.split('=',1)[1]
-            elif line.startswith('CMAKE_C_COMPILER:'):
-                c_compiler = line.split('=',1)[1]
-    generated = build / "generated"
-    write_text_if_changed(ROOT / "runtime/generated/adapters.generated.cpp", generate_adapters())
-    # Configure once; subsequent tests only rebuild the generated translation unit.
-    export(compile_graph(sample(), default_scene()), generated)
-    env = os.environ.copy()
-    env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
-    def checked(args):
-        # A clean Windows fixture may compile the bundled SDL/RmlUi/Jolt/ozz
-        # dependencies before the actual runtime; allow that first build to
-        # finish instead of reporting an infrastructure timeout.
-        result = subprocess.run(args, env=env, text=True, encoding='utf-8', capture_output=True, timeout=1200)
-        assert result.returncode == 0, result.stdout + result.stderr
-        return result
-    checked([cmake, "-S", str(ROOT), "-B", str(build), "-G", "Ninja",
-             f"-DCMAKE_MAKE_PROGRAM={ninja}", f"-DCMAKE_CXX_COMPILER={compiler}",
-             f"-DCMAKE_C_COMPILER={c_compiler}",
-             "-DNODE_ENGINE_SDL=OFF",
-             "-DCMAKE_BUILD_TYPE=Release", f"-DNODE_ENGINE_GENERATED={generated / 'game.generated.cpp'}"])
+@pytest.fixture
+def native(native_session, tmp_path):
+    """Each test owns its IR and generated sources, even when a later test builds."""
     def run(graph=None, frames=120, extra=(), scene=None, program=None):
-        export(program if program is not None else compile_graph(graph, default_scene() if scene is None else scene), generated)
-        checked([cmake, "--build", str(build), "--target", "node_preview", "node_game", "--parallel", "2"])
-        suffix = ".exe" if os.name == "nt" else ""
-        def launch(name, args):
-            return subprocess.run([str(build / (name + suffix)), *args, "--frames", str(frames), *extra],
-                                  env=env, capture_output=True, text=True, encoding='utf-8', timeout=20)
-        return launch("node_preview", ["--ir", str(generated / "game.ir.json")]), launch("node_game", [])
+        ir = program if program is not None else compile_graph(graph, default_scene() if scene is None else scene)
+        generated = tmp_path / 'native-graph'
+        export(ir, generated)
+        return native_session(generated, frames, extra)
     return run
 
 

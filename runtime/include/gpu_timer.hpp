@@ -13,8 +13,10 @@ public:
     ~GpuTimer();
     void collect();
     bool begin(SDL_GPUCommandBuffer*);
+    void begin_animation(SDL_GPUCommandBuffer*);
     void mark(SDL_GPUCommandBuffer*,unsigned index);
     void submit(SDL_GPUCommandBuffer*);
     std::optional<std::array<double,3>> result;
+    double animation_ms=0;
 };
 }

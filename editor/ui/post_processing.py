@@ -26,6 +26,11 @@ class PostProcessDialog(QDialog):
         self.fxaa = QCheckBox('FXAA edge smoothing')
         self.fxaa.setChecked(current.get('fxaa', True))
         form.addRow(self.fxaa)
+        self.taa = QCheckBox('Temporal AA with FXAA fallback')
+        self.taa.setChecked(current.get('taa', False))
+        form.addRow(self.taa)
+        self.fxaa.setDisabled(self.taa.isChecked())
+        self.taa.toggled.connect(self.fxaa.setDisabled)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -34,6 +39,6 @@ class PostProcessDialog(QDialog):
     def result_scene(self):
         scene = deepcopy(self.scene)
         settings = {key: widget.value() for key, widget in self.controls.items()}
-        settings.update(enabled=self.enabled.isChecked(), fxaa=self.fxaa.isChecked())
+        settings.update(enabled=self.enabled.isChecked(), fxaa=self.fxaa.isChecked(), taa=self.taa.isChecked())
         scene.setdefault('features', {}).setdefault('3d', {})['post_process'] = settings
         return scene

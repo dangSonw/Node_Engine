@@ -2320,6 +2320,15 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 23020:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::ReturnToCheckpoint(ctx, std::get<rt::EntityRef>(args.at(0)));
+    case 23021:
+        if(args.size()!=3) throw std::runtime_error("Invalid argument count");
+        return rt::SaveProgress(ctx, std::get<std::string>(args.at(0)), std::get<std::int64_t>(args.at(1)), std::get<rt::Array<std::string>>(args.at(2)));
+    case 23022:
+        if(args.size()!=4) throw std::runtime_error("Invalid argument count");
+        return rt::LoadProgress(ctx, std::get<std::string>(args.at(0)), std::get<std::int64_t>(args.at(1)), std::get<rt::Array<std::string>>(args.at(2)), std::get<rt::Map<std::string>>(args.at(3)));
+    case 23023:
+        if(args.size()!=1) throw std::runtime_error("Invalid argument count");
+        return rt::GetProgressVersion(ctx, std::get<std::string>(args.at(0)));
     case 26001:
         if(args.size()!=0) throw std::runtime_error("Invalid argument count");
         rt::QuitApplication(ctx); return 0.0;

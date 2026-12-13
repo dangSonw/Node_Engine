@@ -28,8 +28,7 @@ function(node_engine_animation_dependencies)
   if(MINGW)
     target_link_options(node_animation INTERFACE -static)
   endif()
-  add_custom_target(node_animation_assets
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/licenses"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ozz}/LICENSE.md" "${CMAKE_CURRENT_BINARY_DIR}/licenses/ozz-animation.txt")
+  node_stage_asset(animation "${ozz}/LICENSE.md" "licenses/ozz-animation.txt")
+  add_custom_target(node_animation_assets DEPENDS ${animation_files})
   add_dependencies(node_animation node_animation_assets)
 endfunction()

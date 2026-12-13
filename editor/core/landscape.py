@@ -1,6 +1,6 @@
 """Scene-space vegetation stamps and collision authoring for static geometry."""
 from copy import deepcopy
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from math import cos, pi, radians, sin
 from random import Random
 from uuid import uuid4
@@ -16,7 +16,8 @@ from .scene import entity, validate_scene
 def mesh_signature(root, path):
     digest = sha256(path.encode())
     for file in model_dependencies(project_child(root, path)):
-        digest.update(sha256(file.read_bytes()).digest())
+        with file.open('rb') as stream:
+            digest.update(file_digest(stream, 'sha256').digest())
     return digest.hexdigest()
 
 

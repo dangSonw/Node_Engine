@@ -1,5 +1,6 @@
 """Pixel tests of atlas frames, alpha, transforms and sampler isolation in SDL_GPU."""
 from copy import deepcopy
+import json
 import subprocess
 import pytest
 from PySide6.QtGui import QImage
@@ -9,6 +10,7 @@ from editor.core.document import load_project, save_json
 from editor.core.registry import ROOT
 from editor.core.runtime_build import current
 from editor.core.materials import new_asset
+from editor.core.tilemaps import new_asset as new_tilemap
 from tools.create_sprite_demo import create
 from tests.test_textures import rgb
 from tests.test_material_gpu import close
@@ -21,7 +23,7 @@ def sprite_gpu(tmp_path_factory):
     project = create(tmp_path_factory.mktemp('sprite-gpu'))
     assert QImage(str(project / 'assets/atlas.png')).save(str(project / 'assets/atlas.jpg'), quality=100)
     _, _, scene = load_project(project / 'project.json')
-    def run(nodes=(), mutate=None, success=True, raw=False):
+    def run(nodes=(), mutate=None, success=True, raw=False, events=None):
         changed = deepcopy(scene)
         if mutate and not raw: mutate(changed)
         b = GraphBuilder(); b.add('start', 'On Game Start'); previous = 'start'
@@ -35,6 +37,8 @@ def sprite_gpu(tmp_path_factory):
             str(project), '--frames', '2', '--capture', str(capture)], text=True, encoding='utf-8', capture_output=True, timeout=20)
         if not success: return result
         assert result.returncode == 0, result.stdout + result.stderr
+        if events is not None:
+            events.extend(json.loads(line) for line in result.stdout.splitlines() if line.startswith('{'))
         image = QImage(str(capture)); assert not image.isNull()
         return image
     return run
@@ -96,3 +100,28 @@ def test_native_rejects_noncanonical_texture_paths(sprite_gpu, texture):
 def test_jpeg_sprite_atlas(sprite_gpu):
     image = sprite_gpu(mutate=lambda scene: scene['sprite_assets'][0].update(texture='assets/atlas.jpg'))
     close(rgb(image, -2, 2), (254, 0, 0)); close(rgb(image, -1, 2), (0, 255, 1))
+
+
+def test_atlas_upload_is_shared_by_sprites_and_tilemaps(sprite_gpu):
+    def shared(scene):
+        original = scene['sprite_assets'][0]
+        scene['sprite_assets'].append(dict(original, id='linear', filter='linear'))
+        scene['entities'][1]['sprite']['asset'] = 'linear'
+        scene['tilemap_assets'] = [new_tilemap(asset['id']) for asset in scene['sprite_assets']]
+
+    events = []
+    image = sprite_gpu(mutate=shared, events=events)
+    loaded = next(e for e in events if e['event'] == 'scene_loaded')
+    assert loaded['texture_bindings'] == 4
+    assert loaded['unique_textures'] == 1
+    assert loaded['texture_upload_bytes'] == 64 * 64 * 4
+    close(rgb(image, -2, 2), (255, 0, 0))
+    close(rgb(image, 1, 2), (255, 255, 0))
+
+
+def test_shared_atlas_still_checks_each_grid(sprite_gpu):
+    def invalid_grid(scene):
+        scene['sprite_assets'].append(dict(scene['sprite_assets'][0], id='second', columns=3))
+
+    result = sprite_gpu(mutate=invalid_grid, success=False)
+    assert 'divide texture' in result.stdout + result.stderr

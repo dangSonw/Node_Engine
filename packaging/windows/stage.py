@@ -2,9 +2,12 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
+from time import perf_counter
 import urllib.request
 from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -61,16 +64,72 @@ def stage_manifold_libraries(stage, output):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(wheel.read(name))
 
-def sdk(stage, output):
+def file_hash(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def sdk_sources():
+    """Mirror the copy recipe, including explicitly selected hidden files."""
+    selected = set()
     for library, parts in SDK.items():
         source = ROOT / "deps" / library
         files = [f for f in source.iterdir() if f.is_file() and not f.name.startswith(".")]
         for path in files + [source / part for part in parts]:
-            copy(path, stage / path.relative_to(ROOT))
-    with ZipFile(output / "NodeEngine-1.7.0-native-deps.zip", "w", ZIP_DEFLATED, compresslevel=4) as archive:
-        for path in sorted((stage / "deps").rglob("*")):
-            if path.is_file():
-                archive.write(path, path.relative_to(stage))
+            if not path.is_dir():
+                selected.add(path)
+                continue
+            for directory, dirs, names in os.walk(path, onerror=raise_walk_error):
+                ignored = IGNORE(directory, dirs + names)
+                dirs[:] = [name for name in dirs if name not in ignored]
+                selected.update(Path(directory, name) for name in names if name not in ignored)
+    return sorted(selected)
+
+
+def raise_walk_error(error):
+    raise error
+
+
+def sdk(stage, output):
+    start = perf_counter()
+    archive = output / "NodeEngine-1.8.2-native-deps.zip"
+    stamp = output / ".native-deps.json"
+    files = sdk_sources()
+    inputs = {path.relative_to(ROOT).as_posix(): file_hash(path) for path in files}
+    recipe = [file_hash(Path(__file__)), file_hash(HERE / 'setup.iss'), sys.version]
+    key = hashlib.sha256(json.dumps([recipe, inputs], sort_keys=True).encode()).hexdigest()
+    try:
+        cached = json.loads(stamp.read_bytes())
+    except (OSError, ValueError):
+        cached = {}
+    verified = (isinstance(cached, dict) and cached.get('key') == key and archive.is_file()
+                and file_hash(archive) == cached.get('archive'))
+    validated = perf_counter()
+    if verified:
+        with ZipFile(archive) as package:
+            package.extractall(stage)
+        print(f'SDK verification {validated-start:.3f}s, staging {perf_counter()-validated:.3f}s, '
+              'ZIP reused (recipe, SDK contents and archive hash match)', flush=True)
+        return
+    # Publish only a complete archive. A cancelled build leaves the previous
+    # cache intact or a hash mismatch that forces regeneration on the next run.
+    with tempfile.TemporaryDirectory(dir=output) as work:
+        pending = Path(work) / archive.name
+        with ZipFile(pending, "w", ZIP_DEFLATED, compresslevel=4) as package:
+            for name, digest in inputs.items():
+                payload = (ROOT / name).read_bytes()
+                if hashlib.sha256(payload).hexdigest() != digest:
+                    raise RuntimeError(f'SDK changed while packaging: {name}')
+                package.writestr(name, payload)
+        zipped = perf_counter()
+        with ZipFile(pending) as package:
+            package.extractall(stage)
+        metadata = Path(work) / stamp.name
+        metadata.write_text(json.dumps(dict(key=key, archive=file_hash(pending))), 'utf8')
+        pending.replace(archive)
+        metadata.replace(stamp)
+    print(f'SDK verification {validated-start:.3f}s, staging {perf_counter()-zipped:.3f}s, '
+          f'ZIP created {zipped-validated:.3f}s (missing archive or changed recipe, SDK or hash)', flush=True)
 
 def stage_files(stage, output):
     stage.mkdir(parents=True, exist_ok=False)
@@ -104,6 +163,7 @@ def stage_files(stage, output):
         package.extractall(py)
     (py / "python313._pth").write_text("python313.zip\n.\n..\nLib/site-packages\nimport site\n", "ascii")
     stage_manifold_libraries(stage, output)
+    start = perf_counter()
     compiler = shutil.which("clang++") or str(sorted((Path.home() / "AppData/Local/Programs").glob("llvm-mingw-*/bin/clang++.exe"))[-1])
     bindir = Path(compiler).parent
     resource = output / "icon.rc"
@@ -111,6 +171,7 @@ def stage_files(stage, output):
     subprocess.run([bindir / "llvm-windres.exe", resource, "-o", output / "icon.o"], check=True)
     subprocess.run([compiler, "-O2", "-std=c++17", "-static", "-municode", "-mwindows", HERE / "NodeEngine.cpp",
                     output / "icon.o", "-o", stage / "NodeEngine.exe"], check=True)
+    print(f'Launcher build {perf_counter()-start:.3f}s', flush=True)
 
 def download_entries(output):
     groups = [("wheels.json", r"{app}\python\Lib\site-packages", ""),
@@ -134,6 +195,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument('--iscc', type=Path, help='Also compile the Windows installer with this Inno Setup compiler')
     args = parser.parse_args()
     stage_files(args.stage.resolve(), args.output.resolve())
     download_entries(args.output.resolve())
+    if args.iscc:
+        start = perf_counter()
+        subprocess.run([args.iscc, f'/DStage={args.stage.resolve()}', f'/DOutput={args.output.resolve()}',
+                        HERE / 'setup.iss'], check=True)
+        print(f'Installer compression {perf_counter()-start:.3f}s')
+        artifacts = ['NodeEngine-1.8.2-native-deps.zip', 'NodeEngine-1.8.2-Windows-x64-Setup.exe']
+        checksums = ''.join(f'{file_hash(args.output / name)}  {name}\n' for name in artifacts)
+        (args.output / 'SHA256SUMS.txt').write_text(checksums, 'utf8')

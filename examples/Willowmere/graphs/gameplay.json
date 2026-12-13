@@ -5,6 +5,26 @@
         "links": [
           {
             "from": [
+              "looking",
+              "Value"
+            ],
+            "to": [
+              "look_enabled",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "FreeLook"
+            ],
+            "to": [
+              "look_enabled",
+              "B"
+            ]
+          },
+          {
+            "from": [
               "entry",
               "Camera"
             ],
@@ -61,6 +81,16 @@
             "to": [
               "yaw_gain",
               "A"
+            ]
+          },
+          {
+            "from": [
+              "look_enabled",
+              "Value"
+            ],
+            "to": [
+              "yaw_drag",
+              "Condition"
             ]
           },
           {
@@ -171,6 +201,16 @@
             "to": [
               "pitch_gain",
               "A"
+            ]
+          },
+          {
+            "from": [
+              "look_enabled",
+              "Value"
+            ],
+            "to": [
+              "pitch_drag",
+              "Condition"
             ]
           },
           {
@@ -479,13 +519,163 @@
               "Value"
             ],
             "to": [
+              "feet",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "eye_vector",
+              "Value"
+            ],
+            "to": [
+              "feet",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "entry",
+              "EyeHeight"
+            ],
+            "to": [
+              "eye_vector",
+              "Y"
+            ]
+          },
+          {
+            "from": [
+              "feet",
+              "Value"
+            ],
+            "to": [
+              "shin",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "if_walk",
+              "True"
+            ],
+            "to": [
+              "obstacle",
+              "In"
+            ]
+          },
+          {
+            "from": [
+              "shin",
+              "Value"
+            ],
+            "to": [
+              "obstacle",
+              "Origin"
+            ]
+          },
+          {
+            "from": [
+              "world_step",
+              "Value"
+            ],
+            "to": [
+              "obstacle",
+              "Displacement"
+            ]
+          },
+          {
+            "from": [
+              "obstacle",
+              "Normal"
+            ],
+            "to": [
+              "wall_x",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "obstacle",
+              "Normal"
+            ],
+            "to": [
+              "wall_z",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "wall_x",
+              "Value"
+            ],
+            "to": [
+              "wall",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "wall_z",
+              "Value"
+            ],
+            "to": [
+              "wall",
+              "Z"
+            ]
+          },
+          {
+            "from": [
+              "world_step",
+              "Value"
+            ],
+            "to": [
+              "inward",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "wall",
+              "Value"
+            ],
+            "to": [
+              "inward",
+              "On"
+            ]
+          },
+          {
+            "from": [
+              "world_step",
+              "Value"
+            ],
+            "to": [
+              "slide",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "inward",
+              "Value"
+            ],
+            "to": [
+              "slide",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "current",
+              "Value"
+            ],
+            "to": [
               "candidate",
               "A"
             ]
           },
           {
             "from": [
-              "world_step",
+              "slide",
               "Value"
             ],
             "to": [
@@ -599,47 +789,67 @@
               "Value"
             ],
             "to": [
-              "feet",
-              "A"
+              "current_y",
+              "Vector"
             ]
           },
           {
             "from": [
-              "eye_vector",
+              "bound_x",
               "Value"
             ],
             "to": [
-              "feet",
-              "B"
+              "bounded",
+              "X"
             ]
           },
           {
             "from": [
-              "entry",
-              "EyeHeight"
+              "current_y",
+              "Value"
             ],
             "to": [
-              "eye_vector",
+              "bounded",
               "Y"
             ]
           },
           {
             "from": [
-              "feet",
+              "bound_z",
               "Value"
             ],
             "to": [
-              "shin",
+              "bounded",
+              "Z"
+            ]
+          },
+          {
+            "from": [
+              "bounded",
+              "Value"
+            ],
+            "to": [
+              "travel",
               "A"
             ]
           },
           {
             "from": [
-              "if_walk",
-              "True"
+              "current",
+              "Value"
             ],
             "to": [
+              "travel",
+              "B"
+            ]
+          },
+          {
+            "from": [
               "obstacle",
+              "Out"
+            ],
+            "to": [
+              "clearance",
               "In"
             ]
           },
@@ -649,23 +859,23 @@
               "Value"
             ],
             "to": [
-              "obstacle",
+              "clearance",
               "Origin"
             ]
           },
           {
             "from": [
-              "world_step",
+              "travel",
               "Value"
             ],
             "to": [
-              "obstacle",
+              "clearance",
               "Displacement"
             ]
           },
           {
             "from": [
-              "obstacle",
+              "clearance",
               "Out"
             ],
             "to": [
@@ -675,7 +885,7 @@
           },
           {
             "from": [
-              "obstacle",
+              "clearance",
               "Hit"
             ],
             "to": [
@@ -892,46 +1102,6 @@
               "return_3",
               "In"
             ]
-          },
-          {
-            "from": [
-              "looking",
-              "Value"
-            ],
-            "to": [
-              "look_enabled",
-              "A"
-            ]
-          },
-          {
-            "from": [
-              "entry",
-              "FreeLook"
-            ],
-            "to": [
-              "look_enabled",
-              "B"
-            ]
-          },
-          {
-            "from": [
-              "look_enabled",
-              "Value"
-            ],
-            "to": [
-              "yaw_drag",
-              "Condition"
-            ]
-          },
-          {
-            "from": [
-              "look_enabled",
-              "Value"
-            ],
-            "to": [
-              "pitch_drag",
-              "Condition"
-            ]
           }
         ],
         "name": "Explore on foot",
@@ -973,6 +1143,15 @@
             "values": {
               "Key": "MouseRight"
             }
+          },
+          {
+            "id": "look_enabled",
+            "position": [
+              265,
+              2240
+            ],
+            "type": 4016,
+            "values": {}
           },
           {
             "id": "orientation",
@@ -1324,6 +1503,96 @@
             "values": {}
           },
           {
+            "id": "feet",
+            "position": [
+              1325,
+              4480
+            ],
+            "type": 4027,
+            "values": {}
+          },
+          {
+            "id": "eye_vector",
+            "position": [
+              1060,
+              4640
+            ],
+            "type": 4020,
+            "values": {}
+          },
+          {
+            "id": "shin",
+            "position": [
+              1590,
+              4480
+            ],
+            "type": 4021,
+            "values": {
+              "B": [
+                0,
+                0.32,
+                0
+              ]
+            }
+          },
+          {
+            "id": "obstacle",
+            "position": [
+              1855,
+              4640
+            ],
+            "type": 11032,
+            "values": {
+              "Mask": 2,
+              "Radius": 0.25
+            }
+          },
+          {
+            "id": "wall_x",
+            "position": [
+              2120,
+              4640
+            ],
+            "type": 4070,
+            "values": {}
+          },
+          {
+            "id": "wall_z",
+            "position": [
+              2120,
+              4960
+            ],
+            "type": 4072,
+            "values": {}
+          },
+          {
+            "id": "wall",
+            "position": [
+              2385,
+              4640
+            ],
+            "type": 4020,
+            "values": {}
+          },
+          {
+            "id": "inward",
+            "position": [
+              2650,
+              4640
+            ],
+            "type": 4074,
+            "values": {}
+          },
+          {
+            "id": "slide",
+            "position": [
+              2915,
+              4640
+            ],
+            "type": 4027,
+            "values": {}
+          },
+          {
             "id": "candidate",
             "position": [
               1325,
@@ -1424,43 +1693,37 @@
             }
           },
           {
-            "id": "feet",
+            "id": "current_y",
             "position": [
               1855,
-              4160
+              3840
             ],
-            "type": 4027,
+            "type": 4071,
             "values": {}
           },
           {
-            "id": "eye_vector",
+            "id": "bounded",
             "position": [
-              1590,
-              4320
+              2120,
+              3840
             ],
             "type": 4020,
             "values": {}
           },
           {
-            "id": "shin",
-            "position": [
-              2120,
-              4160
-            ],
-            "type": 4021,
-            "values": {
-              "B": [
-                0,
-                0.32,
-                0
-              ]
-            }
-          },
-          {
-            "id": "obstacle",
+            "id": "travel",
             "position": [
               2385,
-              4320
+              3840
+            ],
+            "type": 4027,
+            "values": {}
+          },
+          {
+            "id": "clearance",
+            "position": [
+              2650,
+              3840
             ],
             "type": 11032,
             "values": {
@@ -1471,8 +1734,8 @@
           {
             "id": "blocked",
             "position": [
-              2650,
-              4320
+              2915,
+              3840
             ],
             "type": 2001,
             "values": {}
@@ -1590,15 +1853,6 @@
               3680
             ],
             "type": 6002,
-            "values": {}
-          },
-          {
-            "id": "look_enabled",
-            "position": [
-              265,
-              2240
-            ],
-            "type": 4016,
             "values": {}
           }
         ],

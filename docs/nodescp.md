@@ -12,6 +12,7 @@ Open **Edit → Settings…** (Ctrl+,) in the project editor. **General** contro
 .\.venv\Scripts\python.exe -m editor.nodescp --list
 .\.venv\Scripts\python.exe -m editor.nodescp SESSION project.read
 .\.venv\Scripts\python.exe -m editor.nodescp SESSION nodes.search --params query.json
+.\.venv\Scripts\python.exe -m editor.nodescp SESSION edit.preview --params edits.json
 .\.venv\Scripts\python.exe -m editor.nodescp SESSION edit.apply --params edits.json
 ~~~
 
@@ -35,11 +36,187 @@ On a **Blank 3D** project, read **project.read** to obtain its revision. Set **q
 }
 ~~~
 
-The editor validates the candidate project before committing the batch as one Undo entry. **edit.apply** returns the new revision. A stale revision or an invalid connection leaves the edit unapplied. Graph validation errors include node IDs. Save explicitly with **project.save** and the new revision.
+Run **edit.preview** to compile the proposed batch against the current project, including unsaved edits. It checks generated mesh paths and texture inputs in memory and preserves project files, the revision and Undo/Redo history. For the score example the result includes this **changes** object.
+
+~~~json
+{
+  "nodes": {"added": ["award"], "updated": [], "removed": []},
+  "variables": {"added": ["score"], "updated": [], "removed": []},
+  "wires": {"added": [{"from": ["start", "Out"], "to": ["award", "In"]}], "removed": []}
+}
+~~~
+
+The response includes **valid**, the input **revision**, **elements** and the net **changes**. An empty `{}` indicates a no-op. Only affected sections appear. **nodes**, **entities**, **variables**, **ui_assets** and **sprite_assets** list IDs or variable names. **wires** includes connections removed automatically with a node. **files.added** lists new primitive and profile meshes, edited GLB copies, animated models and their dependencies. **weather** reports the before and after settings. For a **function** batch, nodes and wires refer to that function. Generated IDs in **elements** are provisional. Supply **asset** on **sprite.add** to keep the same sprite ID across requests.
+
+After reviewing the changes, send the same JSON to **edit.apply**. The editor validates the candidate again, commits the batch as one Undo entry and returns the new revision and final **elements**. Both methods reject stale revisions and invalid connections. Graph validation errors include node IDs. Save explicitly with **project.save** and the new revision.
 
 Use **preview.play** with the new revision, then poll **status** until **ready** is true, **editing_scene** is false and **preview** is **running**. **preview.snapshot** returns native state, including variables, entities, logs and the frame number. This example returns **7** for **variables.score**. **preview.capture** returns the local BMP path and dimensions. Each capture replaces the previous frame, and disabling the plugin removes the temporary image.
 
 For a reproducible test, call **preview.replay** with **{"revision":"REVISION","frames":15}**. Optional **input** and **ui** arrays use the engine's existing frame-indexed replay formats. The headless process uses the current unsaved graph, writes game saves in a temporary directory and returns the final native state. Valid frame counts are 1–10000. [Game input](input.md) · [UI replay](ui.md)
+
+To check progress after a fresh launch, include **restart** in the same **preview.replay** request.
+
+```json
+{
+  "revision": "REVISION",
+  "frames": 80,
+  "input": [{"frame": 1, "button": "Space", "down": true}],
+  "restart": {"frames": 40}
+}
+```
+
+The reply contains two snapshots under **result.first** and **result.restart**. Both launches use the same compiled graph and temporary save directory. The game graph handles saving and loading. The second launch starts at frame zero with its own optional **input** and **ui** arrays. The two runs together can use up to 10,000 frames. Each new request starts with empty storage. To test a one-time reward, reach an ending in each run and compare the coin balance and reward logs in the two snapshots.
+
+## Place primitives and sprites
+
+Run **describe** for the operation fields, supported shapes and texture formats. A trailing `?` marks an optional field. In a **Cube Sandbox** project, send this batch to **edit.apply** with the current revision. The sandbox includes the PNG used for the sign.
+
+~~~json
+{
+  "revision": "REVISION",
+  "label": "Place a signpost",
+  "operations": [
+    {"op":"primitive.add","id":"post","shape":"Cylinder","segments":16,
+     "position":[2,1,0],"scale":[0.2,2,0.2],"solid":true},
+    {"op":"sprite.add","id":"sign","texture":"assets/models/grid.png",
+     "asset":"grid_sign","position":[2,2,0.15],"width":1.5,"height":1,"sorting_order":1}
+  ]
+}
+~~~
+
+Both operations require a fresh entity **id**. Use **name**, **parent**, **position**, **rotation** in degrees and **scale** to place the entity. Each transform takes three numbers in XYZ order. Read **project.read** with `{"section":"scene"}` to find parent entities, material IDs and existing sprite assets.
+
+- **primitive.add** accepts Box, Sphere, Cylinder, Cone, Capsule, Torus, Plane and Quad. Radial **segments** range from 3 to 128 and default to 32. Box, Plane and Quad use fixed geometry. Each scale component ranges from 0.01 to 10000. Set **material** to a scene material ID and **solid** to `true` for a static box collider.
+- **sprite.add** creates a scene sprite asset and binds it to the entity. Use **project.read** with `{"section":"textures"}` to list PNG and JPEG paths under `assets/`. The edit checks the image and grid before committing. **asset** supplies a fresh sprite ID or the editor generates one. **width** and **height** default to one world unit, **pivot** to `[0.5,0.5]` and **filter** to `nearest`. Use `linear` for smooth filtering.
+
+For a 2D atlas, choose a project image whose pixel dimensions divide evenly into the grid. This operation selects the third frame in the top row of a 4 × 2 sheet. Frames start at zero and advance left to right, then down.
+
+~~~json
+{"op":"sprite.add","id":"runner","texture":"assets/textures/runner.png",
+ "columns":4,"rows":2,"frame":2,"flip_x":true,"pivot":[0.5,0],"position":[-1,0,0]}
+~~~
+
+In the signpost example, **elements["0"].mesh** returns the project-relative glTF path and **elements["1"].asset** returns `grid_sign`. Each result includes the entity **id**. Use **entity.put** to bind another entity to an existing sprite with `{"sprite":{"asset":"grid_sign","frame":0,"flip_x":false,"flip_y":false}}` in **properties**. A failed batch removes any meshes it created. Undo restores the scene and graph together and keeps reusable mesh files for Redo. Save with **project.save** and the revision returned by **edit.apply**.
+
+## Create and edit profile meshes
+
+Start with a **3d** or **sandbox** project. Use **edit.preview** and **edit.apply** with the same revision and operations. The editor and NodeSCP share the **Model from Profile** geometry generator.
+
+~~~json
+{
+  "revision": "REVISION",
+  "operations": [
+    {"op":"profile.add","id":"beam","mode":"Extrude",
+     "profile":[[-0.15,-0.1],[0.15,-0.1],[0.15,0.1],[-0.15,0.1]],"path":[[0,0,0],[0,2,0]]},
+    {"op":"profile.add","id":"rail","mode":"Sweep","detail":8,"position":[-2,0,0],
+     "profile":[[-0.1,0],[0,0.1],[0.1,0],[0,-0.1]],"path":[[0,0,0],[0,1,0],[1,2,0]]},
+    {"op":"profile.add","id":"vase","mode":"Revolve","position":[2,0,0],
+     "profile":[[0.3,0],[0.5,0.4],[0.2,1]],"detail":24}
+  ]
+}
+~~~
+
+- **Extrude** uses a simple 2D polygon and two distinct XYZ path endpoints. **Sweep** uses the polygon along a Catmull–Rom spline with at least two XYZ control points. **Revolve** takes at least two [radius, height] pairs about the Y axis with nonnegative radii and increasing heights. Omit the path for **Revolve**.
+- Each point list supports up to 128 entries. Coordinates range from −10000 to 10000. **detail** is an integer from 3 to 64, default 16. **Sweep** and **Revolve** use it for subdivision. Supply the same transform fields and material ID as **primitive.add**. Use **entity.put** to configure a matching collider.
+- Call **profile.read** with `{"id":"vase"}` to get the current revision, mesh path, mode, profile, path and detail. Send `{"op":"profile.set","id":"vase","detail":32}` in a new edit batch using that revision. Omitted geometry fields retain their values. Switching to **Revolve** drops the old path. Switching back requires a path.
+- Each profile result reports the entity ID, relative **mesh** path, **vertices**, **triangles** and local **bounds**. Edits update only the specified entity. Identical recipes share a glTF file under `assets/procedural/`. The batch keeps up to 64 MiB of distinct generated profile data and writes only meshes referenced by the final scene. An existing file with different bytes at a generated path causes the transaction to fail.
+
+## Move a vertex, edge or face
+
+1. Use **mesh.read** with `{"id":"cube","kind":"Face","number":1}`. Choose **Vertex**, **Edge** or **Face** and the same one-based number shown in the [mesh editor](mesh-editing.md). The reply includes counts by kind, the selected vertex numbers, their local XYZ points, the center, the mesh path, a SHA-256 **source** fingerprint and the project **revision**. Coincident vertices across seams share one number.
+2. Copy **revision** and **source** into **edit.preview**. This example moves the first triangle up by 0.125 units in mesh-local coordinates.
+
+```json
+{
+  "revision":"REVISION",
+  "operations":[
+    {"op":"mesh.move","id":"cube","source":"SOURCE","kind":"Face","number":1,"offset":[0,0.125,0]}
+  ]
+}
+```
+
+3. Check the moved **points**, **center** and proposed **mesh** path in **elements["0"]**. Use **edit.apply** with the same request, then **project.save** with the new revision. The edit binds a content-addressed GLB under `assets/procedural/` to the selected entity. Other instances retain the source. Undo and Redo switch the binding.
+4. Call **mesh.read** again before the next move. The editor numbers points by position, so moving a point can change its number. Use one move per entity per batch. Source models count toward a 64 MiB input budget per batch and distinct GLB copies share a 64 MiB output budget. The [mesh editor's static model limits](mesh-editing.md) apply.
+
+## Inspect and edit GLB or glTF keyframes
+
+1. Run **project.read** with `{"section":"scene"}`. Choose an entity with a GLB or glTF **mesh** under `assets/`. For an imported model without an instance, use **entity.put** to place it first.
+2. Call **animation.read** with `{"id":"actor"}`. It returns the mesh path, editable node indices and local transforms, clip names and durations in seconds, the project **revision** and a **source** fingerprint covering the model and its dependencies. Use the exact returned names, including suffixes such as `Step (2)`.
+3. Call **animation.read** with `{"id":"actor","clip":"Linear"}` to get the clip's **tracks**. For example, to raise node 1 by two units and return it to its starting position, copy **revision** and **source** from that response into this **edit.preview** request. Adjust the node and base translation to match the model.
+
+~~~json
+{
+  "revision": "REVISION",
+  "label": "Raise and lower actor",
+  "operations": [
+    {"op":"animation.set","id":"actor","source":"SOURCE","clip":"Linear",
+     "tracks":[{"node":1,"path":"translation","interpolation":"LINEAR",
+                "keys":[[0,1,0,0],[1,1,2,0],[2,1,0,0]]}]}
+  ]
+}
+~~~
+
+4. Check **changes.files.added** and **elements["0"]** for the proposed copy, clip duration and key count. Send the same request to **edit.apply** after review. If the project revision or source changes, read the model again and review the updated tracks. Verify the result with **animation.read**, then call **project.save** with the applied revision.
+
+Each supplied track replaces all keys for its node and path. Omitted tracks retain their values. Use an empty **keys** array to remove a track, leaving at least one key in the clip. For a new clip, including on a static model, use **create** set to `true` and a unique **clip** name. Supply all changes for an entity in one **animation.set** operation.
+
+- Translation and scale use `[seconds,x,y,z]`. Rotation uses a nonzero quaternion `[seconds,x,y,z,w]` that the editor normalizes. Times must be nonnegative and unique per track at float32 precision. The editor sorts keys by time.
+- Editable tracks use dense float32 values with **LINEAR**, **STEP** or **CUBICSPLINE** interpolation. Omitted interpolation retains the previous mode and defaults to **LINEAR** for new tracks. The editor supports up to 16,384 keys per edited clip. NodeSCP allows up to 128 MiB per input including dependencies and 128 MiB of animated copies per batch.
+- **CUBICSPLINE** requires at least two keys. Both **animation.read** and **animation.set** use flat rows with time, value, incoming slope and outgoing slope in that order. Translation and scale take 10 numbers per row. Rotation takes 13, with XYZW for each vector. Slopes are component rates per second. Only rotation values are normalized. Preserve the slopes returned by **animation.read** when changing a value, or use zero slopes for eased motion. The editor converts the rows to glTF triplets during save.
+- Applying creates a fresh asset folder, copies the model and dependencies, and rebinds the edited entity. Other instances keep the original mesh. Undo restores the previous binding and retains the copy for Redo.
+
+For example, this track moves up by one unit at second 1 and returns at second 2. Keep the other translation components at the desired base position.
+
+~~~json
+{"node":1,"path":"translation","interpolation":"CUBICSPLINE",
+ "keys":[[0,1,0,0, 0,0,0, 0,2,0],
+         [2,1,0,0, 0,-2,0, 0,0,0]]}
+~~~
+
+## Author a cutscene and a branching conversation
+
+Call **chapter.read** with no parameters. The reply contains the active **scene_id**, **revision**, **cues**, **dialogue**, camera IDs, actor IDs with model paths, named sounds, project events and Boolean **conditions** with their initial values. Call **animation.read** with an actor ID to find its clip names. Use **describe.chapter** for the cue fields and dialogue limits.
+
+The following batch works in a blank 3D scene. It opens a conversation and schedules a Dock event half a second after scene entry. Its handler logs the default greeting. The first button checks the current value of `ticket` at click time. The second button always leads to the village.
+
+~~~json
+{
+  "revision": "REVISION",
+  "operations": [
+    {"op":"variable.set","name":"ticket","value":{"type":"bool","value":true}},
+    {"op":"event.add","id":100120,"name":"Dock","parameters":[
+      {"name":"Greeting","type":"string","default":"Welcome aboard"}
+    ]},
+    {"op":"node.add","id":"dock","type":"On Dock"},
+    {"op":"node.add","id":"log","type":"Print Log"},
+    {"op":"wire.connect","from":["dock","Out"],"to":["log","In"]},
+    {"op":"wire.connect","from":["dock","Greeting"],"to":["log","Message"]},
+    {"op":"cutscene.set","cues":[{"kind":"event","time":0.5,"event":100120}]},
+    {"op":"dialogue.set","dialogue":{
+      "version":1,"entry":"pier","output":"dialogue_line",
+      "lines":[
+        {"id":"pier","speaker":"Mira","text":"Which way?","choices":[
+          {"label":"Board","condition":"ticket","target":"island","otherwise":"village"},
+          {"label":"Stay","target":"village"}
+        ]},
+        {"id":"island","speaker":"Mira","text":"We made it.","choices":[]},
+        {"id":"village","speaker":"","text":"The village falls quiet.","choices":[]}
+      ]
+    }}
+  ]
+}
+~~~
+
+**cutscene.set** and **dialogue.set** replace the corresponding scene document. For a partial edit, modify the array or object returned by **chapter.read** and send the complete updated value. Check **changes.events**, **changes.cutscene**, **changes.dialogue** and **changes.variables** in **edit.preview**. Call **edit.apply** with the same batch, then **project.save** with the returned revision. The editor records a single Undo entry.
+
+Use **event.add** on the active scene's main graph before adding the handler or sender nodes. Choose an unused integer ID from 100000 through 199999 and a unique event name. The optional **parameters** array accepts up to 32 named typed ports with optional defaults. Omit it for an event without payload. A timeline cue broadcasts the defaults. To reuse an existing event, take its ID from **chapter.read** and inspect its parameters in **project.read** with **section** set to **graph**. After applying, the editor lists the event in **Scene → Cutscene Timeline… → Broadcast event**.
+
+- **cutscene.set** accepts up to 255 cues in game seconds. Equal times execute in array order. A camera cut uses `{"kind":"camera","time":0,"camera":"intro"}`. An animation uses `{"kind":"animation","time":0,"entity":"actor","clip":"Wave","loop":true}`. The final actor binding can reference an **animation.set** copy created in the batch. Sound cues need a sound ID, voice name and loop flag. A **stop_sound** cue refers to a previously started voice. An **event** cue broadcasts a numeric project event ID. Set **cues** to `[]` to remove the timeline. [Cutscene Timeline](camera.md)
+- **dialogue.set** accepts up to 64 lines with up to four choices each. Declare Boolean conditions before the dialogue operation. All lines must be reachable from **entry** and have a route to an ending. An empty **choices** array ends the branch. The editor reserves the scene or global string variable named by **output** for the current line ID. Set **dialogue** to `null` to remove the conversation and retain the variable for graph references. [Dialogue editor](dialogue.md)
+
+## Set scene weather
+
+Use `{"op":"weather.set","weather":{"kind":"storm","particles":8192,"intensity":0.6,"friction_multiplier":0.5}}` in an edit batch to replace the scene weather. Read **describe** for the available kinds and numeric controls. **intensity_variable** can reference a numeric scene variable created in that batch. Use `{"op":"weather.set","weather":null}` to disable weather. [Weather settings](weather.md)
 
 ## Author an app
 

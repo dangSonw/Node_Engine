@@ -53,11 +53,43 @@ def scene_references(scene):
             if item.get('ne-model'): yield item.get('ne-model'),template['name']
             if item.tag=='img': yield item.get('src'),template['name']
     features=scene.get('features',{})
+    for source, variant in features.get('3d', {}).get('lod', {}).get('models', {}).items():
+        yield variant, f'LOD / {source}'
     yield features.get('3d',{}).get('environment',{}).get('atlas'),'Reflection probe'
     yield features.get('3d',{}).get('pbr',{}).get('normal_map'),'PBR'
     two=features.get('2d',{})
     for source in (two,two.get('tilemap',{})):
         for path in source.get('runtime_textures',[]): yield path,'Runtime texture'
+
+
+def wired_spawn_meshes(graph):
+    """Resolve String and Concat Strings nodes with literal inputs only."""
+    nodes = {node['id']: node for node in graph.get('nodes', [])}
+    strings = {key for key, node in nodes.items() if node.get('type') in (3003, 3052)}
+    if not strings:
+        return
+    consumers = {}
+    shared = set()
+    for link in graph.get('links', []):
+        source, output = link['from']
+        target, port = link['to']
+        strings.discard(target)  # A connected input can change at runtime.
+        if output == 'Value' and port == 'Mesh' and nodes.get(target, {}).get('type') == 8010:
+            consumers.setdefault(source, []).append(target)
+        else:
+            shared.add(source)
+    for key, targets in consumers.items():
+        if key not in strings:
+            continue
+        source = nodes[key]
+        values = source.get('values', {})
+        if source['type'] == 3003:
+            path = values.get('Value')
+        else:
+            a, b = values.get('A', ''), values.get('B', '')
+            path = a + b if isinstance(a, str) and isinstance(b, str) else None
+        if isinstance(path, str) and path:
+            yield source, path, targets, key in shared
 
 
 def asset_report(root,manifest,documents):
@@ -73,11 +105,16 @@ def asset_report(root,manifest,documents):
     for sid,doc in documents.items():
         for path,owner in scene_references(doc['scene']):
             if path: record(path).users.add(f'{sid} / {owner}')
+        lod = doc['scene'].get('features', {}).get('3d', {}).get('lod', {})
+        for source, variant in lod.get('models', {}).items():
+            record(source).dependencies.add(variant)
         for graph in (doc['graph'],*(f.get('graph',{}) for f in doc['graph'].get('functions',[]))):
             for node in graph.get('nodes',[]):
                 path=node.get('values',{}).get('Mesh','')
                 if node.get('type')==8010 and isinstance(path,str) and path:
                     record(path).users.add(f"{sid} / Spawn Entity / {node['id']}")
+            for _, path, targets, _ in wired_spawn_meshes(graph):
+                record(path).users.update(f'{sid} / Spawn Entity / {target}' for target in targets)
     pending=list(records)
     for relative in pending:
         entry=records[relative]

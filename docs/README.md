@@ -1,6 +1,6 @@
 # NodeEngine documentation
 
-Start with the [Windows installation and first project](getting-started.md). The [1.7.0 release notes](release-1.7.0.md) cover Willowmere, landscape editing and native rendering.
+Start with the [Windows installation and first project](getting-started.md). The [1.8.2 source notes](release-1.8.2.md) cover authoring, runtime and export changes. The [1.7.0 release notes](release-1.7.0.md) cover Willowmere, landscape editing and native rendering.
 
 | Task | Guides |
 |---|---|

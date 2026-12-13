@@ -8,6 +8,25 @@ from editor.ui.asset_browser import AssetInspector,MODEL_MIME
 from editor.ui.main_window import MainWindow
 
 
+def test_lod_dependencies_across_scenes_and_direct_users(tmp_path):
+    path = create_starter_project(tmp_path/'LOD', 'LOD', 'sandbox')
+    manifest, graph, scene = load_project(path)
+    cube, ground = [entity['mesh'] for entity in scene['entities'] if 'mesh' in entity]
+    missing = 'assets/models/missing.glb'
+    scene['features']['3d']['lod'] = {'models': {cube: ground}}
+    other = {'features': {'3d': {'lod': {'models': {cube: missing, ground: missing}}}}}
+    report = asset_report(path.parent, manifest, {
+        'main': dict(graph=graph, scene=scene),
+        'other': dict(graph={}, scene=other),
+    })
+
+    assert {ground, missing} <= report[cube].dependencies
+    assert {'main / Ground', f'main / LOD / {cube}'} <= report[ground].users
+    assert {'assets/models/grid.png', missing} <= report[ground].dependencies
+    assert report[missing].users == {f'other / LOD / {cube}', f'other / LOD / {ground}'}
+    assert 'File missing' in report[missing].problems
+
+
 def test_dependencies_budgets_and_asset_drop(app,tmp_path):
     path=create_starter_project(tmp_path/'Sandbox','Sandbox','sandbox')
     manifest,graph,scene=load_project(path)

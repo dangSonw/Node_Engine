@@ -18,6 +18,10 @@ bool SaveVariable(Ctx&, std::string slot, std::string name);
 bool LoadVariable(Ctx&, std::string slot, std::string name);
 bool SaveVariables(Ctx&, std::string slot, Array<std::string> names);
 bool LoadVariables(Ctx&, std::string slot, Array<std::string> names);
+bool SaveProgress(Ctx&, const std::string& slot, std::int64_t schema, const Array<std::string>& names);
+bool LoadProgress(Ctx&, const std::string& slot, std::int64_t schema, const Array<std::string>& names,
+                  const Map<std::string>& previous_names);
+std::int64_t GetProgressVersion(Ctx&, const std::string& slot);
 bool SaveJson(Ctx&, std::string slot, std::string key, std::string text);
 std::string LoadJson(Ctx&, std::string slot, std::string key);
 std::int64_t GetSaveVersion(Ctx&, std::string slot);

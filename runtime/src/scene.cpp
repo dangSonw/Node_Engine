@@ -1,5 +1,6 @@
 #define GLM_ENABLE_EXPERIMENTAL
 #include "runtime.hpp"
+#include "weather.hpp"
 #include "prefab_edits.hpp"
 #include <flecs.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -46,6 +47,18 @@ void ValidateFeatureMetadata(const Json& features) {
     if(!features.is_object()) throw std::runtime_error("Scene features must be an object");
     const auto& three_d=features.value("3d",Json::object());
     if(!three_d.is_object()) throw std::runtime_error("Scene 3d features must be an object");
+    if(three_d.contains("weather")) {
+        const auto& weather=three_d.at("weather");
+        ValidateWeather(weather);
+        if(weather.contains("intensity_variable"))
+            Text(weather.at("intensity_variable").get<std::string>(),128,"weather intensity variable");
+    }
+    if(auto post=three_d.find("post_process");post!=three_d.end()) {
+        if(!post->is_object()) throw std::runtime_error("Post processing must be an object");
+        for(const auto* option:{"enabled","fxaa","taa"})
+            if(post->contains(option) && !post->at(option).is_boolean())
+                throw std::runtime_error(std::string("Post processing ")+option+" must be boolean");
+    }
     if(three_d.contains("pbr")) {
         const auto& pbr=three_d.at("pbr");
         if(!pbr.is_object()) throw std::runtime_error("PBR feature must be an object");
@@ -137,11 +150,52 @@ void ValidateFeatureMetadata(const Json& features) {
         throw std::runtime_error("Invalid autosave interval");
 }
 }
+struct SurfaceDrying {
+    double seconds=0, retained=0;
+    void advance(double level,double dt) {
+        if(seconds>0) retained=std::max(level,retained-dt/seconds);
+    }
+    void restore(const Json& value) {
+        const double level=FromJson<double>(value);
+        if(!std::isfinite(level) || level<0 || level>1 || (level>0 && seconds==0))
+            throw std::runtime_error("Invalid retained weather in checkpoint");
+        retained=level;
+    }
+};
+struct WeatherZone {
+    glm::vec4 bounds;
+    float strength;
+    SurfaceDrying drying;
+};
+static WeatherZone ReadWeatherZone(const Json& zone) {
+    if(!zone.is_object() || !zone.contains("min") || !zone.contains("max") ||
+       !zone.contains("dry_seconds") || zone.size()!=(zone.contains("surface")?4u:3u))
+        throw std::runtime_error("Invalid weather zone fields");
+    auto coordinate=[](const Json& pair) {
+        if(!pair.is_array() || pair.size()!=2)
+            throw std::runtime_error("Invalid weather zone XZ pair");
+        for(const auto& value:pair)
+            if(!value.is_number() || !std::isfinite(value.get<double>()) || std::abs(value.get<double>())>1e6)
+                throw std::runtime_error("Invalid weather zone coordinate");
+        return glm::vec2(pair[0].get<float>(),pair[1].get<float>());
+    };
+    const auto lower=coordinate(zone.at("min")),upper=coordinate(zone.at("max"));
+    if(lower.x>=upper.x || lower.y>=upper.y)
+        throw std::runtime_error("Invalid weather zone bounds");
+    const auto seconds=FromJson<double>(zone.at("dry_seconds"));
+    const auto strength=zone.contains("surface")?FromJson<double>(zone.at("surface")):1.;
+    if(!std::isfinite(seconds) || seconds<0 || seconds>86400 ||
+       !std::isfinite(strength) || strength<0 || strength>1)
+        throw std::runtime_error("Invalid weather zone dry_seconds or surface");
+    return {glm::vec4(lower,upper),float(strength),{seconds}};
+}
 struct SceneWorld {
     flecs::world world;
     // Lookup contains handles only: component storage belongs exclusively to Flecs.
     std::map<std::string,ecs_entity_t> index;
     std::set<std::string> used, assets;
+    std::map<std::string,Vec2> mesh_cells;
+    std::map<std::string,std::vector<std::string>> lod_dependencies;
     std::uint64_t serial=0;
     ecs_entity_t scene=0;
     std::string active_camera;
@@ -157,6 +211,9 @@ struct SceneWorld {
     // native scene snapshot so headless, preview and exported hosts agree on
     // the same 2D/3D/game/editor contracts.
     Json features=Json::object();
+    SurfaceDrying drying;
+    std::vector<WeatherZone> weather_zones;
+    float surface_preset=0;
     Json prefab_assets=Json::array(), prefab_templates=Json::array();
     std::set<std::string> destroying;
     bool editing_destruction=false, flushing_edits=false;
@@ -551,6 +608,35 @@ std::shared_ptr<SceneWorld> CreateSceneWorld(const Json& scene,const Json& ident
         if(!value.is_object()) throw std::runtime_error("Scene feature section must be an object: "+name);
     }
     ValidateFeatureMetadata(result->features);
+    if(auto three=result->features.find("3d");three!=result->features.end() && three->contains("weather")) {
+        const auto& config=three->at("weather");
+        const auto& preset=WeatherProfile(config);
+        result->surface_preset=std::max(preset.wetness,preset.snow);
+        if(result->surface_preset>0) result->drying.seconds=config.value("dry_seconds",0.);
+        if(auto zones=config.find("zones");zones!=config.end()) {
+            if(!zones->is_array() || zones->size()>MaxSurfaceZones || (!zones->empty() && !result->surface_preset))
+                throw std::runtime_error("Invalid weather zones for preset");
+            result->weather_zones.reserve(zones->size());
+            for(const auto& zone:*zones) result->weather_zones.push_back(ReadWeatherZone(zone));
+        }
+    }
+    if(auto game=result->features.find("gameplay");game!=result->features.end() && game->contains("world_streaming")) {
+        const auto& stream=game->at("world_streaming");
+        for(const auto field:{"cache_mib","prefetch_mib","upload_mib_per_frame"}) {
+            if(auto budget=stream.find(field);budget!=stream.end() &&
+               (!budget->is_number_integer() || *budget<0 || *budget>512))
+                throw std::runtime_error(std::string("Invalid world streaming ")+field);
+        }
+        if(auto cells=stream.find("entity_cells");cells!=stream.end()) {
+            if(!cells->is_object() || cells->size()>65536) throw std::runtime_error("Invalid streaming entity_cells");
+            for(const auto& [id,cell]:cells->items()) {
+                Text(id,128,"streaming entity");
+                if(!cell.is_array() || cell.size()!=2 || !cell[0].is_number_integer() || !cell[1].is_number_integer())
+                    throw std::runtime_error("Invalid streaming entity cell");
+                result->mesh_cells.emplace(id,FromJson<Vec2>(cell));
+            }
+        }
+    }
     const auto three=result->features.value("3d",Json::object());
     if(auto lod=three.find("lod");lod!=three.end()) {
         const auto& models=lod->at("models");
@@ -558,7 +644,8 @@ std::shared_ptr<SceneWorld> CreateSceneWorld(const Json& scene,const Json& ident
         if(!models.is_object() || models.size()>1024 || !(radius>=0 && radius<=10000))
             throw std::runtime_error("Invalid model LOD settings");
         const auto pixels=lod->value("screen_pixels",Json::object());
-        if(!pixels.is_object() || lod->value("pixel_bias",1.)<.25 || lod->value("pixel_bias",1.)>3.)
+        if(!pixels.is_object() || lod->value("pixel_bias",1.)<.25 || lod->value("pixel_bias",1.)>3. ||
+           lod->value("hysteresis",.08)<0 || lod->value("hysteresis",.08)>.4)
             throw std::runtime_error("Invalid screen-space model detail");
         for(const auto& [key,limit]:pixels.items())
             if(!models.contains(key) || !limit.is_number() || !(limit>0 && limit<=16384))
@@ -570,6 +657,11 @@ std::shared_ptr<SceneWorld> CreateSceneWorld(const Json& scene,const Json& ident
                std::find(relative.begin(),relative.end(),"..")!=relative.end())
                 throw std::runtime_error("LOD model must be relative to project");
             result->assets.insert(path);
+            if(!result->mesh_cells.empty()) {
+                result->lod_dependencies[entry.key()].push_back(path);
+                if(lod->value("enhance_near",false) && !pixels.contains(entry.key()))
+                    result->lod_dependencies[path].push_back(entry.key());
+            }
         }
     }
     result->tilemaps=scene.value("tilemap_assets",Json::array());
@@ -1348,11 +1440,58 @@ Array<EntityRef> FindEntitiesByTag(Ctx& c,std::string tag) {
     for(const auto& [id,handle]:World(c).index) if(World(c).world.entity(handle).get<Tags>().values.contains(tag)) result.push_back({id});
     return result;
 }
+static bool CellLoaded(const Ctx& c,Vec2 cell) {
+    return std::binary_search(c.streamed_chunks.begin(),c.streamed_chunks.end(),cell,
+        [](Vec2 a,Vec2 b){return std::tie(a.x,a.y)<std::tie(b.x,b.y);});
+}
+static bool InResidentCell(const Ctx& c,const std::string& id) {
+    const auto& cells=World(c).mesh_cells;
+    auto cell=cells.find(id);
+    return cell==cells.end() || CellLoaded(c,cell->second);
+}
+static bool InAdjacentCell(const Ctx& c,const std::string& id) {
+    const auto& cells=World(c).mesh_cells;
+    auto cell=cells.find(id);
+    if(cell==cells.end() || CellLoaded(c,cell->second)) return false;
+    for(int x=-1;x<=1;++x)
+        for(int y=-1;y<=1;++y)
+            if(CellLoaded(c,cell->second+Vec2{x,y})) return true;
+    return false;
+}
+bool StreamsMeshes(const Ctx& c) { return !World(c).mesh_cells.empty(); }
+static std::set<std::string> CellMeshes(const Ctx& c,bool (*select)(const Ctx&,const std::string&)) {
+    auto& world=World(c);
+    std::set<std::string> required;
+    std::vector<std::string> pending;
+    auto include=[&](const std::string& mesh) {
+        if(required.insert(mesh).second) pending.push_back(mesh);
+    };
+    world.world.each([&](const Identity& identity,const Mesh& mesh) {
+        if(!mesh.asset.empty() && select(c,identity.id)) include(mesh.asset);
+    });
+    // Follow LOD chains, including reverse upgrades, once per unique asset.
+    while(!pending.empty()) {
+        auto dependencies=world.lod_dependencies.find(pending.back());
+        pending.pop_back();
+        if(dependencies!=world.lod_dependencies.end())
+            for(const auto& path:dependencies->second) if(world.assets.contains(path)) include(path);
+    }
+    return required;
+}
+std::set<std::string> ResidentMeshes(const Ctx& c) {
+    if(!StreamsMeshes(c)) return SceneMeshes(c);
+    return CellMeshes(c,InResidentCell);
+}
+std::set<std::string> AdjacentMeshes(const Ctx& c) {
+    if(c.streamed_chunks.empty()) return {};
+    return CellMeshes(c,InAdjacentCell);
+}
 std::vector<RenderEntity> RenderEntities(const Ctx& c) {
     std::vector<RenderEntity> result;
     auto& w=World(c);
     // Iterate Flecs component tables; spawned/cloned entities render immediately.
     w.world.each([&](const Identity& identity,const Mesh& mesh) {
+        if(!w.mesh_cells.empty() && !InResidentCell(c,identity.id)) return;
         if(!IsEntityActive(c,{identity.id})) return;
         auto e=Handle(c,identity.id);
         for(auto p=e; p.id(); p=p.target(flecs::ChildOf)) if(!p.get<Mesh>().visible) return;
@@ -1562,6 +1701,52 @@ void AdvanceSpriteStates(Ctx& c) {
 }
 Json TilemapAssets(const Ctx& c) { return World(c).tilemaps; }
 const Json& FeatureMetadata(const Ctx& c) { return World(c).features; }
+void AdvanceSurfaceWeather(Ctx& c) {
+    auto& world=World(c);
+    if(world.drying.seconds==0 && world.weather_zones.empty()) return;
+    const auto& weather=world.features.at("3d").at("weather");
+    const auto level=double(WeatherIntensity(weather,c));
+    world.drying.advance(level,c.dt);
+    for(auto& zone:world.weather_zones) zone.drying.advance(level,c.dt);
+}
+SurfaceLevels SceneSurfaceLevels(const Json& config,const Ctx& c,float intensity) {
+    const auto& world=World(c);
+    const float strength=config.value("surface",1.f);
+    auto coverage=[&](const SurfaceDrying& drying) {
+        return world.surface_preset*(strength*std::max(intensity,float(drying.retained)));
+    };
+    SurfaceLevels levels;
+    levels.background=coverage(world.drying);
+    for(const auto& zone:world.weather_zones)
+        levels.regions[levels.count++]={zone.bounds,coverage(zone.drying)*zone.strength};
+    return levels;
+}
+void SaveSurfaceWeather(const Ctx& c,Json& clock) {
+    const auto& world=World(c);
+    if(world.weather_zones.empty()) {
+        if(world.drying.retained>0) clock["retained_weather"]=world.drying.retained;
+        return;
+    }
+    // The scene snapshot fixes the zone order. Include zeroes to preserve
+    // the positions of dry zones between wet ones.
+    Json levels=Json::array({world.drying.retained});
+    for(const auto& zone:world.weather_zones) levels.push_back(zone.drying.retained);
+    clock["retained_weather"]=std::move(levels);
+}
+void RestoreSurfaceWeather(Ctx& c,const Json& clock) {
+    auto& world=World(c);
+    const auto saved=clock.find("retained_weather");
+    if(world.weather_zones.empty()) {
+        if(saved==clock.end()) return;
+        world.drying.restore(*saved);
+        if(world.drying.retained==0) throw std::runtime_error("Invalid retained weather in checkpoint");
+        return;
+    }
+    if(saved==clock.end() || !saved->is_array() || saved->size()!=1+world.weather_zones.size())
+        throw std::runtime_error("Invalid retained weather zones in checkpoint");
+    world.drying.restore(saved->at(0));
+    for(size_t i=0;i<world.weather_zones.size();++i) world.weather_zones[i].drying.restore(saved->at(i+1));
+}
 std::set<std::string> SceneMeshes(const Ctx& c) {
     auto result=World(c).assets;
     for(const auto& tilemap:World(c).tilemaps) result.insert("@tilemap:"+tilemap.at("id").get<std::string>());

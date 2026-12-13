@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "weather.hpp"
 #include <type_traits>
 
 namespace rt {
@@ -107,6 +108,7 @@ Json GameCheckpoint(const Ctx& c,const Json& program) {
         {"audio",AudioCheckpoint(c)},{"ui",UiCheckpoint(c)},{"physics",PhysicsStateCheckpoint(c)},{"animation",AnimationSnapshot(c)},
         {"random",RandomCheckpoint(c)},{"flow",FlowCheckpoint(c)},{"clock",{{"frame",c.frame},{"time",c.time},{"dt",c.dt},{"self",c.self},
             {"scale",c.time_scale},{"real_time",c.real_time},{"unscaled_dt",c.unscaled_dt},{"paused",c.world_paused}}}};
+    SaveSurfaceWeather(c,saved["clock"]);
     if(c.continuations) saved["continuations"]=ContinuationCheckpoint(c);
     if(c.scenes) saved["scene_session"]=SceneSessionSnapshot(c);
     check(saved.dump().size()<=64*1024*1024,"Game checkpoint exceeds 64 MiB"); return saved;
@@ -127,7 +129,8 @@ Ctx StageGameCheckpoint(const Ctx& current,const Json& program,const Json& saved
     if(source.continuations) fields(shape,{"version","program","scene","identity","input","events","audio","ui","physics","animation","random","flow","continuations","clock"});
     else fields(shape,{"version","program","scene","identity","input","events","audio","ui","physics","animation","random","flow","clock"});
     const auto& clock=saved.at("clock");
-    if(clock.contains("paused")) fields(clock,{"frame","time","dt","self","scale","real_time","unscaled_dt","paused"});
+    if(clock.contains("retained_weather")) fields(clock,{"frame","time","dt","self","scale","real_time","unscaled_dt","paused","retained_weather"});
+    else if(clock.contains("paused")) fields(clock,{"frame","time","dt","self","scale","real_time","unscaled_dt","paused"});
     else fields(clock,{"frame","time","dt","self","scale","real_time","unscaled_dt"});
     const bool paused=clock.contains("paused") ? FromJson<bool>(clock.at("paused")) : false;
     const auto& frame=clock.at("frame");
@@ -144,6 +147,7 @@ Ctx StageGameCheckpoint(const Ctx& current,const Json& program,const Json& saved
     next.time=time; next.dt=dt; next.frame=frame.get<uint64_t>(); next.self=self.id;
     next.time_scale=scale; next.real_time=real; next.unscaled_dt=unscaled;
     next.world_paused=paused;
+    RestoreSurfaceWeather(next,clock);
     next.functions=source.functions; next.budget=current.budget; next.remaining=next.budget;
     next.flow_nodes=source.flow_nodes;
     next.fixed_update=source.fixed_update;

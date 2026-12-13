@@ -3,6 +3,7 @@
 #include <SDL3_mixer/SDL_mixer.h>
 #include <array>
 #include <fstream>
+#include <optional>
 #include <regex>
 
 namespace rt {
@@ -40,11 +41,19 @@ struct Voice {
     uint64_t serial=0,mixed_frames=0;
     ~Voice() { if(track) MIX_DestroyTrack(track); }
 };
+using Surface=std::array<double,2>;
+struct ContactSound {
+    std::optional<Surface> first,second;
+    std::string dry,wet,voice;
+    double min_speed,volume;
+};
 }
 struct AudioSystem {
     Json assets=Json::array();
     std::map<std::string,std::unique_ptr<Sound>> sounds;
     std::map<std::string,std::unique_ptr<Voice>> voices;
+    std::vector<ContactSound> contacts;
+    bool wet_contacts=false;
     MIX_Mixer* mixer=nullptr;
     SDL_AudioStream* output=nullptr;
     bool initialized=false,device_initialized=false,prepared=false;
@@ -114,8 +123,64 @@ std::shared_ptr<AudioSystem> CreateAudioSystem(const Json& values) {
     }
     auto result=std::make_shared<AudioSystem>(); result->assets=values; return result;
 }
+static std::optional<Surface> ReadSurface(const Json& value) {
+    if(value.is_null()) return std::nullopt;
+    check(value.is_array() && value.size()==2,"Contact surface requires friction and restitution");
+    const auto friction=FromJson<double>(value[0]), restitution=FromJson<double>(value[1]);
+    check(friction>=0 && friction<=10 && restitution>=0 && restitution<=1,"Invalid contact surface");
+    return Surface{friction,restitution};
+}
+static void LoadContactSounds(Ctx& c,AudioSystem& audio) {
+    if(!c.world) return;
+    const auto& features=FeatureMetadata(c);
+    const auto gameplay=features.find("gameplay");
+    if(gameplay==features.end() || !gameplay->contains("contact_sounds")) return;
+    const auto& rules=gameplay->at("contact_sounds");
+    check(rules.is_array() && rules.size()<=32,"At most 32 contact sounds are allowed");
+    for(const auto& rule:rules) {
+        check(rule.is_object() && rule.size()==6,"Invalid contact sound fields");
+        ContactSound sound;
+        sound.first=ReadSurface(rule.at("first"));
+        sound.second=ReadSurface(rule.at("second"));
+        if(sound.second<sound.first) std::swap(sound.first,sound.second);
+        for(const auto& previous:audio.contacts)
+            check(previous.first!=sound.first || previous.second!=sound.second,"Duplicate contact surface pair");
+        sound.dry=rule.at("dry").get<std::string>();
+        sound.wet=rule.at("wet").get<std::string>();
+        check(SoundExists(c,sound.dry) && (sound.wet.empty() || SoundExists(c,sound.wet)),"Unknown contact sound asset");
+        sound.min_speed=FromJson<double>(rule.at("min_speed"));
+        check(sound.min_speed>=.01 && sound.min_speed<=10000,"Invalid minimum contact speed");
+        sound.volume=FromJson<double>(rule.at("volume"));
+        gain(sound.volume);
+        sound.voice="contact_"+std::to_string(audio.contacts.size()+1);
+        audio.wet_contacts|=!sound.wet.empty() && sound.volume>0;
+        audio.contacts.push_back(std::move(sound));
+    }
+}
+bool HasWetContactSounds(const Ctx& c) { return c.audio && c.audio->wet_contacts; }
+void PlayContactSounds(Ctx& c) {
+    if(!c.audio || c.audio->contacts.empty()) return;
+    auto& audio=*c.audio;
+    for(const auto& impact:c.physics->contacts()) {
+        if(impact.sensor || impact.phase!="enter" || impact.closing_speed<=0) continue;
+        const auto first=c.physics->surface(impact.first),second=c.physics->surface(impact.second);
+        for(const auto& rule:audio.contacts) {
+            const auto matches=[&](const Surface& a,const Surface& b) {
+                return (!rule.first || *rule.first==a) && (!rule.second || *rule.second==b);
+            };
+            if(!matches(first,second) && !matches(second,first)) continue;
+            if(rule.volume==0 || impact.closing_speed<rule.min_speed) break;
+            if(!audio.voices.contains(rule.voice) && audio.voices.size()>=256) break;
+            if(IsSoundPlaying(c,rule.voice) || IsSoundPaused(c,rule.voice)) break;
+            const auto& id=impact.wet && !rule.wet.empty() ? rule.wet : rule.dry;
+            PlaySound(c,id,rule.voice,false,rule.volume);
+            break;
+        }
+    }
+}
 void PrepareAudio(Ctx& c,const std::filesystem::path& root,bool playback) {
     auto& a=system(c); check(!a.prepared,"Audio is already prepared");
+    LoadContactSounds(c,a);
     if(a.assets.empty()) { a.prepared=true; return; }
     sdl(MIX_Init(),"Initialize SDL_mixer"); a.initialized=true;
     a.mixer=MIX_CreateMixer(&format); sdl(a.mixer,"Create audio mixer");
@@ -340,6 +405,7 @@ void RestoreAudioCheckpoint(Ctx& c,const Json& saved,const std::filesystem::path
     a.reconstructing=false; a.history=history; a.history_frames=replay_frames; a.history_calls=replay_calls;
     a.master=master; a.fraction=fraction; a.frames=frames;
     check(AudioCheckpoint(next)==saved,"Audio checkpoint history disagrees with voice state");
+    LoadContactSounds(c,a);
     c.audio=std::move(next.audio);
 }
 }

@@ -130,6 +130,23 @@ def test_invalid_game_id_creates_nothing(tmp_path,game):
     assert not state['persistence']['success'] and not (tmp_path/'saves').exists()
 
 
+def test_reopen_recovers_only_interrupted_writes(tmp_path):
+    run(tmp_path, graph(('Save Variable', dict(Slot=SLOT, Name='score'))), {'score': 42.})
+    slot = file_at(tmp_path)
+    saved = slot.read_bytes()
+    partial = slot.parent/'.write-12345-6.tmp'
+    partial.write_bytes(b'partial save')
+    directory = slot.parent/'.write-1-2.tmp'
+    directory.mkdir()
+    unrelated = ['.write-1.tmp', '.write-0-1.tmp', '.write-999-0.tmp', '.write-5-3.tmp.bak',
+                 '.write-5-a.tmp', '.write-20-4-1.tmp', '.write-1-.tmp', '.write-01-2.tmp']
+    for name in unrelated:
+        (slot.parent/name).write_bytes(b'keep')
+    assert run(tmp_path, graph())['persistence']['success']
+    assert not partial.exists() and directory.is_dir() and slot.read_bytes() == saved
+    assert all((slot.parent/name).read_bytes() == b'keep' for name in unrelated)
+
+
 def test_blocked_replacement_keeps_previous_save_and_cleans_temporary(tmp_path):
     if os.name!='nt': pytest.skip('Windows readonly replacement failure')
     import ctypes
@@ -157,9 +174,12 @@ def test_another_process_lock_prevents_lost_updates(tmp_path):
     kernel.CloseHandle.argtypes=[ctypes.c_void_p]
     handle=kernel.CreateFileW(str(path.parent/'.storage.lock'),0xC0000000,0,None,3,128,None)
     assert handle not in (None,ctypes.c_void_p(-1).value)
+    active = path.parent/'.write-1-2.tmp'
+    active.write_bytes(b'writing')
     try:
         state=run(tmp_path,graph())
         assert not state['persistence']['success'] and 'lock' in state['persistence']['error']
+        assert active.read_bytes() == b'writing'
         assert path.read_bytes()==before
     finally: kernel.CloseHandle(handle)
 

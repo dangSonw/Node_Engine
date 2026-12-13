@@ -1,10 +1,7 @@
 # Notices for native game binaries that ship independently of the editor.
-function(node_engine_notice source name)
-  add_custom_command(TARGET node_audio_assets POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/licenses"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/${source}"
-            "${CMAKE_CURRENT_BINARY_DIR}/licenses/${name}" VERBATIM)
-endfunction()
+macro(node_engine_notice source name)
+  node_stage_asset(audio "${CMAKE_CURRENT_SOURCE_DIR}/${source}" "licenses/${name}")
+endmacro()
 node_engine_notice("LICENSE" "NodeEngine.txt")
 node_engine_notice("deps/flecs-4.1.6/LICENSE" "Flecs.txt")
 node_engine_notice("deps/glm-1.0.1/copying.txt" "GLM.txt")

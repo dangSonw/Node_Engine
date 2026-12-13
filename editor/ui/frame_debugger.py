@@ -28,6 +28,15 @@ class FrameDebugger(QDialog):
         self.notes = [f"{frame['draws']} mesh draws · {frame['triangles']:,} triangles",depth_info,
                       ' · '.join(filter(None,['Output', 'HDR tonemap' if frame.get('hdr') else '', 'Upscale' if frame['scaled'] else '',
                                              'UI composite' if frame['ui'] else '']))]
+        if frame.get('animation_uploaded_poses'):
+            self.notes[0] += (
+                f"\nAnimation · {frame['animation_uploaded_poses']} updated poses"
+                f" · {frame.get('animation_compute_poses', 0)} on GPU"
+                f" · {frame.get('animation_dispatches', 0)} dispatches"
+                f" · {frame['animation_upload_bytes']:,} B uploaded"
+            )
+            if frame.get('animation_output_bytes'):
+                self.notes[0] += f" · {frame['animation_output_bytes']:,} B compute output"
         layout = QVBoxLayout(self)
         self.stage = QComboBox()
         self.stage.addItems(['Mesh pass · color','Mesh pass · depth','Final output · color'])

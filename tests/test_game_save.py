@@ -87,6 +87,49 @@ def test_program_and_resource_identity_reject_changes(tmp_path,saved_game):
     assert path.read_bytes()==raw
 
 
+@pytest.mark.parametrize('zones', [False, True])
+def test_weather_drying_survives_checkpoint_and_resume(tmp_path, saved_game, zones):
+    from editor.core.builder import GraphBuilder
+
+    project = tmp_path/'game'
+    shutil.copytree(saved_game[0], project)
+    _, graph, scene = load_project(ROOT/'examples/game_save_demo/project.json')
+    weather = dict(kind='storm', intensity_variable='rain', dry_seconds=1.)
+    if zones:
+        weather['dry_seconds'] = 0.
+        weather['zones'] = [dict(min=[i, -2], max=[i+1, 2], dry_seconds=seconds)
+                            for i, seconds in enumerate((.125, 0., 2.))]
+    scene['features'] = {'3d': {'weather': weather}}
+    scene['variables']['rain'] = 1.
+    builder = GraphBuilder()
+    builder.graph = graph
+    builder.add('clear', 'On Key Pressed', Filter='C')
+    builder.add('stop', 'Set Variable', Name='rain', Value=0.)
+    builder.connect('clear', 'Out', 'stop', 'In')
+    save_json(project/'game.ir.json', builder.compile(scene))
+    store = tmp_path/'resume'
+    replay = [dict(frame=1, button='C', down=True), dict(frame=3, button='S', down=True),
+              dict(frame=4, button='S', down=False), dict(frame=15, button='S', down=True)]
+    save_json(project/'input.json', dict(version=1, events=replay))
+    assert run(project, store, 4, True)['persistence']['success']
+    def level(root):
+        return json.loads(slot(root).read_bytes())['checkpoint']['clock']['retained_weather']
+    assert level(store) == pytest.approx([0., .6, 0., .975] if zones else 1 - 3/60)
+    resumed = run(project, store, 12, True)
+    uninterrupted = run(project, tmp_path/'baseline', 16, True)
+    assert resumed['frame'] == uninterrupted['frame'] == 16
+    assert level(store) == level(tmp_path/'baseline') == pytest.approx([0., 0., 0., .875] if zones else .75)
+    if zones:
+        checkpoint = json.loads(slot(store).read_bytes())
+        for broken in (1., [0., 0.], [0., 0., .5, .875], [0., 0., 0., 1.5]):
+            checkpoint['checkpoint']['clock']['retained_weather'] = broken
+            save_json(slot(store), checkpoint)
+            before = slot(store).read_bytes()
+            state = run(project, store)
+            assert not state['persistence']['success'] and 'weather' in state['persistence']['error']
+            assert state['frame'] == 0 and slot(store).read_bytes() == before
+
+
 def test_hashes_binary_boundaries_and_unicode_resource_paths(tmp_path,saved_game):
     project,_,_=saved_game; changed=tmp_path/'project'; shutil.copytree(project,changed)
     for size in (0,1,55,56,63,64,65,65535,65536,65537):

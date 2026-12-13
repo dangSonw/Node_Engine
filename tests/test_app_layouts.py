@@ -10,6 +10,22 @@ from editor.core.portable_layout import export_android, layout_html
 from editor.core.projects import compile_project, project_snapshot
 
 
+@pytest.mark.parametrize('viewer', [False, True])
+def test_direct_apk_staging_matches_studio_export(tmp_path, monkeypatch, viewer):
+    from editor.app_build import prepare, stage_apk
+
+    project = create_app_project(tmp_path/'Source', 'Dự án thử', viewer)
+    monkeypatch.setattr('editor.core.portable_layout.secrets.token_urlsafe', lambda size: 'same-nonce')
+    archive, config = prepare(project, tmp_path)
+    staged = tmp_path/'staged'
+    assert stage_apk(project, staged) == config
+    with ZipFile(archive) as studio:
+        sources = {name for name in studio.namelist() if name.startswith('app/src/main/')}
+        assert {p.relative_to(staged).as_posix() for p in staged.rglob('*') if p.is_file()} == sources
+        for name in sources:
+            assert (staged/name).read_bytes() == studio.read(name)
+
+
 @pytest.mark.parametrize('viewer',[False,True])
 def test_app_starter_and_offline_exports(tmp_path, viewer):
     path=create_app_project(tmp_path/'Test App','Bộ điều khiển',viewer)

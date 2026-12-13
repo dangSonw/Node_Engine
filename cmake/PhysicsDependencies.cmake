@@ -33,8 +33,7 @@ function(node_engine_physics_dependencies)
   if(MINGW)
     target_link_options(node_physics INTERFACE -static)
   endif()
-  add_custom_target(node_physics_assets
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/licenses"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${jolt}/LICENSE" "${CMAKE_CURRENT_BINARY_DIR}/licenses/Jolt.txt")
+  node_stage_asset(physics "${jolt}/LICENSE" "licenses/Jolt.txt")
+  add_custom_target(node_physics_assets DEPENDS ${physics_files})
   add_dependencies(node_physics node_physics_assets)
 endfunction()

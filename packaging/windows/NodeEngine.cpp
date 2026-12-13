@@ -8,6 +8,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR arguments, int) {
     DWORD length = GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
     if (!length || length >= buffer.size()) return 1;
     const auto root = std::filesystem::path(buffer.data()).parent_path();
+    const auto update = root / L".nodeengine-installing";
+    if (GetFileAttributesW(update.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        MessageBoxW(nullptr, L"NodeEngine Setup has not finished. Wait for it to finish or rerun "
+                    L"Setup in the same folder if installation was interrupted.",
+                    L"NodeEngine", MB_ICONWARNING);
+        return 1;
+    }
     const auto python = root / L"python" / L"pythonw.exe";
     std::wstring command = L"\"" + python.wstring() + L"\" -B -m editor.main ";
     command += arguments;
