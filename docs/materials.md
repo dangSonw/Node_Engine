@@ -26,6 +26,42 @@ Material input fields on main-graph Set Material / Material Exists nodes offer a
 asset-name picker and store the stable ID. A missing ID remains visibly missing;
 it is never silently reassigned. Data wires can still supply IDs at runtime.
 
+## Surface Shader Graph
+
+Open **Scene > Surface Shader Graph…**. Each scene can run one graph on
+**All surfaces** or just the entities assigned to one shared material.
+Use **Export…** and **Import…** to reuse a JSON preset. Presets store asset IDs.
+When moving between projects, select replacements for missing assets before applying.
+
+For moving mist, create a material with alpha mode `blend`, assign it to a sprite,
+then select that material in the graph. Choose **Drifting fog** and click
+**Replace nodes**. Adjust `drift` X/Y for scrolling speed and `veil` X/Y for
+the two opacity thresholds. Scrub seconds or enable **Animate preview**.
+For rippling reflections, select a single-frame **Detail sprite**, then load
+**Water reflection**. This preset flips and distorts the chosen image.
+
+Enter upstream node IDs in A, B and C in order. Select an RGB output and optionally
+an **Alpha mask**. Its clamped red channel multiplies the existing alpha before
+the material's mask or blend operation. The 48-node limit includes disconnected
+nodes. Only nodes reachable from an output run on the GPU.
+
+- `Texture` includes the base tint. `SampleBase` reads raw RGB at A. Use
+  `LocalUV` with sprites to stay inside the selected atlas frame. `UV` uses
+  atlas coordinates. `SampleDetail` reads RGB from the second texture at A.
+- `Time` scales game seconds by XYZ. `PanUV` adds that offset to A.
+  `ScaleUV` multiplies A by XYZ and `Repeat` wraps each channel into [0, 1).
+  `Noise` uses A.xy with XY frequency and Z offset. `DistortUV` adds
+  `(B - 0.5) * XYZ` to A.
+- `Smoothstep` uses thresholds X and Y. `MaskMix` interpolates A and B
+  with C's red channel. `Dot` weights A by XYZ. `Fresnel` uses X as the rim
+  exponent. `WorldPosition` returns world coordinates.
+
+The 128 px swatch uses the first matching single-frame sprite or white,
+an approximate hemisphere normal and a unit plane for positions.
+Use Game Preview for scene lighting, camera, per-instance overrides and
+**Vertex wind**. Wind bends vertices above local Y = 0 on the selected
+material using the scene wind settings.
+
 ## Contract
 
 | Parameter | Meaning |
@@ -87,9 +123,9 @@ with only Windows system directories on PATH. Four input-replay checkpoints
 compare preview and compiled state and GPU bytes. Evidence is under
 `artifacts/validation/material-*`; see [validation report](validation-report.md).
 
-The renderer now has a scene-feature PBR path for metallic/roughness, emissive
-color, imported normal textures and up to four directional/point lights. The
-original base-color material asset remains the authoring surface; per-primitive
-material-slot authoring, runtime texture/UV replacement, external material files,
-multi-light clustering, authored Shader Graph/SDL_shadercross and the Materials
-graph workspace remain pending. Only Windows/Vulkan is verified.
+The scene PBR path handles metallic/roughness, emissive color and imported
+normal textures. The active light budget defaults to four and accepts 1–32.
+The [Surface Shader Graph](#surface-shader-graph) can target the scene or
+one shared material. Per-primitive material-slot editing, runtime texture
+replacement, external material files and clustered lighting remain pending.
+The validation above covers Windows/Vulkan.

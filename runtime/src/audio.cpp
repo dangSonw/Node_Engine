@@ -33,12 +33,35 @@ struct Sound {
     Sint64 frames=0;
     ~Sound() { if(data) MIX_DestroyAudio(data); }
 };
+struct SpatialRoute {
+    EntityRef source,listener;
+    double near_distance,far_distance,pan,blocked_gain,fade;
+    uint32_t mask;
+};
+struct SpatialMix {
+    double left=0,right=0,target_left=0,target_right=0,step=1;
+    bool blocked=false;
+};
+// The mixer runs synchronously in MIX_Generate. Its cooked PCM is already
+// converted to the mixer layout. The callback never queries or mutates the scene.
+void SDLCALL spatial_pcm(void* data,MIX_Track*,const SDL_AudioSpec* spec,float* pcm,int samples) {
+    auto& mix=*static_cast<SpatialMix*>(data);
+    if(spec->channels!=2) return;
+    for(int i=0;i+1<samples;i+=2) {
+        mix.left+=std::clamp(mix.target_left-mix.left,-mix.step,mix.step);
+        mix.right+=std::clamp(mix.target_right-mix.right,-mix.step,mix.step);
+        const float mono=.5f*(pcm[i]+pcm[i+1]);
+        pcm[i]=mono*static_cast<float>(mix.left);
+        pcm[i+1]=mono*static_cast<float>(mix.right);
+    }
+}
 struct Voice {
     MIX_Track* track=nullptr;
     std::string sound;
     bool loop=false;
     double volume=1;
     uint64_t serial=0,mixed_frames=0;
+    SpatialMix spatial;
     ~Voice() { if(track) MIX_DestroyTrack(track); }
 };
 using Surface=std::array<double,2>;
@@ -53,6 +76,8 @@ struct AudioSystem {
     std::map<std::string,std::unique_ptr<Sound>> sounds;
     std::map<std::string,std::unique_ptr<Voice>> voices;
     std::vector<ContactSound> contacts;
+    std::map<std::string,SpatialRoute> routes;
+    size_t spatial_limit=256;
     bool wet_contacts=false;
     MIX_Mixer* mixer=nullptr;
     SDL_AudioStream* output=nullptr;
@@ -178,9 +203,80 @@ void PlayContactSounds(Ctx& c) {
         }
     }
 }
+static void LoadSpatialAudio(const Ctx& c,AudioSystem& audio) {
+    if(!c.world) return;
+    const auto& features=FeatureMetadata(c);
+    auto section=features.find("3d");
+    if(section==features.end() || !section->contains("spatial_audio")) return;
+    const auto& config=section->at("spatial_audio");
+    check(config.is_object() && config.size()==2,"Invalid spatial audio configuration");
+    const auto& limit=config.at("limit");
+    check(limit.is_number_integer() && limit>=1 && limit<=256,"Spatial voice limit must be 1-256");
+    audio.spatial_limit=limit.get<size_t>();
+    const auto& routes=config.at("voices");
+    check(routes.is_object() && routes.size()<=256,"At most 256 spatial voices are allowed");
+    for(const auto& [id,settings]:routes.items()) {
+        name(id);
+        check(settings.is_object() && settings.size()==8,"Invalid spatial voice fields");
+        SpatialRoute route;
+        route.source.id=settings.at("source").get<std::string>();
+        route.listener.id=settings.at("listener").get<std::string>();
+        name(route.source.id); name(route.listener.id);
+        route.near_distance=FromJson<double>(settings.at("near"));
+        route.far_distance=FromJson<double>(settings.at("far"));
+        check(route.near_distance>=0 && route.near_distance<route.far_distance && route.far_distance<=1e7,
+              "Spatial sound requires 0 <= near < far <= 10000000");
+        route.pan=FromJson<double>(settings.at("pan")); gain(route.pan);
+        route.blocked_gain=FromJson<double>(settings.at("blocked_gain")); gain(route.blocked_gain);
+        route.fade=FromJson<double>(settings.at("fade"));
+        check(route.fade>=0 && route.fade<=60,"Spatial fade must be 0-60 seconds");
+        const auto& mask=settings.at("mask");
+        check(mask.is_number_integer() && mask>=0 && mask<=0xffffffffu,"Invalid spatial layer mask");
+        route.mask=mask.get<uint32_t>();
+        audio.routes.emplace(id,route);
+    }
+}
+static void UpdateSpatialAudio(Ctx& c,AudioSystem& audio) {
+    bool synced=false;
+    for(const auto& [key,route]:audio.routes) {
+        auto voice=audio.voices.find(key);
+        if(voice==audio.voices.end() || !MIX_TrackPlaying(voice->second->track)) continue;
+        auto& out=voice->second->spatial;
+        out.blocked=false;
+        out.target_left=out.target_right=0;
+        if(!EntityExists(c,route.listener) || !EntityExists(c,route.source) ||
+           !IsEntityActive(c,route.listener) || !IsEntityActive(c,route.source)) continue;
+        const auto listener=GetWorldMatrix(c,route.listener);
+        const Vec3 origin(listener[3]),right(listener[0]);
+        const Vec3 delta=GetWorldPosition(c,route.source)-origin;
+        const double distance=glm::length(delta);
+        if(!std::isfinite(distance) || distance>=route.far_distance) continue;
+        const double t=std::max(0.,(distance-route.near_distance)/(route.far_distance-route.near_distance));
+        double level=1.-t*t*(3.-2.*t);
+        double pan=0;
+        if(distance>1e-8 && glm::length(right)>1e-8)
+            pan=route.pan*std::clamp(glm::dot(glm::normalize(right),delta/distance),-1.,1.);
+        if(route.mask && route.blocked_gain<1 && distance>1e-6 && c.physics &&
+           glm::all(glm::lessThanEqual(glm::abs(origin),Vec3(1e9)))) {
+            if(!synced) { SyncPhysics(c); synced=true; }
+            if(c.physics) {
+                const auto hit=c.physics->raycast(origin,delta,route.mask,false,route.listener.id);
+                out.blocked=hit.hit && hit.entity!=route.source.id;
+                if(out.blocked) level*=route.blocked_gain;
+            }
+        }
+        out.target_left=level*std::sqrt(.5*(1.-pan));
+        out.target_right=level*std::sqrt(.5*(1.+pan));
+    }
+}
+static void BindSpatialVoice(Voice& voice,const SpatialRoute& route) {
+    voice.spatial.step=1./std::max(1.,route.fade*format.freq);
+    sdl(MIX_SetTrackCookedCallback(voice.track,spatial_pcm,&voice.spatial),"Set stereo sound placement");
+}
 void PrepareAudio(Ctx& c,const std::filesystem::path& root,bool playback) {
     auto& a=system(c); check(!a.prepared,"Audio is already prepared");
     LoadContactSounds(c,a);
+    LoadSpatialAudio(c,a);
     if(a.assets.empty()) { a.prepared=true; return; }
     sdl(MIX_Init(),"Initialize SDL_mixer"); a.initialized=true;
     a.mixer=MIX_CreateMixer(&format); sdl(a.mixer,"Create audio mixer");
@@ -242,11 +338,25 @@ void PlaySound(Ctx& c,std::string id,std::string channel,bool loop,double volume
     auto next=std::make_unique<Voice>(); next->sound=id; next->loop=loop; next->volume=volume;
     next->track=MIX_CreateTrack(a.mixer); sdl(next->track,"Create sound voice");
     sdl(MIX_SetTrackAudio(next->track,source.data),"Assign sound");
+    const auto route=a.routes.find(channel);
+    if(route!=a.routes.end()) BindSpatialVoice(*next,route->second);
     sdl(MIX_SetTrackGain(next->track,static_cast<float>(volume)),"Set sound volume");
     const auto options=SDL_CreateProperties(); sdl(options!=0,"Create playback options");
     const bool configured=SDL_SetNumberProperty(options,MIX_PROP_PLAY_LOOPS_NUMBER,loop ? -1 : 0);
     const bool played=configured && MIX_PlayTrack(next->track,options); SDL_DestroyProperties(options);
-    sdl(played,"Play sound"); next->serial=++a.serial; a.voices.insert_or_assign(channel,std::move(next));
+    sdl(played,"Play sound");
+    if(route!=a.routes.end() && a.routes.size()>a.spatial_limit) {
+        size_t active=0;
+        auto oldest=a.voices.end();
+        for(auto it=a.voices.begin();it!=a.voices.end();++it) {
+            if(it->first==channel || !a.routes.contains(it->first)) continue;
+            if(!MIX_TrackPlaying(it->second->track) && !MIX_TrackPaused(it->second->track)) continue;
+            ++active;
+            if(oldest==a.voices.end() || it->second->serial<oldest->second->serial) oldest=it;
+        }
+        if(active>=a.spatial_limit) StopSound(c,oldest->first);
+    }
+    next->serial=++a.serial; a.voices.insert_or_assign(channel,std::move(next));
     record(a,{"play",id,channel,loop,volume});
 }
 void StopSound(Ctx& c,std::string id) { sdl(MIX_StopTrack(voice(c,id).track,0),"Stop sound"); record(system(c),{"stop",id}); }
@@ -287,6 +397,7 @@ void AdvanceAudio(Ctx& c,double seconds) {
     auto remaining=static_cast<uint64_t>(std::floor(exact+1e-9)); a.fraction=exact-remaining;
     check(remaining<=std::numeric_limits<uint64_t>::max()-a.frames,"Audio sample counter exhausted");
     if(a.capture.is_open()) check(uint64_t(a.captured_bytes)+remaining*8<=1024ull*1024*1024,"Audio capture exceeds 1 GiB");
+    if(remaining && !a.routes.empty()) UpdateSpatialAudio(c,a);
     while(remaining) {
         const auto count=std::min<uint64_t>(remaining,2048); std::array<float,4096> pcm{};
         const int bytes=static_cast<int>(count*8);
@@ -318,12 +429,19 @@ void TransferAudioOutput(Ctx& source,Ctx& candidate) {
     next.capture.swap(old.capture); std::swap(next.captured_bytes,old.captured_bytes);
     if(old.output) {std::swap(next.output,old.output); std::swap(next.device_initialized,old.device_initialized);}
 }
+static void WriteSpatialState(const AudioSystem& a,Json& voices) {
+    for(const auto& [id,voice]:a.voices) if(a.routes.contains(id)) {
+        const auto& mix=voice->spatial;
+        voices[id]["spatial"]={{"left",mix.left},{"right",mix.right},{"blocked",mix.blocked}};
+    }
+}
 Json AudioSnapshot(const Ctx& c) {
     const auto& a=system(c); if(a.assets.empty() && a.voices.empty() && a.master==1) return nullptr;
     Json voices=Json::object();
     for(const auto& [id,t]:a.voices) voices[id]={{"sound",t->sound},{"loop",t->loop},{"volume",t->volume},
         {"playing",MIX_TrackPlaying(t->track)},{"paused",MIX_TrackPaused(t->track)},
         {"position_frames",MIX_GetTrackPlaybackPosition(t->track)}};
+    WriteSpatialState(a,voices);
     return {{"master_volume",a.master},{"sample_frames",a.frames},{"voices",voices}};
 }
 Json AudioCheckpoint(const Ctx& c) {
@@ -333,6 +451,7 @@ Json AudioCheckpoint(const Ctx& c) {
     for(const auto& [id,t]:a.voices) voices[id]={{"sound",t->sound},{"loop",t->loop},{"volume",t->volume},
         {"playing",MIX_TrackPlaying(t->track)},{"paused",MIX_TrackPaused(t->track)},
         {"position_frames",MIX_GetTrackPlaybackPosition(t->track)},{"serial",t->serial},{"mixed_frames",t->mixed_frames}};
+    WriteSpatialState(a,voices);
     return {{"version",2},{"assets",a.assets},{"master_volume",a.master},{"sample_frames",a.frames},
         {"fraction",a.fraction},{"serial",a.serial},{"voices",voices},{"history",a.history}};
 }
@@ -352,7 +471,7 @@ void RestoreAudioCheckpoint(Ctx& c,const Json& saved,const std::filesystem::path
     std::map<uint64_t,std::string> order;
     for(const auto& [id,t]:voices.items()) {
         name(id);
-        check(t.is_object() && t.size()==8,"Invalid audio checkpoint voice fields");
+        check(t.is_object() && t.size()==(t.contains("spatial") ? 9u : 8u),"Invalid audio checkpoint voice fields");
         const auto sequence=number(t.at("serial"));
         check(sequence>0 && sequence<=serial && order.emplace(sequence,id).second,"Invalid audio voice sequence");
         check(t.at("sound").is_string() && t.at("loop").is_boolean() && t.at("playing").is_boolean() &&
@@ -404,6 +523,17 @@ void RestoreAudioCheckpoint(Ctx& c,const Json& saved,const std::filesystem::path
     }
     a.reconstructing=false; a.history=history; a.history_frames=replay_frames; a.history_calls=replay_calls;
     a.master=master; a.fraction=fraction; a.frames=frames;
+    // Panning is downstream of decoding. Restore the current envelope directly
+    // instead of growing the decoder journal for every moving source.
+    LoadSpatialAudio(c,a);
+    for(const auto& [id,voice]:a.voices) if(a.routes.contains(id)) {
+        const auto& state=voices.at(id).at("spatial");
+        auto& mix=voice->spatial;
+        mix.left=FromJson<double>(state.at("left")); gain(mix.left);
+        mix.right=FromJson<double>(state.at("right")); gain(mix.right);
+        mix.blocked=state.at("blocked").get<bool>();
+        BindSpatialVoice(*voice,a.routes.at(id));
+    }
     check(AudioCheckpoint(next)==saved,"Audio checkpoint history disagrees with voice state");
     LoadContactSounds(c,a);
     c.audio=std::move(next.audio);

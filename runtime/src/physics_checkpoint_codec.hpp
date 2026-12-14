@@ -96,7 +96,8 @@ inline void ValidateCharacter(const Recorder& state,std::uint32_t self) {
     }
     c.end();
 }
-inline void ValidateWorld(const Recorder& state,const std::map<std::uint32_t,BodyInfo>& bodies) {
+inline void ValidateWorld(const Recorder& state,const std::map<std::uint32_t,BodyInfo>& bodies,
+                          const std::vector<bool>& joint_enabled) {
     static_assert(std::endian::native==std::endian::little&&sizeof(float)==4&&sizeof(double)==8&&sizeof(bool)==1);
     Cursor c{state.bytes}; Require(c.read<std::uint8_t>()==15,"native state flags");
     c.number<float>(0,.100001); c.vector<float>(3,1e5);
@@ -138,6 +139,16 @@ inline void ValidateWorld(const Recorder& state,const std::map<std::uint32_t,Bod
     }
     auto ccd=c.read<std::uint32_t>(); Require(ccd<=16384,"CCD manifold count");
     for(std::size_t i=0;i<ccd;++i) subshape();
-    Require(c.read<std::uint32_t>()==0,"constraints are unsupported"); c.end();
+    Require(c.read<std::uint32_t>()==joint_enabled.size(),"constraint count");
+    for(std::size_t i=0;i<joint_enabled.size();++i) {
+        // Hinge and slider both write a motor impulse, two orthogonal
+        // impulses, three locked axes, a limit impulse and an inactive motor.
+        Require(c.read<std::uint32_t>()==i,"constraint index");
+        Require(c.boolean()==joint_enabled[i],"constraint activation");
+        c.vector<float>(7,1e18);
+        Require(c.read<std::int32_t>()==0,"unexpected constraint motor");
+        c.number<float>(0,0); c.number<float>(0,0);
+    }
+    c.end();
 }
 }

@@ -9,7 +9,7 @@ from editor.core.codegen import export
 from editor.core.compiler import compile_graph
 from editor.core.document import load_project, save_json
 from editor.core.registry import ROOT
-from editor.core.surface_graph import default_graph
+from editor.core.surface_graph import LIMIT, default_graph
 from tests.test_environment import pixels
 
 
@@ -82,7 +82,10 @@ def test_weather_zones_split_one_mesh_and_outlast_global_drying(weather_scene, r
 
     # Exercise the last packed level alongside a full surface program.
     material = default_graph()
-    material['nodes'].extend(dict(id=f'color{i}', op='Color') for i in range(23))
+    for i in range(LIMIT - 1):
+        node_id = f'identity{i}'
+        material['nodes'].append(dict(id=node_id, op='ScaleUV', inputs=[material['output']]))
+        material['output'] = node_id
     scene['features']['3d']['shader_graph'] = material
     weather = dict(kind=kind, intensity_variable='rainAmount', particles=0, wind_x=0, wind_z=0)
     dry = render('dry', dict(weather, surface=0), clear=clear)

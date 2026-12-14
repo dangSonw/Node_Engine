@@ -61,7 +61,7 @@ duplicates. Save/Load stores both initial settings and exact live body state;
 restoration bypasses initial body creation and restores the native checkpoint.
 Compound and triangle-mesh colliders now use the same authored scene, prefab,
 native synchronization and checkpoint paths as primitive colliders. Collider
-wireframe gizmos, per-part viewport handles and constraints remain open.
+wireframe gizmos and per-part viewport handles remain open.
 
 An authored compound body adds a `parts` array. Each part has `shape` (`box`,
 `sphere`, or `capsule`), local `position`/quaternion `rotation`, dimensions and
@@ -311,7 +311,9 @@ world. Limits are 4096 bodies, 16384 contact manifolds, 65536 ignored pairs or
 retired IDs, 16 MiB of native state and 48 MiB of serialized physics state. Retired
 IDs clear after a successful step. This codec requires the pinned Jolt 5.6.0,
 double-precision, little-endian build and supports primitive, compound and mesh
-bodies without constraints. A dependency/layout change requires a codec version change.
+bodies. Version 3 also saves up to 4096 [hinges and sliders](nodescp-scene.md#hinges-and-sliders)
+in solver order, rebuilding their reference frames before restoring body poses and
+solver impulses. A dependency/layout change requires a codec version change.
 
 The [character controller](characters.md) adds a version-2 physics-world
 record when controllers are present. Worlds containing only ordinary rigid
@@ -392,5 +394,5 @@ scene edits, parent/activity/layer/body filters, clone/exclusion and invalid
 inputs, through both native execution paths.
 
 Remaining acceptance includes collider gizmos and per-part offset handles,
-extended character movement, constraints and animation. The current evidence covers Windows;
+extended character movement, breakable joints and animation. The current evidence covers Windows;
 it does not certify those missing paths or cross-platform determinism.

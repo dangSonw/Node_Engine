@@ -24,7 +24,7 @@ MaterialLibrary ReadMaterialAssets(const Json& values) {
     static const std::regex identifier("[A-Za-z0-9_-]{1,48}");
     MaterialLibrary library;
     for(const auto& value:values) {
-        require(value.is_object() && value.size()==fields.size()+4,"Invalid material asset fields");
+        require(value.is_object() && value.size()==fields.size()+4+value.count("pbr"),"Invalid material asset fields");
         require(value.at("version").is_number_integer() && value.at("version")==1 && value.at("type")=="material","Unsupported material version/type");
         const auto id=value.at("id").get<std::string>(),name=value.at("name").get<std::string>();
         require(std::regex_match(id,identifier) && !library.contains(id),"Invalid or duplicate material ID");
@@ -32,6 +32,15 @@ MaterialLibrary ReadMaterialAssets(const Json& values) {
         require(!name.empty() && name.size()<=512 && name.find_first_not_of(" \t\r\n")!=std::string::npos &&
             std::none_of(name.begin(),name.end(),[](unsigned char c){return c<32 || c==127;}),"Invalid material name");
         auto parameters=value;
+        if(auto entry=parameters.find("pbr");entry!=parameters.end()) {
+            require(entry->is_object() && entry->size()==3 && entry->contains("metallic") &&
+                    entry->contains("roughness") && entry->contains("emission"),"Invalid PBR material fields");
+            unit(FromJson<double>(entry->at("metallic")));
+            unit(FromJson<double>(entry->at("roughness")));
+            auto color=vec_from_json(entry->at("emission"));
+            for(int i=0;i<3;++i) require(color[i]>=0 && color[i]<=1024,"Invalid material emission");
+            parameters.erase(entry);
+        }
         for(const auto* key:{"version","type","id","name"}) parameters.erase(key);
         CheckMaterialParameters(parameters);
         library.emplace(id,value);
@@ -59,9 +68,19 @@ Json MaterialBindingJson(const MaterialBinding& value) {
 }
 MaterialParameters ResolveMaterial(const MaterialBinding& binding,const MaterialLibrary& library) {
     require(!binding.asset.empty(),"Entity has no assigned material");
-    auto value=library.at(binding.asset);
-    value.update(binding.overrides);
-    return {vec_from_json(value.at("color")),FromJson<double>(value.at("opacity")),
-        FromJson<double>(value.at("alpha_cutoff")),value.at("alpha_mode").get<std::string>(),value.at("unlit").get<bool>()};
+    const auto& asset=library.at(binding.asset);
+    // Avoid deep-copying the complete JSON material for every visible instance.
+    auto parameter=[&](const char* key)->const Json& {
+        auto it=binding.overrides.find(key);
+        return it==binding.overrides.end() ? asset.at(key) : *it;
+    };
+    MaterialParameters result{vec_from_json(parameter("color")),FromJson<double>(parameter("opacity")),
+        FromJson<double>(parameter("alpha_cutoff")),parameter("alpha_mode").get<std::string>(),parameter("unlit").get<bool>()};
+    if(auto p=asset.find("pbr");p!=asset.end()) {
+        result.metallic=p->at("metallic").get<float>();
+        result.roughness=p->at("roughness").get<float>();
+        result.emission=glm::vec3(vec_from_json(p->at("emission")));
+    }
+    return result;
 }
 }

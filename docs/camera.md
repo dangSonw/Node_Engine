@@ -32,6 +32,16 @@ returns keyboard focus to Qt. Build Game creates the standalone executable.
 - Uncheck **View > Game Camera** to use the editor's right-drag orbit and wheel
   zoom. Rechecking restores the game camera. This changes the preview view only;
   it does not modify the scene or the exported game.
+- 2D games open in **View > 2D Layer View**. This frames the real sprite planes
+  at an angle. Use **2D scene view (XY)** for front-on alignment. **F5** uses
+  the game camera and playback aspect. **Inspect running scene** pauses the
+  game and shows the layers. Toggle **Game Camera** there to inspect the HUD.
+  **Shift+F5** returns to scene editing.
+- The `editor.scene_camera` project setting accepts `layers`, `flat`, `orbit`
+  and `active`. Sprite-only scenes in legacy projects use the layered view.
+  3D projects use the standard orbit. For oversized backdrops, set
+  `editor.layer_view_distance` to the desired orbit distance in world units
+  for a 3:2 viewport. Narrower views back up to keep the layers visible.
 - Creation, lens changes, selection, duplication and deletion share scene
   Undo/Redo, save/reopen and preview reload. Selecting another camera must reload
   the native scene even when no entity property changed.
@@ -138,13 +148,44 @@ timeline after applying. The static scene view skips playback.
   replaces that voice. **Stop sound** requires a previously played voice.
 - **Broadcast event** dispatches a project event with its parameter defaults.
   Connect its **On** node to gameplay actions. **Log marker** writes to the game log.
+- **Save checkpoint** requests **Save Game** in the slot entered in the fourth
+  column. Open save storage before the cue runs. Slot labels accept 1–64 UTF-8
+  bytes. The visual playhead skips saves, events, markers and sound.
 
 Each scene stores up to 255 cues in `features.3d.cutscene`. Compilation adds
 temporary **On Scene Loaded** branches to the gameplay graph. Each distinct
 positive time uses one scaled **Delay** from scene entry, sharing the runtime's
-256 pending continuations with other graph logic. Actions at time zero run
-immediately. The editor checks clip names against the selected model when applying
+256 pending continuations with other graph logic. Ordinary tracks run time-zero
+actions immediately. The editor checks clip names against the selected model when applying
 edits. Recheck these names after replacing a model outside the editor.
+
+#### Resume at a checkpoint
+
+Add a **Save checkpoint** cue named `Bến tàu` at the desired time. The equivalent
+NodeSCP cue inside `cutscene.set` is `{"time":0.05,"kind":"checkpoint","slot":"Bến tàu"}`.
+An example startup graph for a project with an empty graph and game ID `harbor` follows.
+
+```python
+opened=ongamestart()>>opensavestorage('harbor')>>saveslotexists('Bến tàu')
+resume=opened>>branch(opened.value)
+resume.true>>loadgame('Bến tàu')
+onloadfailed()>>pauseworld()
+```
+
+On tracks containing a checkpoint, the time-zero group waits for the first
+scaled gameplay frame. This gives a startup load time to replace all fresh cues
+before any reward, log or automatic save fires. The example pauses on failed
+loads so the player can choose recovery before any new cue overwrites the slot.
+Connect the failure event to your recovery UI. See [save compatibility and
+migration](persistence.md).
+
+Saving captures the frame boundary, including events after the cue in the
+same frame. Use one save request per frame. Different cue times can land on
+the same frame at high time scales. A successful restore continues remaining
+delays and restores the camera, animation and sound positions. Use **On Save
+Completed** and **On Save Failed** to report the outcome. NodeSCP replay
+with `{"replay":3,"restart":{"frames":5}}` tests a checkpoint at 0.05 s
+at 60 Hz. Compare frame 8 against an uninterrupted eight-frame replay.
 
 Multiple viewports, camera masks, game orbit gestures, camera blending/shake,
 collision avoidance, rails and continuous camera track editing remain open. The current

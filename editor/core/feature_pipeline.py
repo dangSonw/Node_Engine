@@ -584,6 +584,33 @@ def _validate_weather(weather, variables):
             raise ValueError("Weather intensity variable must reference a numeric scene variable")
 
 
+def validate_emitter_profile(effect):
+    if "field" in effect:
+        *_, radius, strength = _finite_vector(effect["field"], 5, "Particle field", -1_000_000, 1_000_000)
+        if radius <= 0 or abs(strength) > 100:
+            raise ValueError("Particle field requires a positive radius and strength within ±100")
+    if "sheet" in effect:
+        _text(effect["sheet"], "Particle sprite sheet ID", 48)
+    if "fps" in effect and ("sheet" not in effect or not 0 < _finite(effect["fps"], "Particle fps") <= 240):
+        raise ValueError("Particle fps requires a sheet and a rate above 0 up to 240")
+    burst = effect.get("burst", 0)
+    if type(burst) is not int or not 0 <= burst <= 512:
+        raise ValueError("Particle burst must be an integer between 0 and 512")
+    if "acceleration" in effect:
+        _finite_vector(effect["acceleration"], 3, "Particle acceleration", -100, 100)
+    for key, limit in (("size_curve", 10), ("opacity_curve", 1)):
+        if key not in effect:
+            continue
+        samples = effect[key]
+        if not isinstance(samples, list) or not 2 <= len(samples) <= 16:
+            raise ValueError(f"Particle {key} requires 2 to 16 samples")
+        _finite_vector(samples, len(samples), f"Particle {key}", 0, limit)
+    if "floor_y" in effect and abs(_finite(effect["floor_y"], "Particle floor_y")) > 1_000_000:
+        raise ValueError("Particle floor_y must be within ±1000000")
+    if "bounce" in effect and ("floor_y" not in effect or not 0 <= _finite(effect["bounce"], "Particle bounce") <= 1):
+        raise ValueError("Particle bounce requires floor_y and a value between 0 and 1")
+
+
 def validate_feature_document(document):
     """Validate optional scene feature sections without changing old projects.
 
@@ -710,6 +737,7 @@ def validate_feature_document(document):
     if not isinstance(effects,list) or len(effects)>32:
         raise ValueError("A scene supports up to 32 effects")
     effect_ids=set()
+    sheet_ids = None
     for effect in effects:
         if not isinstance(effect,dict) or effect.get("kind") not in ("emitter","trail","decal","fog"):
             raise ValueError("Invalid scene effect")
@@ -720,6 +748,13 @@ def validate_feature_document(document):
         if type(effect.get("seed", 42)) is not int or not 0 <= effect.get("seed", 42) <= 1_000_000:
             raise ValueError("Effect seed must be an integer between 0 and 1000000")
         _finite_vector(effect.get("color",[1,.48,.12]),3,"Effect RGB",0,10)
+        validate_emitter_profile(effect)
+        if "sheet" in effect:
+            if sheet_ids is None:
+                from . import sprites
+                sheet_ids = {sprite["id"] for sprite in sprites.scene_assets(document)}
+            if effect["sheet"] not in sheet_ids:
+                raise ValueError(f"Unknown particle sprite sheet: {effect['sheet']}")
         for key,lo,hi,default in (("radius",.01,100,.3),("opacity",0,1,.75),("rate",0,256,24),("lifetime",.05,20,1.5),
                                   ("speed",0,100,2),("gravity",-100,100,1),("softness",0,10,.3),("density",0,10,1)):
             if not lo<=_finite(effect.get(key,default),key)<=hi:
@@ -786,8 +821,9 @@ def validate_feature_document(document):
         if not isinstance(shader, dict):
             raise ValueError("features.3d.shader_graph must be an object")
         if shader.get("version") == 1:
-            from .surface_graph import compile_surface
+            from .surface_graph import compile_surface, validate_surface_bindings
             compile_surface(shader)
+            validate_surface_bindings(shader, document)
         ShaderGraph(shader.get("nodes", []), shader.get("edges", [])).validate()
     animation = three_d.get("animation")
     if animation is not None:

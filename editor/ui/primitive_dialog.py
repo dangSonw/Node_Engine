@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QSpinBox, QVBoxLayout,
 )
 from editor.core.materials import scene_assets
-from editor.core.primitives import SHAPES
+from editor.core.primitives import FIXED_SHAPES, SHAPES
 
 
 class PrimitiveDialog(QDialog):
@@ -22,7 +22,7 @@ class PrimitiveDialog(QDialog):
         self.segments.setValue(32)
         form.addRow('Radial segments', self.segments)
         def update_segments(shape):
-            self.segments.setEnabled(shape not in ('Box', 'Plane', 'Quad'))
+            self.segments.setEnabled(shape not in FIXED_SHAPES)
         self.shape.currentTextChanged.connect(update_segments)
         update_segments(self.shape.currentText())
         if not mesh_only:

@@ -9,7 +9,9 @@
 #include <RmlUi_Platform_SDL.h>
 #include <SDL3_image/SDL_image.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <list>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -104,6 +106,7 @@ struct Environment: Rml::SystemInterface {
     double seconds=0;
     std::vector<std::string> errors;
     std::string font_path;
+    std::set<std::filesystem::path> font_directories;
     uint64_t serial=0;
     Rml::ElementInstancerGeneric<TextControl<Rml::ElementFormControlInput>> input_instancer;
     Rml::ElementInstancerGeneric<TextControl<Rml::ElementFormControlTextArea>> textarea_instancer;
@@ -122,6 +125,23 @@ struct Environment: Rml::SystemInterface {
         require(Rml::Initialise(),"Cannot initialize RmlUi");
         Rml::Factory::RegisterElementInstancer("input",&input_instancer);
         Rml::Factory::RegisterElementInstancer("textarea",&textarea_instancer);
+    }
+    void load_project_fonts(const std::filesystem::path& assets) {
+        if(assets.empty()) return;
+        const auto folder=assets/"fonts"/"ui";
+        if(font_directories.contains(folder) || !std::filesystem::is_directory(folder)) return;
+        require(std::filesystem::canonical(folder)==folder,"UI font directory must stay inside assets");
+        for(const auto& entry:std::filesystem::directory_iterator(folder)) {
+            const auto& path=entry.path();
+            if(path.extension()!=".ttf" && path.extension()!=".otf") continue;
+            require(entry.is_regular_file() && !entry.is_symlink(),"UI font must be a regular file");
+            const auto bytes=path.generic_u8string();
+            const auto stem=path.stem().u8string();
+            const std::string file(bytes.begin(),bytes.end()),family(stem.begin(),stem.end());
+            require(family!="node-ui" && Rml::LoadFontFace(file,family,Rml::Style::FontStyle::Normal),
+                    "Cannot load project UI font: "+file);
+        }
+        font_directories.insert(folder);
     }
     ~Environment() { platform=nullptr; Rml::Shutdown(); }
     void check() {
@@ -182,11 +202,17 @@ struct UiSession::Impl: Rml::EventListener {
     std::unique_ptr<Platform> platform;
     SDL_Window* window=nullptr;
     Rml::Context* context=nullptr;
+    bool headless=false;
     struct Document {
         Rml::ElementDocument* root;
         std::map<std::string,Rml::Element*> elements;
         uint64_t generation;
-        nlohmann::json styles=nlohmann::json::array(),texts=nlohmann::json::object();
+        // A write moves the declaration to the end. Shorthand and longhand
+        // properties must replay in this order after reload or a checkpoint.
+        using Styles = std::list<std::array<std::string, 3>>;
+        Styles styles;
+        std::map<std::pair<std::string, std::string>, Styles::iterator> style_index;
+        nlohmann::json texts=nlohmann::json::object();
     };
     std::map<std::string,Document> documents;
     std::vector<UiEvent> events;
@@ -202,13 +228,23 @@ struct UiSession::Impl: Rml::EventListener {
         env->check();
         require(!overflow,"UI event queue exceeded 4096 events");
     }
+    void prepare_hit_test() {
+        // RmlUi computes inverse transforms during Render. Replays have no
+        // presentation pass, so update the null renderer before picking.
+        if(headless) {
+            context->Render();
+            check();
+        }
+    }
     Document& doc(const std::string& name) {
         const auto it=documents.find(name);
-        require(it!=documents.end(),"Unknown UI document: "+name); return it->second;
+        if(it==documents.end()) throw std::runtime_error("Unknown UI document: "+name);
+        return it->second;
     }
     Rml::Element* element(const std::string& name,const std::string& id) {
         const auto& elements=doc(name).elements; const auto it=elements.find(id);
-        require(it!=elements.end(),"Unknown UI element: "+name+"/"+id); return it->second;
+        if(it==elements.end()) throw std::runtime_error("Unknown UI element: "+name+"/"+id);
+        return it->second;
     }
     nlohmann::json address(Rml::Element* element) const {
         if(!element || element==context->GetRootElement()) return nullptr;
@@ -269,7 +305,7 @@ struct UiSession::Impl: Rml::EventListener {
     }
 };
 UiSession::UiSession(const std::filesystem::path& font,Rml::RenderInterface* renderer,SDL_Window* window,const std::filesystem::path& assets,bool platform_active):impl_(std::make_unique<Impl>()) {
-    auto& i=*impl_; i.window=window;
+    auto& i=*impl_; i.window=window; i.headless=renderer==nullptr;
     if(window) i.platform=std::make_unique<Platform>(window,platform_active);
     i.select();
     const auto path=std::filesystem::canonical(font).generic_u8string();
@@ -280,6 +316,7 @@ UiSession::UiSession(const std::filesystem::path& font,Rml::RenderInterface* ren
         i.env->font_path=filename;
     }
     i.assets=assets.empty() ? assets : std::filesystem::weakly_canonical(assets); i.select();
+    i.env->load_project_fonts(i.assets);
     i.context=Rml::CreateContext("node-ui-"+std::to_string(++i.env->serial),{960,640},renderer);
     require(i.context,"Cannot create UI context"); i.check();
 }
@@ -372,17 +409,23 @@ void UiSession::set_enabled(const std::string& name,const std::string& id,bool e
 bool UiSession::enabled(const std::string& name,const std::string& id) const { impl_->select(); return !form(impl_->element(name,id))->IsDisabled(); }
 void UiSession::set_style(const std::string& name,const std::string& id,const std::string& property,const std::string& value) {
     require(property.size()<=128 && value.size()<=65536 && value.find('\0')==std::string::npos,"UI style exceeds checkpoint limits");
-    auto& i=*impl_; i.select(); auto& styles=i.doc(name).styles;
-    const bool replacement=std::any_of(styles.begin(),styles.end(),[&](const Json& edit){return edit[0]==id && edit[1]==property;});
-    require(replacement || styles.size()<16384,"UI style journal exceeds 16384 declarations");
+    auto& i=*impl_; i.select();
+    auto& doc=i.doc(name);
+    auto& styles=doc.styles;
+    const auto key=std::pair{id,property};
+    const auto found=doc.style_index.find(key);
+    if(found==doc.style_index.end() && styles.size()>=16384)
+        throw std::runtime_error("UI style journal exceeds 16384 declarations");
     const bool accepted=i.element(name,id)->SetProperty(property,value); i.check();
-    require(accepted,"Invalid UI style: "+property);
-    for(auto it=styles.begin();it!=styles.end();) {
-        if((*it)[0]==id && (*it)[1]==property) it=styles.erase(it); else ++it;
+    if(!accepted) throw std::runtime_error("Invalid UI style: "+property);
+    if(found!=doc.style_index.end()) {
+        const auto edit=found->second;
+        (*edit)[2]=value;
+        styles.splice(styles.end(),styles,edit);
+    } else {
+        styles.push_back({id,property,value});
+        doc.style_index.emplace(key,std::prev(styles.end()));
     }
-    // Keep the last declaration for each property in call order. Shorthands and
-    // longhands must retain their relative precedence when replayed.
-    styles.push_back({id,property,value});
 }
 void UiSession::focus(const std::string& name,const std::string& id) {
     auto& i=*impl_; i.select(); require(i.element(name,id)->Focus(),"UI element cannot receive focus"); i.check();
@@ -426,8 +469,26 @@ bool UiSession::process(SDL_Event& event) {
     if(event.type==SDL_EVENT_WINDOW_MOUSE_LEAVE) i.mouse_active=false;
     const bool propagate=RmlSDL::InputEventHandler(i.context,i.window,event); i.check(); return propagate;
 }
+void UiSession::tap(const std::string& widget,const std::string& id) {
+    auto& i=*impl_;
+    i.select();
+    i.prepare_hit_test();
+    auto* element=i.element(widget,id);
+    const auto target=widget+"."+id;
+    require(element->IsVisible() && !form(element)->IsDisabled(),"Cannot tap hidden or disabled control: "+target);
+    const auto size=i.context->GetDimensions();
+    const float x=element->GetAbsoluteLeft()+element->GetOffsetWidth()*.5f;
+    const float y=element->GetAbsoluteTop()+element->GetOffsetHeight()*.5f;
+    require(x>=0 && y>=0 && x<size.x && y<size.y,"Control center lies outside viewport: "+target);
+    pointer_move(int(x),int(y));
+    const auto hit=pick(float(int(x)),float(int(y)));
+    require(!hit.is_null() && hit.at("widget")==widget && hit.at("element")==id,"Control center is obscured: "+target);
+    pointer_button(0,true);
+    pointer_button(0,false);
+}
 bool UiSession::pointer_move(int x,int y,int modifiers) {
     auto& i=*impl_; i.select(); i.mouse_x=x; i.mouse_y=y; i.mouse_modifiers=modifiers; i.mouse_active=true;
+    i.prepare_hit_test();
     const bool p=i.context->ProcessMouseMove(x,y,modifiers); i.check(); return p;
 }
 bool UiSession::pointer_button(int button,bool down,int modifiers) {
@@ -461,6 +522,7 @@ void UiSession::clear_input() {
 }
 nlohmann::json UiSession::pick(float x,float y) const {
     auto& i=*impl_; i.select();
+    i.prepare_hit_test();
     auto* element=i.context->GetElementAtPoint({x,y});
     while(element && element->GetId().empty()) element=element->GetParentNode();
     if(!element) return nullptr;
@@ -479,7 +541,7 @@ void UiSession::preserve_controls(const UiSession& running) {
         for(const auto& [id,value]:saved->second.texts.items())
             if(doc.elements.contains(id) && doc.elements.at(id)->GetTagName()==saved->second.elements.at(id)->GetTagName()) set_text(name,id,value);
         for(const auto& rule:saved->second.styles)
-            if(doc.elements.contains(rule[0].get<std::string>())) set_style(name,rule[0],rule[1],rule[2]);
+            if(doc.elements.contains(rule[0])) set_style(name,rule[0],rule[1],rule[2]);
         for(auto& [id,element]:doc.elements) {
             auto found=saved->second.elements.find(id);
             if(found==saved->second.elements.end()) continue;
@@ -497,12 +559,17 @@ void UiSession::preserve_controls(const UiSession& running) {
     }
     after.events.clear();
 }
-nlohmann::json UiSession::snapshot() const {
+nlohmann::json UiSession::snapshot(bool include_layout) const {
     impl_->select(); auto result=nlohmann::json::object();
+    if(include_layout) impl_->prepare_hit_test();
     for(const auto& [name,doc]:impl_->documents) {
         auto elements=nlohmann::json::object();
         for(const auto& [id,e]:doc.elements) {
             nlohmann::json state={{"text",plain_text(e)},{"visible",e->IsVisible()}};
+            if(include_layout) {
+                state["tag"]=e->GetTagName();
+                state["bounds"]={e->GetAbsoluteLeft(),e->GetAbsoluteTop(),e->GetOffsetWidth(),e->GetOffsetHeight()};
+            }
             if(auto* control=rmlui_dynamic_cast<Rml::ElementFormControl*>(e)) state["enabled"]=!control->IsDisabled();
             if(input_type(e)=="checkbox") state["checked"]=e->HasAttribute("checked");
             if(input_type(e)=="range" || rmlui_dynamic_cast<Rml::ElementProgress*>(e)) state["value"]=value(name,id);

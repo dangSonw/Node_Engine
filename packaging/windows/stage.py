@@ -92,7 +92,7 @@ def raise_walk_error(error):
 
 def sdk(stage, output):
     start = perf_counter()
-    archive = output / "NodeEngine-1.8.2-native-deps.zip"
+    archive = output / "NodeEngine-2.0.0-native-deps.zip"
     stamp = output / ".native-deps.json"
     files = sdk_sources()
     inputs = {path.relative_to(ROOT).as_posix(): file_hash(path) for path in files}
@@ -162,6 +162,12 @@ def stage_files(stage, output):
     with ZipFile(archive) as package:
         package.extractall(py)
     (py / "python313._pth").write_text("python313.zip\n.\n..\nLib/site-packages\nimport site\n", "ascii")
+    # The pure-Python JS parser ships as source on PyPI. Include the locked
+    # package with its original license headers in the editor only.
+    import esprima
+    if esprima.version != '4.0.1':
+        raise ValueError("Install the locked esprima version before packaging")
+    copy(Path(esprima.__file__).parent, py / 'Lib/site-packages/esprima')
     stage_manifold_libraries(stage, output)
     start = perf_counter()
     compiler = shutil.which("clang++") or str(sorted((Path.home() / "AppData/Local/Programs").glob("llvm-mingw-*/bin/clang++.exe"))[-1])
@@ -204,6 +210,6 @@ if __name__ == "__main__":
         subprocess.run([args.iscc, f'/DStage={args.stage.resolve()}', f'/DOutput={args.output.resolve()}',
                         HERE / 'setup.iss'], check=True)
         print(f'Installer compression {perf_counter()-start:.3f}s')
-        artifacts = ['NodeEngine-1.8.2-native-deps.zip', 'NodeEngine-1.8.2-Windows-x64-Setup.exe']
+        artifacts = ['NodeEngine-2.0.0-native-deps.zip', 'NodeEngine-2.0.0-Windows-x64-Setup.exe']
         checksums = ''.join(f'{file_hash(args.output / name)}  {name}\n' for name in artifacts)
         (args.output / 'SHA256SUMS.txt').write_text(checksums, 'utf8')

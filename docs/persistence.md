@@ -87,14 +87,30 @@ To move or rename a model inside the project, save first, then choose
 **Assets → Inspect assets… → Move Model…**. Pick a new path under
 <code>assets/</code> with the same GLB or glTF extension. Confirming the move
 updates the manifest, entities, prefab definitions and overrides, LOD mappings,
-portable UI model attributes and literal Spawn Entity mesh inputs in all
-saved scenes and functions. Review paths built in scripts or assembled from
-strings separately. The editor reopens the project and clears Undo history.
-To reverse the move, move the model back to its previous path.
+portable UI model attributes, NodeSCP library model bindings and literal
+Spawn Entity mesh inputs in all saved scenes and functions. The editor traces
+wired String and Concat Strings inputs and both alternatives of Select String.
+It preserves wires, unrelated alternatives and shared non-mesh values.
+When a path depends on runtime input, custom code, too many alternatives or
+an ambiguous shared literal, the move lists the scene, function and affected
+node IDs before writing files. Use dedicated string inputs for the model
+path and retry. Check paths built directly in scripts separately.
+The editor reopens the project and clears graph Undo history. To undo the most
+recent completed move in this window, open **Inspect assets…**, select the
+moved model and choose **Reverse Last Move…**. Confirm the two paths. This
+restores the original saved references, including the split of computed paths
+across pins, and preserves matching dependencies that predated the move.
+
+The editor keeps one reversal in memory. It checks the model, its dependencies,
+the manifest, all saved scenes and graphs, and standalone prefabs against the
+completed move. If the files changed or an old path is occupied, review the
+changes and use **Move Model…** manually. Moves resumed after interruption or
+with retained files also require manual review.
 
 External buffers and images keep the relative paths encoded in the model.
 Shared files stay available at their original paths. The editor checks the
-new files before updating references and removes private originals last.
+destination model and dependency hashes before updating references and once
+more before releasing the document backups. It removes private originals last.
 An identical buffer or image already listed at the destination gets one
 manifest entry. A model used as another model's buffer or image must stay
 in place until you update that dependency.

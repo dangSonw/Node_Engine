@@ -14,6 +14,14 @@ GUIDES = {
 
 # Rules specific to the shipped game graphs; typed variants share these semantics.
 NOTES = {
+    'Sample Wave': 'Time tính bằng giây, Speed theo radian/giây, Phase theo radian. Waveform nhận sine, cosine, triangle, saw hoặc square. Kết quả = Offset + Amplitude × sóng.',
+    'Oscillate Vector3': 'Nối vị trí gốc vào Base và đồng hồ vào Time. Chỉnh Speed, Phase và Amplitude trên từng trục XYZ. Waveform nhận sine, cosine, triangle, saw hoặc square.',
+    'Damped Float': 'Nối Get Delta Time vào Delta Time. Rate càng lớn càng nhanh tiến tới Target. Enabled=false chuyển ngay tới Target. Lưu Value vào biến Current cho khung hình sau.',
+    'Ease Range': 'Ánh xạ và chặn đầu vào. Curve nhận linear, smoothstep, smootherstep, in-quad, out-quad, in-out-cubic, out-back hoặc cubic-bezier. Với cubic-bezier, đặt Controls=[x1,y1,x2,y2], x1 và x2 trong [0,1].',
+    'Format Number Label': 'Nhân Value với Scale, làm tròn 0–6 chữ số thập phân rồi ghép Prefix và Suffix. Ví dụ Scale=100 và Suffix=% sẽ hiển thị 0.72 thành 72%.',
+    'Set Widget State': 'Dùng Condition để chọn True hoặc False cho phần tử HUD. Property=text đổi nhãn. Dùng display, opacity, color hoặc thuộc tính RML khác để chỉnh kiểu.',
+    'Tween Phase': 'Nối Get Game Time vào Time. Delay và Duration tính bằng giây. Chọn once, loop hoặc ping-pong. Curve dùng các đường của Ease Range. Dùng chung Value cho UI và cảnh 2D/3D.',
+    'Tween Widget': 'Nối Tween Phase vào Progress và On Update vào In. Dịch phần tử theo pixel, xoay theo độ, co giãn XY và đổi độ mờ. Ghi thuộc tính transform và opacity của phần tử.',
     'Add Nav Agent': 'Đăng ký entity vào DetourCrowd trên navmesh đã bake. Agent cập nhật mỗi frame và tránh các agent khác. Gọi lại để đổi tốc độ.',
     'Nav Move To': 'Yêu cầu agent tìm đường trên navmesh tới Goal trong tọa độ thế giới. Accepted cho biết đã nhận đích.',
     'Nav Patrol': 'Đưa agent qua các waypoint rồi lặp lại. Mỗi waypoint phải gần một polygon đi được.',

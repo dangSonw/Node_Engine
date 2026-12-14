@@ -84,7 +84,7 @@ struct App {
     uint64_t previous=0, rendered=0, limit=0;
     bool redraw=true;
     unsigned edit_fps=30, play_fps=60, sample_frames=0;
-    uint64_t last_render=0, last_sample=0;
+    uint64_t last_render=0, last_sample=0, wake_lag=0;
     double render_ms=0;
     void report_metrics(uint64_t now) {
         if(!channel || now-last_sample<500000000) return;
@@ -168,8 +168,12 @@ struct App {
         walk_sample("settings");
         redraw=true;
     }
+    bool show_hud() const {
+        // An unprojected overlay would intercept picks in the free inspection camera.
+        return !inspect_hud || running || display->game_camera || rt::GetActiveCamera(ctx).id.empty();
+    }
     void pick(double x,double y) {
-        if(inspect_hud) {
+        if(inspect_hud && show_hud()) {
             auto hit=rt::PickWidget(ctx,x,y);
             if(!hit.is_null()) { hit.update({{"event","widget_picked"},{"x",x},{"y",y}}); event(hit); return; }
         }
@@ -324,7 +328,7 @@ struct App {
     rt::MeshPrefetch prefetch;
     uint64_t prefetch_budget=0,cache_budget=0,upload_budget=0;
     void update_residency(bool initial=false) {
-        uint64_t decoded_bytes=0;
+        uint64_t decoded_bytes=0,worker_ns=0;
         if(initial) {
             prefetch.finish(decoded_bytes);
             decoded_bytes=0;
@@ -346,7 +350,7 @@ struct App {
         if(!initial) {
             try {
                 if(prefetch_budget && moved) {
-                    auto ready=prefetch.finish(decoded_bytes);
+                    auto ready=prefetch.finish(decoded_bytes,&worker_ns);
                     const auto count=ready.size();
                     display->stream_meshes(ctx,root,&ready,&adjacent);
                     hits=count-ready.size();
@@ -381,7 +385,11 @@ struct App {
                {"sync_loads",display->stream_loads},{"sync_load_ms",display->stream_load_ns/1e6},
                {"sync_upload_ms",display->stream_upload_ns/1e6},
                {"sync_ms",initial ? 0. : double(SDL_GetTicksNS()-begin)/1e6}};
-        if(trace_streaming) change["unique_textures"]=unique_textures.size();
+        if(trace_streaming) {
+            change["unique_textures"]=unique_textures.size();
+            change["decode_ms"]=worker_ns/1e6;
+            change["gpu_mesh_bytes"]=bytes+display->cached_mesh_bytes+display->staged_bytes;
+        }
         event(std::move(change));
     }
     void reset(const rt::Json* replacement=nullptr) {
@@ -570,6 +578,51 @@ struct App {
         event({{"event","application_quit"},{"started",started},{"success",okay},{"frame",ctx.frame}});
         return okay ? SDL_APP_SUCCESS : SDL_APP_FAILURE;
     }
+#ifndef NODE_ENGINE_COMPILED
+    // Render a bounded set of inspection views without advancing game time or
+    // changing the authored camera, orbit navigation, or the selected entity.
+    void capture_views(const rt::Json& message) {
+        auto& d=*display;
+        auto response=rt::Json{{"event","views_done"},{"id",message.at("id")},{"frame",ctx.frame}};
+        auto saved=std::make_tuple(d.game_camera,d.flat_view,d.auto_frame,d.needs_initial_frame,
+                                   d.yaw,d.pitch,d.distance,d.target);
+        try {
+            const auto& views=message.at("views");
+            if(running || !views.is_array() || views.empty() || views.size()>6)
+                throw std::runtime_error("Pause preview before capturing 1-6 views");
+            auto frames=rt::Json::array();
+            for(const auto& view:views) {
+                d.game_camera=view.value("game",false);
+                d.flat_view=false;
+                if(!d.game_camera) {
+                    auto focus=view.value("focus",std::string{});
+                    if(!focus.empty() && !rt::EntityExists(ctx,{focus}))
+                        throw std::runtime_error("Unknown focus entity: "+focus);
+                    d.frame_scene(ctx,focus);
+                    d.auto_frame=false;
+                    d.yaw=view.at("yaw").get<double>();
+                    d.pitch=view.at("pitch").get<double>();
+                    d.distance=view.value("distance",d.distance);
+                }
+                const auto path=view.at("path").get<std::string>();
+                d.screenshot(std::filesystem::u8path(path));
+                d.render(ctx,{},{},d.game_camera);
+                if(d.completed_capture.empty()) throw std::runtime_error("Could not capture frame");
+                d.completed_capture.clear();
+                frames.push_back({{"path",path},{"width",d.width},{"height",d.height}});
+            }
+            response["views"]=std::move(frames);
+            response["widgets"]=rt::InspectUiLayout(ctx);
+        } catch(const std::exception& error) {
+            d.screenshot({});
+            d.completed_capture.clear();
+            response["error"]=error.what();
+        }
+        std::tie(d.game_camera,d.flat_view,d.auto_frame,d.needs_initial_frame,
+                 d.yaw,d.pitch,d.distance,d.target)=saved;
+        event(std::move(response));
+    }
+#endif
     void command(const rt::Json& m) {
         ctx.current_node.clear();
         auto cmd=m.at("command").get<std::string>();
@@ -770,6 +823,9 @@ struct App {
             display->distance=std::max(.1,m.value("distance",display->distance));
             if(m.contains("distance")) display->auto_frame=false;
         } else if(cmd=="capture") display->screenshot(std::filesystem::u8path(m.at("path").get<std::string>()));
+#ifndef NODE_ENGINE_COMPILED
+        else if(cmd=="capture_views") capture_views(m);
+#endif
         else if(cmd=="capture_passes") {
             auto directory=std::filesystem::u8path(m.at("directory").get<std::string>());
             if(!std::filesystem::is_directory(directory)) throw std::runtime_error("Frame capture directory is missing");
@@ -795,6 +851,7 @@ SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
         RegisterEmbeddedNodeCode();
 #endif
         std::string socket,ir_path;
+        int preview_width=0,preview_height=0;
         app->root=std::filesystem::current_path();
         for(int i=1;i<argc;++i) {
             std::string a=argv[i];
@@ -805,6 +862,18 @@ SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
                 app->lan=std::make_unique<rt::LanGame>(a=="--host-game",next());
             }
             else if(a=="--ir") ir_path=next();
+            else if(a=="--viewport-size") {
+                auto dimension=[&]() {
+                    const auto value=next();
+                    const bool digits=!value.empty() && value.size()<=4 && value.find_first_not_of("0123456789")==std::string::npos;
+                    const int pixels=digits ? std::stoi(value) : 0;
+                    if(pixels<1 || pixels>8192)
+                        throw std::runtime_error("--viewport-size requires width and height between 1 and 8192");
+                    return pixels;
+                };
+                preview_width=dimension();
+                preview_height=dimension();
+            }
             else if(a=="--project-root") app->root=std::filesystem::u8path(next());
             else if(a=="--frames") app->limit=std::stoull(next());
             else if(a=="--save-root") app->save_root=std::filesystem::u8path(next());
@@ -851,6 +920,8 @@ SDL_AppResult SDL_AppInit(void** state,int argc,char** argv) {
 #ifdef NODE_ENGINE_GAME_CONFIG
         if(!app->channel) app->configure_window(GameWindowSettings());
 #endif
+        if(preview_width && !SDL_SetWindowSize(app->display->window,preview_width,preview_height))
+            throw std::runtime_error(SDL_GetError());
         if(!app->replay_enabled && !app->ui_replay_enabled) app->gamepads=std::make_unique<rt::GamepadDevices>();
         app->event({{"event","hello"},{"protocol_version",1},{"renderer",SDL_GetGPUDeviceDriver(app->display->gpu)}});
 #ifdef _WIN32
@@ -1038,19 +1109,26 @@ SDL_AppResult SDL_AppIterate(void* state) {
         if(a.quit || a.ctx.quit_requested) return a.finish();
         uint64_t now=SDL_GetTicksNS();
         const bool waiting_for_input=a.channel && !a.running && !a.redraw;
-        const auto play_fps=a.display->play_settings?unsigned(a.display->play_settings->fps):a.play_fps;
+        const auto host_fps=a.display->play_settings?unsigned(a.display->play_settings->fps):a.play_fps;
+        const auto play_fps=a.ctx.frame_rate_limit ? a.ctx.frame_rate_limit : host_fps;
         const auto frame_ns=1000000000ULL/std::max(1u,a.running?play_fps:a.edit_fps);
-        if((!a.limit || a.lan) && (waiting_for_input || now-a.last_render<frame_ns)) {
+        const bool paced=!a.limit || a.lan;
+        const auto interval_ns=now-a.last_render;
+        // Keep small timer overruns from accumulating at every frame. Drop
+        // missed deadlines after a stall, pause or a large frame-rate change.
+        const auto tolerance=frame_ns/8;
+        const auto wait_ns=frame_ns-(a.running && a.wake_lag<tolerance ? a.wake_lag : 0);
+        if(paced && (waiting_for_input || interval_ns<wait_ns)) {
             a.report_metrics(now);
             if(waiting_for_input) SDL_Delay(8);
             else {
                 // Poll events during long waits without waking every millisecond.
-                const Uint64 remaining=frame_ns-(now-a.last_render);
+                const Uint64 remaining=wait_ns-interval_ns;
                 SDL_DelayNS(std::min<Uint64>(remaining,4*SDL_NS_PER_MS));
             }
             return SDL_APP_CONTINUE;
         }
-        const auto interval_ns=now-a.last_render;
+        a.wake_lag=paced && a.running && interval_ns<wait_ns+tolerance ? interval_ns-wait_ns : 0;
         a.last_render=now;
         a.redraw=false;
         const double elapsed=a.limit ? 1.0/60 : double(now-a.previous)/1e9;
@@ -1072,7 +1150,8 @@ SDL_AppResult SDL_AppIterate(void* state) {
             a.display->screenshot(a.capture_frames/(std::to_string(a.rendered)+".bmp"));
         else if(last_frame) return a.finish();
         while(a.log_offset<a.ctx.logs.size()) a.event({{"event","log"},{"message",a.ctx.logs[a.log_offset++]}});
-        a.display->render(a.ctx); ++a.rendered; ++a.sample_frames;
+        const auto render_start=a.trace_streaming ? SDL_GetTicksNS() : 0;
+        a.display->render(a.ctx,{},{},a.show_hud()); ++a.rendered; ++a.sample_frames;
         if(!a.capture_frames.empty() && a.display->completed_capture.empty())
             throw std::runtime_error("Cannot capture replay frame");
         if(auto& panel=a.display->play_settings;panel && panel->open) {
@@ -1095,6 +1174,8 @@ SDL_AppResult SDL_AppIterate(void* state) {
         a.render_ms=double(finished_at-now)/1e6;
         if(a.trace_streaming && rt::StreamsMeshes(a.ctx))
             a.event({{"event","stream_frame"},{"frame",a.ctx.frame},{"host_ms",a.render_ms},
+                     {"acquire_ms",a.display->acquire_ns/1e6},{"submit_ms",a.display->submit_ns/1e6},
+                     {"encode_ms",(rendered_at-render_start-a.display->acquire_ns-a.display->submit_ns)/1e6},
                      {"interval_ms",interval_ns/1e6},{"stage_ms",(finished_at-rendered_at)/1e6},
                      {"stage_bytes",a.display->staged_bytes-staged_before},
                      {"staged_bytes",a.display->staged_bytes},{"cached_mesh_bytes",a.display->cached_mesh_bytes}});

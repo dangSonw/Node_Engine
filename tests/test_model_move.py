@@ -101,11 +101,26 @@ def test_inspector_moves_project_reopens_and_reverses(app, tmp_path, monkeypatch
         assert window.project['assets'] == [new]
         assert not (root / old).exists()
         assert window.adapter.graph.undo_stack().count() == 0
+        assert window.last_model_move.original == old
+        reverse = AssetInspector(root, window.project, window.project_documents, new, settings, window)
+        try:
+            reverse.show()
+            wait_for_inspector(app, reverse)
+            assert reverse.reverse_move.isVisible()
+            monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **kw: pytest.fail('no path needed'))
+            reverse.reverse_move.click()
+            wait_for_inspector(app, reverse)
+            assert reverse.result() == QDialog.Accepted, reverse.details.text()
+            assert window.last_model_move is None
+            assert window.scene_id == 'extra' and window.scene['entities'][0]['mesh'] == old
+            assert window.adapter.graph.undo_stack().count() == 0
+            assert not (root / new).exists()
+        finally:
+            reverse.close()
     finally:
         dialog.close()
         window.close()
 
-    move_model(project, new, old, **snapshot(project, new))
     assert project_snapshot(project) == original
     assert load_project(project)[0] == manifest
     assert json.loads(standalone.read_bytes()) == prefab
@@ -139,6 +154,62 @@ def test_move_follows_strings_wired_to_spawn_mesh(tmp_path, kind):
     assert (values['Value'] if kind == 'string' else values['A'] + values['B']) == new
     assert updated['links'] == graph['links']
     compile_project(project_snapshot(project))
+
+
+def test_move_nested_choice_updates_both_spawns_and_nodescp_binding(tmp_path):
+    root = tmp_path / 'game'
+    project = create_starter_project(root, 'Sandbox', 'sandbox')
+    old, new = 'assets/models/ground.gltf', 'assets/moved/địa hình.gltf'
+    manifest, _, scene = load_project(project)
+    scene['library_assets'] = {'sample': dict(id='sample', path=old, kind='3D', source='demo/ground')}
+    alternate = 'assets/models/other.gltf'
+    (root / alternate).write_bytes((root / old).read_bytes())
+    graph = dict(version=1, nodes=[
+        node('start', 1001), node('prefix', 3003, Value='assets/models/'),
+        node('path', 3052, B='ground.gltf'),
+        node('choice', 2103, **{'False': alternate}), node('condition', 3002, Value=True),
+        node('first', 8010), node('second', 8010)], links=[
+            link('start', 'Out', 'first', 'In'), link('first', 'Out', 'second', 'In'),
+            link('prefix', 'Value', 'path', 'A'), link('path', 'Value', 'choice', 'True'),
+            link('condition', 'Value', 'choice', 'Condition'),
+            link('choice', 'Value', 'first', 'Mesh'), link('choice', 'Value', 'second', 'Mesh')])
+    entry = scene_entries(manifest)[0]
+    save_json(root / entry['graph'], graph)
+    save_json(root / entry['scene'], scene)
+    original = compile_project(project_snapshot(project))
+    records = asset_report(root, manifest, {'main': dict(graph=graph, scene=scene)})
+    for path in (old, alternate):
+        assert {'main / Spawn Entity / first', 'main / Spawn Entity / second'} <= records[path].users
+    assert not move_model(project, old, new, **snapshot(project, old))
+    _, result, latest = load_project(project)
+    assert result['links'] == graph['links']
+    assert latest['library_assets']['sample']['path'] == new
+    assert latest['library_assets']['sample']['source'] == 'demo/ground'
+    assert {p for _, p, _, _ in model_move.spawn_mesh_inputs(result)} == {new, alternate}
+    assert model_dependencies(root / alternate)[1].is_file()
+    assert not move_model(project, new, old, **snapshot(project, new))
+    assert compile_project(project_snapshot(project)) == original
+
+
+def test_ambiguous_mesh_paths_are_listed_before_any_file_is_published(tmp_path, monkeypatch):
+    root = tmp_path / 'game'
+    project = create_starter_project(root, 'Sandbox', 'sandbox')
+    old, new = 'assets/models/ground.gltf', 'assets/moved/new.gltf'
+    manifest, _, scene = load_project(project)
+    scene['variables'] = {'dynamic': {'type': 'string', 'value': old}}
+    graph = dict(version=1, nodes=[node('start', 1001), node('source', 3103, Name='dynamic'),
+        node('first', 8010), node('second', 8010)], links=[
+            link('start', 'Out', 'first', 'In'), link('first', 'Out', 'second', 'In'),
+            link('source', 'Value', 'first', 'Mesh'), link('source', 'Value', 'second', 'Mesh')])
+    entry = scene_entries(manifest)[0]
+    save_json(root / entry['graph'], graph)
+    save_json(root / entry['scene'], scene)
+    compile_project(project_snapshot(project))
+    before = inventory(root)
+    monkeypatch.setattr(model_move, '_commit_replacement', lambda *a, **kw: pytest.fail('published'))
+    with pytest.raises(ValueError, match='main / source .*first, second.*runtime-dependent'):
+        move_model(project, old, new, **snapshot(project, old))
+    assert inventory(root) == before
 
 
 @pytest.mark.parametrize('extension', ['glb', 'gltf'])
@@ -207,12 +278,12 @@ def test_move_cleanup_keeps_concurrent_model_and_texture(tmp_path, monkeypatch, 
     save = model_move._save_json_documents
     compare = model_move._same_content
 
-    def publish(*args):
+    def publish(*args, **kwargs):
         if timing == 'two_edits':
             model.write_bytes(original + b' ')
         if rollback:
             raise OSError('manifest locked')
-        save(*args)
+        save(*args, **kwargs)
 
     def concurrent_write(first, second):
         same = compare(first, second)
@@ -267,12 +338,83 @@ def test_move_reuses_manifest_sidecar_once(tmp_path, first):
     manifest = load_project(project)[0]
     manifest['assets'].insert(0 if first else len(manifest['assets']), image)
     save_json(project, manifest)
-    move_model(project, old, new, **snapshot(project, old))
+    before = inventory(root)
+    retained, history = model_move.move_model_with_history(project, old, new, **snapshot(project, old))
+    assert not retained and history
     assets = load_project(project)[0]['assets']
     assert assets.count(image) == 1
     assert 'assets/models/grid.png' not in assets
     assert (root / image).read_bytes() == pixels
     assert model_dependencies(root / new)[1] == root / image
+    result = model_move.move_model_with_history(project, new, old, reverse=history, **snapshot(project, new))
+    assert result == ([], None)
+    assert inventory(root) == before
+
+
+def test_reverse_move_recovers_original_concat_pin_split(tmp_path):
+    root = tmp_path / 'game'
+    project = create_starter_project(root, 'Sandbox', 'sandbox')
+    old, new = 'assets/models/ground.gltf', 'assets/moved/grid.gltf'
+    graph = dict(version=1, nodes=[node('start', 1001), node('path', 3052, A='assets/model', B='s/ground.gltf'),
+                                  node('spawn', 8010)],
+                 links=[link('start', 'Out', 'spawn', 'In'), link('path', 'Value', 'spawn', 'Mesh')])
+    graph_path = root / scene_entries(load_project(project)[0])[0]['graph']
+    save_json(graph_path, graph)
+    retained, history = model_move.move_model_with_history(project, old, new, **snapshot(project, old))
+    assert not retained and history
+    assert json.loads(graph_path.read_bytes()) != graph
+    result = model_move.move_model_with_history(project, new, old, reverse=history, **snapshot(project, new))
+    assert result == ([], None)
+    assert json.loads(graph_path.read_bytes()) == graph
+    compile_project(project_snapshot(project))
+
+
+@pytest.mark.parametrize('changed', ['manifest', 'prefab', 'source', 'texture', 'old', 'old texture'])
+def test_reverse_move_rejects_stale_history_and_occupied_paths(tmp_path, changed):
+    root = tmp_path / 'game'
+    project = create_starter_project(root, 'Sandbox', 'sandbox')
+    old, new = 'assets/models/ground.gltf', 'assets/moved/grid.gltf'
+    _, _, scene = load_project(project)
+    prefab = root / 'assets/ground.prefab.json'
+    save_json(prefab, capture_prefab(scene, scene['entities'][1]['id'], 'Ground'))
+    _, history = model_move.move_model_with_history(project, old, new, **snapshot(project, old))
+    assert history
+    if changed == 'old':
+        (root / old).write_bytes((root / new).read_bytes())
+    elif changed == 'old texture':
+        (root / 'assets/models/grid.png').write_bytes((root / 'assets/moved/grid.png').read_bytes())
+    else:
+        path = {'manifest': project, 'prefab': prefab, 'source': root/new,
+                'texture': root/'assets/moved/grid.png'}[changed]
+        path.write_bytes(path.read_bytes() + b' ')
+    before = inventory(root)
+    args = snapshot(project, new)
+    with pytest.raises(ValueError):
+        model_move.move_model_with_history(project, new, old, reverse=history, **args)
+    assert inventory(root) == before
+
+
+def test_reverse_move_detects_concurrent_source_edit_and_restores_documents(tmp_path, monkeypatch):
+    root = tmp_path / 'game'
+    project = create_starter_project(root, 'Sandbox', 'sandbox')
+    old, new = 'assets/models/ground.gltf', 'assets/moved/grid.gltf'
+    _, history = model_move.move_model_with_history(project, old, new, **snapshot(project, old))
+    before = inventory(root)
+    replace = projects._replace_document
+
+    def change_source(staged, target, backup):
+        replace(staged, target, backup)
+        if target == project:
+            (root/new).write_bytes(before[Path(new)] + b' ')
+
+    monkeypatch.setattr(projects, '_replace_document', change_source)
+    with pytest.raises(OSError, match='changed during reversal.*cleanup retained'):
+        model_move.move_model_with_history(project, new, old, reverse=history, **snapshot(project, new))
+    assert (root/new).read_bytes() == before[Path(new)] + b' '
+    assert (root/old).read_bytes() == before[Path(new)]
+    assert project.read_bytes() == before[project.relative_to(root)]
+    assert load_project(project)[2]['entities'][1]['mesh'] == new
+    assert model_dependencies(root/new)[1].read_bytes() == before[Path('assets/moved/grid.png')]
 
 
 @pytest.mark.parametrize('timing', ['after_scene', 'replacing_manifest'])
@@ -492,7 +634,7 @@ def test_failed_resume_keeps_repaired_texture_for_existing_model(tmp_path, monke
     pixels = (root / 'assets/models/grid.png').read_bytes()
     args = snapshot(project, old)
 
-    def fail(changes, expected):
+    def fail(changes, expected, **kwargs):
         raise OSError('manifest locked')
 
     with monkeypatch.context() as patch:
@@ -504,6 +646,32 @@ def test_failed_resume_keeps_repaired_texture_for_existing_model(tmp_path, monke
     assert not move_model(project, old, new, resume=True, **args)
     assert load_project(project)[2]['entities'][1]['mesh'] == new
     assert model_dependencies(root / new)[1].read_bytes() == pixels
+
+
+def test_move_rechecks_destination_texture_after_last_document_write(tmp_path, monkeypatch):
+    root = tmp_path / 'game'
+    project = create_starter_project(root, 'Sandbox', 'sandbox')
+    old, new = 'assets/models/ground.gltf', 'assets/moved/ground.gltf'
+    source, target = root / 'assets/models/grid.png', root / 'assets/moved/grid.png'
+    baseline = source.read_bytes()
+    edited = baseline[:-1] + bytes([baseline[-1] ^ 1])
+    args = snapshot(project, old)
+    replace = projects._replace_document
+
+    def external_change(staged, destination, backup):
+        replace(staged, destination, backup)
+        if destination == project:
+            stamp = target.stat()
+            target.write_bytes(edited)
+            os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+
+    monkeypatch.setattr(projects, '_replace_document', external_change)
+    with pytest.raises(OSError, match='Model or dependency changed'):
+        move_model(project, old, new, **args)
+    for path, data in args['expected'].items():
+        assert path.read_bytes() == data
+    assert source.read_bytes() == baseline and target.read_bytes() == edited
+    assert model_dependencies(root / old) and model_dependencies(root / new)
 
 
 def test_interrupted_move_can_resume_without_dangling_references(tmp_path):

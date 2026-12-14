@@ -112,6 +112,8 @@ def validate_scene(scene):
                 raise ValueError(f'{eid}: {prop} requires three finite numbers')
         if e.get('mesh'):
             asset_path(e['mesh'])
+    if 'spatial_audio' in three_d:
+        audio.validate_spatial_audio(three_d['spatial_audio'], ids)
     parents = {e['id']: e.get('parent', '') for e in scene['entities']}
     selected = scene.get('active_camera', '')
     if not isinstance(selected, str) or (selected and not any(e['id'] == selected and e.get('camera') is not None for e in scene['entities'])):
@@ -245,6 +247,12 @@ def delete_entity(scene, eid):
         if current in instances:
             pending.extend(instances[current]['mapping'].values())
     result['entities'] = [e for e in result['entities'] if e['id'] not in removed]
+    from .physics import remove_body_joints
+    remove_body_joints(result, removed)
+    spatial = result.get('features', {}).get('3d', {}).get('spatial_audio')
+    if spatial:
+        spatial['voices'] = {name: route for name, route in spatial['voices'].items()
+                             if route['source'] not in removed and route['listener'] not in removed}
     if 'entity_variables' in result:
         result['entity_variables'] = {owner: values for owner, values in result['entity_variables'].items() if owner not in removed}
     from .camera import prune_active_camera
@@ -273,4 +281,7 @@ def set_entity_property(scene, eid, prop, value):
     if prop == 'camera':
         from .camera import prune_active_camera
         prune_active_camera(result)
+    if prop == 'rigid_body' and value is None:
+        from .physics import remove_body_joints
+        remove_body_joints(result, {eid})
     return validate_scene(result)

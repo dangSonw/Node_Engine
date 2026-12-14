@@ -18,6 +18,16 @@ from tests.test_native import native
 from tools.create_sprite_demo import create
 
 
+def test_trilinear_filter_requires_one_frame():
+    scene = sprite_scene()
+    asset = scene['sprite_assets'][0]
+    asset['filter'] = 'trilinear'
+    with pytest.raises(ValueError, match='single sprite'):
+        validate_scene(scene)
+    asset.update(columns=1, rows=1)
+    validate_scene(scene)
+
+
 def sprite_scene():
     scene = default_scene()
     scene['sprite_assets'] = [dict(s.new_asset('assets/atlas.png'), id='atlas', columns=2, rows=2)]
@@ -119,6 +129,8 @@ def test_native_nodes_clone_isolation_and_roundtrip(native):
         b.add(nid, name, **values); b.connect(last, 'Out', nid, 'In'); last = nid
     action('assign', 'Set Sprite', Sprite='atlas'); action('frame', 'Set Sprite Frame', Frame=3)
     action('flip', 'Set Sprite Flip', **{'Flip X': True, 'Flip Y': True})
+    action('light', 'Set Sprite Lighting', Ink=True, **{'Cool Mix': .7, 'Warm Glow': .25, 'Point Gain': .5})
+    action('wave', 'Set Sprite Wave', Displacement=[0, .01], Frequency=[8, 0], Phase=2.5, Edge=-1)
     for nid, name, kind in [('id', 'Get Sprite', 'String'), ('frame_value', 'Get Sprite Frame', 'Integer'),
         ('count', 'Get Sprite Frame Count', 'Integer'), ('flip_x', 'Get Sprite Flip X', 'Boolean'),
         ('flip_y', 'Get Sprite Flip Y', 'Boolean'), ('exists', 'Sprite Exists', 'Boolean')]:
@@ -129,7 +141,9 @@ def test_native_nodes_clone_isolation_and_roundtrip(native):
     assert {k: v['value'] for k, v in result['variables'].items()} == dict(id='atlas', frame_value=3, count=4, flip_x=True, flip_y=True, exists=True)
     assert entity(result['scene'], 'other')['sprite'] == s.binding('atlas')
     assert entity(result['scene'], 'player').get('sprite') is None
-    assert entity(result['scene'], 'spawned_1')['sprite'] == dict(s.binding('atlas'), frame=3, flip_x=True, flip_y=True)
+    effects = dict(cool=.7, glow=.25, point_gain=.5, ink=True, displacement=[0, .01],
+                   frequency=[8, 0], phase=2.5, edge=-1)
+    assert entity(result['scene'], 'spawned_1')['sprite'] == dict(s.binding('atlas'), frame=3, flip_x=True, flip_y=True, effects=effects)
     assert pair(native, GraphBuilder(), result['scene'])['scene'] == result['scene']
 
 

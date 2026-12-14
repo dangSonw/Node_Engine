@@ -1,5 +1,6 @@
 from copy import deepcopy
 import json
+from pathlib import Path
 import shutil
 
 import pytest
@@ -294,6 +295,123 @@ def test_all_scenes_requires_matching_manifests(revisions):
     before = contents(ours)
     assert main([*args, '--apply']) == 2
     assert contents(ours) == before
+
+
+def test_manifest_merge_combines_additions_checks_output_and_retries(revisions, monkeypatch):
+    from editor.core import projects
+    args, ours, theirs = revisions
+    add_scene(ours/'base.nen', 'harbor')
+    incoming = add_scene(theirs/'base.nen', 'garden')
+    incoming['entry_scene'] = 'garden'
+    save_json(theirs/'base.nen', incoming)
+    check = [*args, '--merge-manifest']
+    before = contents(ours)
+    assert main(check) == 0 and contents(ours) == before
+
+    def fail_last(staged, target, backup):
+        if target == ours/'base.nen':
+            raise OSError('manifest locked')
+        replace(staged, target, backup)
+
+    replace = projects._replace_document
+    with monkeypatch.context() as patch:
+        patch.setattr(projects, '_replace_document', fail_last)
+        assert main([*check, '--apply']) == 2
+    assert contents(ours) == before
+    assert main([*check, '--apply']) == 0
+    snapshot = project_snapshot(ours/'base.nen')
+    assert snapshot['entry_scene'] == 'garden'
+    assert list(snapshot['scenes']) == ['main', 'light', 'harbor', 'garden']
+    compile_project(snapshot)
+    result = contents(ours)
+    assert main([*check, '--apply']) == 0
+    assert contents(ours) == result
+
+
+def test_manifest_detects_delete_versus_document_edit_and_path_collision(revisions, capsys):
+    args, ours, theirs = revisions
+    manifest = json.loads((theirs/'base.nen').read_bytes())
+    original = deepcopy(manifest)
+    manifest['scenes'].pop()
+    save_json(theirs/'base.nen', manifest)
+    before = contents(ours)
+    command = [*args, '--merge-manifest', '--apply']
+    assert main(command) == 1
+    assert '/scenes/light/scene' in capsys.readouterr().err
+    assert contents(ours) == before
+    save_json(theirs/'base.nen', original)
+    add_scene(theirs/'base.nen', 'garden')
+    (ours/'scenes/garden.json').write_bytes(b'private file')
+    before = contents(ours)
+    assert main(command) == 1
+    assert 'destination already exists' in capsys.readouterr().err
+    assert contents(ours) == before
+
+
+@pytest.mark.parametrize('mode', [[], ['--merge-manifest']])
+def test_binary_decisions_are_per_conflict_and_never_copy_assets(revisions, mode, capsys):
+    args, ours, theirs = revisions
+    sound, music = 'assets/tone.wav', 'assets/loop.ogg'
+    for project in map(Path, args[1:]):
+        manifest = json.loads(project.read_bytes())
+        manifest.setdefault('assets', []).extend([sound, music])
+        save_json(project, manifest)
+        for name in (sound, music):
+            (project.parent/name).write_bytes(b'base')
+    (ours/sound).write_bytes(b'local')
+    (theirs/sound).write_bytes(b'other')
+    (theirs/music).unlink()
+    command = [*args, *mode]
+    before, incoming = contents(ours), contents(theirs)
+    assert main(command) == 1
+    error = capsys.readouterr().err
+    assert sound in error and music in error and 'incoming deletion' in error
+    assert main([*command, '--keep-local-asset', 'assets/typo.wav', '--apply']) == 2
+    capsys.readouterr()
+    command += ['--keep-local-asset', sound]
+    assert main([*command, '--apply']) == 1
+    error = capsys.readouterr().err
+    assert music in error and sound not in error
+    command += ['--keep-local-asset', music]
+    assert main(command) == 0 and contents(ours) == before
+    assert main([*command, '--apply']) == 0
+    assert project_snapshot(args[2])['scenes']['light']['scene']['variables']['coins'] == 7.
+    assert (ours/sound).read_bytes() == b'local' and (ours/music).read_bytes() == b'base'
+    assert contents(theirs) == incoming
+    assert main([*command, '--apply']) == 0
+
+
+@pytest.mark.parametrize('mode', [[], ['--merge-manifest']])
+@pytest.mark.parametrize('side', ['local', 'incoming'])
+def test_merge_preserves_binary_changed_during_publication(revisions, monkeypatch, capsys, mode, side):
+    from editor.core import projects
+    args, ours, theirs = revisions
+    relative = 'assets/tone.wav'
+    for project in map(Path, args[1:]):
+        manifest = json.loads(project.read_bytes())
+        manifest.setdefault('assets', []).append(relative)
+        save_json(project, manifest)
+        (project.parent/relative).write_bytes(b'original')
+    (theirs/relative).write_bytes(b'incoming')
+    before = contents(ours)
+    command = [*args, *mode, '--apply']
+    assert main(command) == 1
+    assert relative in capsys.readouterr().err
+    assert contents(ours) == before
+    (ours/relative).write_bytes(b'incoming')
+    edited = ours if side == 'local' else theirs
+    replace = projects._replace_document
+
+    def race(staged, target, backup):
+        replace(staged, target, backup)
+        (edited/relative).write_bytes(b'parallel edit')
+
+    monkeypatch.setattr(projects, '_replace_document', race)
+    assert main(command) == 1
+    assert 'asset changed during merge' in capsys.readouterr().err
+    before[Path(relative)] = b'parallel edit' if side == 'local' else b'incoming'
+    assert contents(ours) == before
+    assert (edited/relative).read_bytes() == b'parallel edit'
 
 
 @pytest.mark.parametrize('missing', [True, False])

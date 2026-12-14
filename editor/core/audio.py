@@ -43,6 +43,31 @@ def contact_sounds(scene):
     return scene.get('features', {}).get('gameplay', {}).get('contact_sounds', [])
 
 
+def validate_spatial_audio(config, entities):
+    if not isinstance(config, dict) or set(config) != {'limit', 'voices'}:
+        raise ValueError('Spatial audio needs limit and voices')
+    if type(config['limit']) is not int or not 1 <= config['limit'] <= 256:
+        raise ValueError('Spatial voice limit must be an integer between 1 and 256')
+    voices = config['voices']
+    if not isinstance(voices, dict) or len(voices) > 256:
+        raise ValueError('At most 256 spatial voices are allowed')
+    fields = {'source', 'listener', 'near', 'far', 'blocked_gain', 'mask', 'pan', 'fade'}
+    for key, route in voices.items():
+        if not entity_text(key, 128) or not isinstance(route, dict) or set(route) != fields:
+            raise ValueError('Invalid spatial voice or settings')
+        for binding in ('source', 'listener'):
+            if not entity_text(route[binding], 128) or route[binding] not in entities:
+                raise ValueError(f'{key} needs an existing {binding} entity')
+        if type(route['mask']) is not int or not 0 <= route['mask'] <= 0xffffffff:
+            raise ValueError('Spatial occlusion needs a 32-bit layer mask')
+        if not all(finite_number(route[k]) for k in ('near','far','blocked_gain','pan','fade')):
+            raise ValueError('Expected finite spatial voice settings')
+        if not 0 <= route['near'] < route['far'] <= 1e7:
+            raise ValueError('Use 0 <= near < far <= 10000000')
+        if not 0 <= route['blocked_gain'] <= 1 or not 0 <= route['pan'] <= 1 or not 0 <= route['fade'] <= 60:
+            raise ValueError('Use blocked_gain and pan in 0–1 and fade in 0–60 seconds')
+
+
 def validate_contact_sounds(rules, assets):
     if not isinstance(rules, list) or len(rules) > MAX_CONTACT_SOUNDS:
         raise ValueError(f'At most {MAX_CONTACT_SOUNDS} contact sounds are allowed')

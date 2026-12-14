@@ -52,9 +52,32 @@ for (const field of document.querySelectorAll('[ne-output]')) {
 }
 for (const field of document.querySelectorAll('[ne-filter]')) {
     const items = document.getElementById(field.getAttribute('ne-filter'));
-    if (items) field.addEventListener('input', () => {
-        const query = field.value.trim().toLocaleLowerCase();
-        for (const item of items.children) item.hidden = !item.textContent.toLocaleLowerCase().includes(query);
+    if (!items) continue;
+    const savedList = items.matches('[ne-records] ul');
+    let query = '';
+    const filter = item => {
+        // The Edit and Delete button captions are common to every record.
+        const text = savedList ? item.firstChild?.textContent ?? '' : item.textContent;
+        const hidden = !!query && !text.toLocaleLowerCase().includes(query);
+        if (item.hidden !== hidden) item.hidden = hidden;
+    };
+    // Saved rows can arrive after typing, or change in place after an edit.
+    const changes = new MutationObserver(records => {
+        for (const record of records) {
+            if (record.type === 'characterData') {
+                if (record.target.parentNode?.parentNode === items) filter(record.target.parentNode);
+            } else if (record.target === items) {
+                for (const item of record.addedNodes) if (item.nodeType === Node.ELEMENT_NODE) filter(item);
+            }
+        }
+    });
+    field.addEventListener('input', () => {
+        query = field.value.trim().toLocaleLowerCase();
+        changes.disconnect();
+        for (const item of items.children) filter(item);
+        if (query && savedList) {
+            changes.observe(items, {childList:true, characterData:true, subtree:true});
+        }
     });
 }
 for (const trigger of document.querySelectorAll('[ne-open]')) {

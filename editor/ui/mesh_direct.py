@@ -5,8 +5,8 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QObject, QSignalBlocker, QUrl, Slot
 from PySide6.QtGui import QKeySequence, QShortcut, QUndoCommand, QUndoStack
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-                               QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+                               QHBoxLayout, QLabel, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout)
 
 
 class Move(QUndoCommand):
@@ -24,6 +24,20 @@ class Move(QUndoCommand):
         self.dialog.update_points(self.indices, self.after)
 
 
+class TransformUV(QUndoCommand):
+    def __init__(self, dialog, before, after):
+        super().__init__('Transform UVs')
+        self.dialog = dialog
+        self.before = before
+        self.after = after
+
+    def undo(self):
+        self.dialog.update_uv(self.before)
+
+    def redo(self):
+        self.dialog.update_uv(self.after)
+
+
 class ViewBridge(QObject):
     """The local WebGL viewport sends picks and drag offsets to the Qt undo stack."""
     @Slot(bool)
@@ -35,8 +49,9 @@ class ViewBridge(QObject):
             return
         dialog.loaded = True
         mesh = dialog.mesh
-        dialog.send('load', mesh.points.ravel().tolist(), mesh.edges.ravel().tolist(), mesh.faces.ravel().tolist())
-        dialog.select()
+        dialog.send('load', mesh.points.ravel().tolist(), mesh.edges.ravel().tolist(),
+                    mesh.groups.ravel().tolist(), mesh.indices.ravel().tolist())
+        dialog.update_uv(mesh.uv_matrix)
 
     @Slot(str, int, float, float, float)
     def drag(self, mode, index, x, y, z):
@@ -113,6 +128,28 @@ class DirectMeshDialog(QDialog):
         self.apply = QPushButton('Move')
         self.apply.clicked.connect(lambda: self.move_by([field.value() for field in self.axes]))
         offsets.addWidget(self.apply)
+        uv_row = QHBoxLayout()
+        layout.addLayout(uv_row)
+        self.checker = QCheckBox('UV grid')
+        self.checker.setEnabled(False)
+        self.checker.toggled.connect(self.preview_uv)
+        uv_row.addWidget(self.checker)
+        self.uv_fields = []
+        for name, value in [('Scale U', 1), ('Scale V', 1), ('Angle °', 0), ('Shift U', 0), ('Shift V', 0)]:
+            field = QDoubleSpinBox()
+            field.setPrefix(name + '  ')
+            field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            field.setMinimumWidth(112)
+            field.setDecimals(5)
+            field.setRange(-1e6, 1e6)
+            field.setSingleStep(15 if name == 'Angle °' else .1)
+            field.setValue(value)
+            self.uv_fields.append(field)
+            uv_row.addWidget(field, 1)
+        self.apply_uv = QPushButton('Apply UV')
+        self.apply_uv.setToolTip('Scale and rotate all UVs about (0.5, 0.5), then shift. Generate box UVs if missing.')
+        self.apply_uv.clicked.connect(self.transform_uv)
+        uv_row.addWidget(self.apply_uv)
         self.error = QLabel()
         self.error.setWordWrap(True)
         layout.addWidget(self.error)
@@ -141,7 +178,41 @@ class DirectMeshDialog(QDialog):
         self.summary.setText('Center  ' + ', '.join(f'{v:.6g}' for v in center))
         self.fit.setEnabled(self.loaded)
         self.send('select', mode, self.selected.tolist())
-        self.buttons.button(QDialogButtonBox.Save).setEnabled(not np.array_equal(self.mesh.original, self.mesh.points))
+        self.buttons.button(QDialogButtonBox.Save).setEnabled(
+            self.mesh.uv_changed() or not np.array_equal(self.mesh.original, self.mesh.points))
+
+    def preview_uv(self):
+        if self.loaded:
+            uv = self.mesh.uv
+            self.send('checker', uv.ravel().tolist() if uv is not None and self.checker.isChecked() else None)
+
+    def transform_uv(self):
+        self.error.clear()
+        values = [field.value() for field in self.uv_fields]
+        before = self.mesh.uv_matrix
+        try:
+            matrix = self.mesh.transformed_uv(values[:2], values[2], values[3:])
+            # Validate before handing the edit to Qt. Exceptions inside redo
+            # would leave an invalid command in the history.
+            self.mesh.set_uv_matrix(matrix)
+        except ValueError as error:
+            self.error.setText(str(error))
+            return
+        if before is None and not self.mesh.uv_changed():
+            self.mesh.set_uv_matrix(None)
+            return
+        if before is not None and np.array_equal(before, matrix):
+            return
+        with QSignalBlocker(self.checker):
+            self.checker.setChecked(True)
+        self.history.push(TransformUV(self, before, matrix))
+
+    def update_uv(self, matrix):
+        if matrix is not self.mesh.uv_matrix:
+            self.mesh.set_uv_matrix(matrix)
+        self.checker.setEnabled(self.loaded and self.mesh.uv is not None)
+        self.preview_uv()
+        self.select()
 
     def move_by(self, offset):
         self.error.clear()

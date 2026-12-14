@@ -4,6 +4,8 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
+#include <Jolt/Physics/Constraints/SliderConstraint.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -137,6 +139,14 @@ Pair Ordered(std::string a,std::string b) { if(a>b) std::swap(a,b); return {std:
 
 struct PhysicsWorld::Impl final : JPH::ContactListener {
     struct Entry { JPH::BodyID body; PhysicsBody settings; bool enabled=true; };
+    struct Joint {
+        Json config;
+        Pair endpoints;
+        JPH::Ref<JPH::TwoBodyConstraint> constraint;
+        bool connects(const std::string& id) const {
+            return endpoints.first==id || endpoints.second==id;
+        }
+    };
     struct Character {
         JPH::Ref<JPH::CharacterVirtual> controller;
         CharacterSettings settings;
@@ -151,6 +161,7 @@ struct PhysicsWorld::Impl final : JPH::ContactListener {
     JPH::JobSystemSingleThreaded jobs{JPH::cMaxPhysicsJobs};
     JPH::PhysicsSystem world;
     std::map<std::string,Entry> bodies;
+    std::vector<Joint> joints;
     std::map<std::uint32_t,std::string> names;
     std::array<std::uint8_t,MaxBodies> generations{};
     std::array<bool,MaxBodies> occupied{};
@@ -171,6 +182,8 @@ struct PhysicsWorld::Impl final : JPH::ContactListener {
     }
     ~Impl() {
         characters.clear();
+        for(auto& joint:joints) world.RemoveConstraint(joint.constraint);
+        joints.clear();
         world.SetContactListener(nullptr);
         auto& api=world.GetBodyInterface();
         for(const auto& [_,entry]:bodies) {
@@ -182,6 +195,36 @@ struct PhysicsWorld::Impl final : JPH::ContactListener {
         auto found=bodies.find(id);
         if(found==bodies.end()) throw std::runtime_error("Physics body does not exist: "+id);
         return found->second;
+    }
+    std::vector<bool> joint_enabled() const {
+        std::vector<bool> result;
+        for(const auto& joint:joints) result.push_back(joint.constraint->GetEnabled());
+        return result;
+    }
+    void refresh_joint(Joint& joint) {
+        auto& a=get(joint.endpoints.first);
+        auto& b=get(joint.endpoints.second);
+        bool active=a.enabled && b.enabled && (a.settings.motion=="dynamic" || b.settings.motion=="dynamic");
+        joint.constraint->SetEnabled(active);
+    }
+    void refresh_joints(const std::string& id) {
+        for(auto& joint:joints) if(joint.connects(id)) {
+            refresh_joint(joint);
+            if(joint.constraint->GetEnabled()) world.GetBodyInterface().ActivateConstraint(joint.constraint);
+        }
+    }
+    void remove_joints(const std::string& id) {
+        for(std::size_t i=0;i<joints.size();) {
+            auto& joint=joints[i];
+            if(!joint.connects(id)) { ++i; continue; }
+            auto& other=get(id==joint.endpoints.first ? joint.endpoints.second : joint.endpoints.first);
+            world.RemoveConstraint(joint.constraint);
+            // Jolt compacts by swapping the last constraint into the vacated
+            // slot. Keep checkpoint definitions in that same solver order.
+            if(i+1<joints.size()) joint=std::move(joints.back());
+            joints.pop_back();
+            if(other.enabled && other.settings.motion=="dynamic") world.GetBodyInterface().ActivateBody(other.body);
+        }
     }
     Character& character(const std::string& id) {
         auto found=characters.find(id);
@@ -399,12 +442,15 @@ void PhysicsWorld::set_shape(const std::string& id,const PhysicsBody& desired) {
     if(result.HasError()) throw std::runtime_error("Invalid physics shape: "+std::string(result.GetError().c_str()));
     auto& e=impl->get(id);
     auto& api=impl->world.GetBodyInterface();
+    const auto delta=result.Get()->GetCenterOfMass()-api.GetShape(e.body)->GetCenterOfMass();
     api.SetShape(e.body,result.Get(),false,JPH::EActivation::DontActivate);
+    for(auto& joint:impl->joints) if(joint.connects(id)) joint.constraint->NotifyShapeChanged(e.body,delta);
     e.settings=p; mass(id,p.mass); impl->changed(e);
 }
 void PhysicsWorld::remove(const std::string& id) {
     auto entry=impl->get(id); auto& api=impl->world.GetBodyInterface();
     if(impl->retired.size()>=MaxCollection) throw std::runtime_error("Step physics before removing more bodies");
+    impl->remove_joints(id);
     impl->characters.erase(id);
     impl->retired.insert(entry.body.GetIndexAndSequenceNumber());
     if(entry.enabled) impl->changed(entry);
@@ -459,6 +505,7 @@ void PhysicsWorld::motion(const std::string& id,const std::string& value) {
     auto& api=impl->world.GetBodyInterface();
     api.SetMotionType(e.body,next,JPH::EActivation::DontActivate);
     e.settings.motion=value; api.SetObjectLayer(e.body,next==JPH::EMotionType::Static?0:1);
+    impl->refresh_joints(id);
     impl->changed(e);
 }
 void PhysicsWorld::awake(const std::string& id,bool value) {
@@ -481,6 +528,7 @@ void PhysicsWorld::enabled(const std::string& id,bool value) {
             lock.GetBody().SetLinearVelocityClamped(linear); lock.GetBody().SetAngularVelocityClamped(angular);
         }
     }
+    impl->refresh_joints(id);
     impl->changed(e);
 }
 void PhysicsWorld::filter(const std::string& id,std::uint32_t layer,std::uint32_t mask) {
@@ -521,6 +569,80 @@ void PhysicsWorld::ignore_pair(const std::string& first,const std::string& secon
     if(value) impl->ignored.insert(pair); else impl->ignored.erase(pair);
     impl->changed(a); impl->changed(b);
 }
+void PhysicsWorld::load_joints(const Json& joints) {
+    static_assert(sizeof(JPH::EMotorState)==4 && int(JPH::EMotorState::Off)==0);
+    if(!joints.is_array() || joints.size()>MaxBodies || !impl->joints.empty())
+        throw std::runtime_error("Expected one list of up to 4096 physics joints");
+    std::set<std::string> ids;
+    std::set<Pair> pairs;
+    std::vector<Impl::Joint> pending;
+    auto& api=impl->world.GetBodyInterface();
+    for(const auto& config:joints) {
+        if(!config.is_object() || config.size()!=9) throw std::runtime_error("Invalid physics joint fields");
+        const auto id=FromJson<std::string>(config.at("id"));
+        const auto kind=FromJson<std::string>(config.at("kind"));
+        const auto first=FromJson<std::string>(config.at("first"));
+        const auto second=FromJson<std::string>(config.at("second"));
+        const auto& a=impl->get(first);
+        const auto& b=impl->get(second);
+        if(id.empty() || id.size()>128 || !ids.insert(id).second || first==second ||
+           !pairs.insert(Ordered(first,second)).second || a.settings.sensor || b.settings.sensor ||
+           has_character(first) || has_character(second))
+            throw std::runtime_error("Invalid or duplicate joint ID or body pair: "+id);
+        const auto direction=Range(FromJson<Vec3>(config.at("axis")),1e9,"joint axis");
+        if(glm::length(direction)<1e-6) throw std::runtime_error("Joint axis must be nonzero");
+        const auto axis=Vector(glm::normalize(direction)).Normalized();
+        const auto point=Position(config.at("anchor").is_null() ? b.settings.position : FromJson<Vec3>(config.at("anchor")));
+        const auto& limits=config.at("limits");
+        if(!limits.is_array() || limits.size()!=2) throw std::runtime_error("Expected two joint limits");
+        const double max=kind=="hinge"?180.:1e6;
+        const auto low=Range(FromJson<double>(limits[0]),-max,0,"lower joint limit");
+        const auto high=Range(FromJson<double>(limits[1]),0,max,"upper joint limit");
+        if(high-low<1e-6) throw std::runtime_error("Joint limits must span at least 0.000001");
+        const auto friction=float(Range(FromJson<double>(config.at("friction")),0,1e9,"joint friction"));
+        (void)FromJson<bool>(config.at("collide"));
+        Impl::Joint joint{config,{first,second},{}};
+        if(kind=="hinge") {
+            JPH::HingeConstraintSettings settings;
+            settings.mPoint1=settings.mPoint2=point;
+            settings.mHingeAxis1=settings.mHingeAxis2=axis;
+            settings.mNormalAxis1=settings.mNormalAxis2=axis.GetNormalizedPerpendicular();
+            settings.mLimitsMin=float(glm::radians(low));
+            settings.mLimitsMax=float(glm::radians(high));
+            settings.mMaxFrictionTorque=friction;
+            joint.constraint=api.CreateConstraint(&settings,a.body,b.body);
+        } else if(kind=="slider") {
+            JPH::SliderConstraintSettings settings;
+            settings.mPoint1=settings.mPoint2=point;
+            settings.SetSliderAxis(axis);
+            settings.mLimitsMin=float(low);
+            settings.mLimitsMax=float(high);
+            settings.mMaxFrictionForce=friction;
+            joint.constraint=api.CreateConstraint(&settings,a.body,b.body);
+        } else throw std::runtime_error("Expected hinge or slider joint");
+        impl->refresh_joint(joint);
+        pending.push_back(std::move(joint));
+    }
+    for(auto& joint:pending) {
+        impl->world.AddConstraint(joint.constraint);
+        if(!joint.config.at("collide").get<bool>()) impl->ignored.insert(Ordered(joint.endpoints.first,joint.endpoints.second));
+    }
+    impl->joints=std::move(pending);
+}
+Json PhysicsWorld::joint_snapshot() const {
+    Json output=Json::object();
+    for(const auto& joint:impl->joints) {
+        auto value=joint.config;
+        const auto& [first,second]=joint.endpoints;
+        value["collide"]=!impl->ignored.contains(Ordered(first,second));
+        value["enabled"]=joint.constraint->GetEnabled();
+        if(value.at("kind")=="hinge")
+            value["angle"]=glm::degrees(static_cast<const JPH::HingeConstraint*>(joint.constraint.GetPtr())->GetCurrentAngle());
+        else value["translation"]=static_cast<const JPH::SliderConstraint*>(joint.constraint.GetPtr())->GetCurrentPosition();
+        output[joint.config.at("id").get<std::string>()]=std::move(value);
+    }
+    return output;
+}
 void PhysicsWorld::kinematic_target(const std::string& id,Vec3 p,glm::dquat q,double seconds) {
     auto position=Position(p); auto rotation=Rotation(q); Range(seconds,1e-6,1,"kinematic duration"); auto& e=impl->get(id);
     if(e.settings.motion!="kinematic"||!e.enabled) throw std::runtime_error("Physics target needs an enabled kinematic body");
@@ -537,6 +659,7 @@ void PhysicsWorld::validate_character(const PhysicsBody& body,const CharacterSet
 }
 void PhysicsWorld::attach_character(const std::string& id,const CharacterSettings& config) {
     auto& body=impl->get(id);
+    for(const auto& joint:impl->joints) if(joint.connects(id)) throw std::runtime_error("A jointed body cannot become a character");
     if(has_character(id)) throw std::runtime_error("Character controller already exists");
     auto& api=impl->world.GetBodyInterface(); const auto rotation=api.GetRotation(body.body);
     auto live=body.settings; live.rotation={rotation.GetW(),rotation.GetX(),rotation.GetY(),rotation.GetZ()};
@@ -729,7 +852,7 @@ Json PhysicsWorld::checkpoint() const {
         body_data.push_back({{"settings",BodyJson(e.settings)},{"native_id",native_id},{"enabled",e.enabled},
             {"cache_invalid",body.IsCollisionCacheInvalid()},{"state",state.hex()}});
     }
-    ValidateWorld(native,info);
+    ValidateWorld(native,info,impl->joint_enabled());
     JPH::BodyIDVector active_ids; impl->world.GetActiveBodies(JPH::EBodyType::RigidBody,active_ids);
     for(auto id:active_ids) active.push_back(id.GetIndexAndSequenceNumber());
     for(const auto& [pair,c]:impl->touching) touching.push_back({{"ids",{pair.first,pair.second}},
@@ -747,13 +870,20 @@ Json PhysicsWorld::checkpoint() const {
                 {"desired",ToJson(c.desired)},{"jump",c.jump},{"state",state.hex()}};
         }
     }
+    if(!impl->joints.empty()) {
+        result["version"]=3;
+        for(const auto& joint:impl->joints) result["joints"].push_back(joint.config);
+    }
     Require(result.dump().size()<=48*1024*1024,"checkpoint exceeds 48 MiB"); return result;
 }
 void PhysicsWorld::restore(const Json& saved) {
     using namespace physics_checkpoint;
     Require(saved.is_object()&&saved.dump().size()<=48*1024*1024,"checkpoint fields or size");
     const auto version=UInt(saved.at("version"));
-    Require((version==1||version==2)&&saved.size()==(version==1?10:11)&&saved.at("backend")=="jolt-5.6.0-f64-le","version or backend");
+    Require(version>=1 && version<=3 && (version==3)==saved.contains("joints") &&
+        (version==3 || (version==2)==saved.contains("characters")) &&
+        saved.size()==10u+saved.contains("joints")+saved.contains("characters") &&
+        saved.at("backend")=="jolt-5.6.0-f64-le","version or backend");
     const auto& generations=saved.at("generations"); Require(generations.is_array()&&generations.size()==MaxBodies,"generation table");
     const auto& bodies=saved.at("bodies"); Require(bodies.is_array()&&bodies.size()<=MaxBodies,"body list");
     PhysicsWorld next; std::map<std::uint32_t,Recorder> states; std::map<std::uint32_t,BodyInfo> info;
@@ -777,7 +907,13 @@ void PhysicsWorld::restore(const Json& saved) {
         auto id=UInt(value); auto it=info.find(id); Require(it!=info.end()&&it->second.enabled&&it->second.moving&&!it->second.active,"active ID membership");
         it->second.active=true;
     }
-    Recorder native; native.decode(saved.at("native")); ValidateWorld(native,info);
+    if(version==3) {
+        // Build local joint frames from initial transforms, then restore live
+        // poses and warm-start impulses. Rebinding at the saved pose shifts zero.
+        next.load_joints(saved.at("joints"));
+        next.impl->ignored.clear(); // Runtime Ignore Collision Pair overrides follow.
+    }
+    Recorder native; native.decode(saved.at("native")); ValidateWorld(native,info,next.impl->joint_enabled());
     const auto& ignored=saved.at("ignored"); Require(ignored.is_array()&&ignored.size()<=MaxCollection,"ignored pair list");
     for(const auto& pair:ignored) {
         Require(pair.is_array()&&pair.size()==2,"ignored pair");
@@ -805,7 +941,7 @@ void PhysicsWorld::restore(const Json& saved) {
     }
     Require(next.impl->world.RestoreState(native)&&!native.failed&&native.IsEOF(),"native restore failed");
     for(const auto& row:bodies) if(FromJson<bool>(row.at("cache_invalid"))) api.InvalidateContactCache(JPH::BodyID(UInt(row.at("native_id"))));
-    if(version==2) {
+    if(saved.contains("characters")) {
         const auto& characters=saved.at("characters");
         Require(characters.is_object()&&!characters.empty()&&characters.size()<=bodies.size(),"character list");
         for(const auto& [id,row]:characters.items()) {

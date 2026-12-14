@@ -5,6 +5,32 @@ from editor.core.app_sources import PreviewSources, app_sources
 from tools.bench_lifeplan import android_modes, next_mode, transitions
 
 
+def test_gradle_stage_retries_transient_windows_lock(tmp_path, monkeypatch):
+    from editor import android_build
+    ready = tmp_path/'prepared'
+    ready.mkdir()
+    stage = tmp_path/'gradle'
+    replace = type(ready).replace
+    attempts = []
+
+    def locked_once(self, dest):
+        attempts.append(dest)
+        if len(attempts) == 1:
+            error = PermissionError('Java source temporarily open')
+            error.winerror = 5
+            raise error
+        return replace(self, dest)
+
+    monkeypatch.setattr(type(ready), 'replace', locked_once)
+    android_build.publish_gradle_template(ready, stage)
+    assert attempts == [stage, stage] and stage.is_dir()
+    attempts.clear()
+    ready.mkdir()
+    with pytest.raises(PermissionError):
+        android_build.publish_gradle_template(ready, stage)
+    assert attempts == [stage] and ready.is_dir()
+
+
 def test_repack_avoids_stale_native_extents_and_preserves_clean_apk(tmp_path):
     from zipfile import ZipFile
     from editor.android_build import needs_fresh_package
@@ -21,6 +47,14 @@ def test_repack_avoids_stale_native_extents_and_preserves_clean_apk(tmp_path):
         archive.write(assets, 'assets/game.zip')
     clean = apk.read_bytes()
     assert not needs_fresh_package(apk, tmp_path)
+    # Switching to lossless WebP can save less than 1 MiB but leave the old
+    # payload extent in the APK, even if the next build changes nothing.
+    assets.write_bytes(bytes(512 * 1024))
+    assert needs_fresh_package(apk, tmp_path)
+    assets.write_bytes(b'original')
+    apk.write_bytes(bytes(512 * 1024) + clean)
+    assert needs_fresh_package(apk, tmp_path)
+    apk.write_bytes(clean)
     library.write_bytes(b'growth in native code')
     assert needs_fresh_package(apk, tmp_path)
     library.write_bytes(b'original')
@@ -28,6 +62,27 @@ def test_repack_avoids_stale_native_extents_and_preserves_clean_apk(tmp_path):
     assert needs_fresh_package(apk, tmp_path)
     apk.write_bytes(b'interrupted')
     assert needs_fresh_package(apk, tmp_path)
+
+
+def test_native_packaging_mode_and_removed_abi_invalidate_cache(tmp_path):
+    from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
+    from editor.android_build import needs_fresh_package
+
+    apk = tmp_path / 'game.apk'
+    library = tmp_path / 'jniLibs/arm64-v8a/libgame.so'
+    payload = tmp_path / 'assets/game.zip'
+    for path in (library, payload):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'game' * 512)
+    for compressed, method in [(True, ZIP_DEFLATED), (False, ZIP_STORED)]:
+        with ZipFile(apk, 'w') as archive:
+            archive.write(library, 'lib/arm64-v8a/libgame.so', compress_type=method)
+            archive.write(payload, 'assets/game.zip')
+        assert not needs_fresh_package(apk, tmp_path, compress_jni=compressed)
+        assert needs_fresh_package(apk, tmp_path, compress_jni=not compressed)
+        with ZipFile(apk, 'a') as archive:
+            archive.write(library, 'lib/x86_64/libgame.so', compress_type=method)
+        assert needs_fresh_package(apk, tmp_path, compress_jni=compressed)
 
 
 def test_verified_step_recovers_from_damage_and_interruption(tmp_path):

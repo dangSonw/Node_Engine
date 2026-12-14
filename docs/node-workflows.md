@@ -11,6 +11,16 @@ and [Unreal's Paper 2D workflow](https://dev.epicgames.com/documentation/en-us/u
 Unity permits changing editor modes. Unreal's Paper 2D supports combined 2D/3D
 gameplay and rendering.
 
+## Choose an operation and clean up a graph
+
+In 2.0.0, a blank main graph offers 222 entries with all workflows enabled, 212 with the 2D filter and 217 with the 3D filter. Search for a specific operation or choose its family and set **Mode** in the Inspector. Variable readers and writers expose scope, container and value type. The [reference](node-reference.md) lists the individual typed definitions used by saved graphs.
+
+**Graph → Clean Up Graph…** shows which unused expressions can be removed, which equivalent readers can share an output and which literals can move into typed input fields. Review the changes before applying them as one undo step. Breakpoints and named nodes are protected by default. The [NodeSCP workflow](nodescp.md#compact-graph-edits) exposes the same cleanup through `graph.prune()`.
+
+When editing a 2D scene, start in **2D Layer View** to inspect depth and switch to **2D scene view (XY)** for alignment. A 3D scene opens in orbit view. **F5** uses the game camera. [Cameras](camera.md)
+
+## Filter suggestions
+
 **Node Library > Node suggestions** controls the library, Tab/quick add and port
 search. Blank 2D starts with **2D + shared nodes**; Blank 3D starts with **3D +
 shared nodes**. Choose **All compatible nodes** to author a hybrid scene.

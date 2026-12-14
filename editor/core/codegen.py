@@ -1,11 +1,13 @@
 """Generate calls into the shared typed runtime, never duplicate node behavior."""
 import json
+import re
 from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from .document import write_text_if_changed, save_json
-from .registry import Registry, ROOT
+from .registry import Registry, ROOT, compiler_registry
 from .data_types import SCALARS, INT_MIN
 from .functions import scoped_registry
+from .numeric_loop import emit_numeric_batch
 from .user_collections import is_user_collection
 
 class _CppTypes(dict):
@@ -34,11 +36,15 @@ ENV = Environment(loader=FileSystemLoader(ROOT / "templates"), undefined=StrictU
                   variable_start_string="<<", variable_end_string=">>")
 
 
+_CPP_ESCAPE = re.compile(r'[\0-\x1f\x7f"\\]')
+_CPP_ESCAPES = {chr(n): f'\\{n:03o}' for n in (*range(32), 127)}
+_CPP_ESCAPES.update({'"': '\\"', '\\': '\\\\'})
+
+
 def quoted(s):
     # JSON's \\u0000 spelling is not a valid C++ universal character escape.
     # Fixed-width octal escapes also avoid consuming following hexadecimal digits.
-    return '"' + ''.join(f'\\{ord(c):03o}' if ord(c) < 32 or ord(c) == 127
-                         else json.dumps(c, ensure_ascii=False)[1:-1] for c in str(s)) + '"'
+    return '"' + _CPP_ESCAPE.sub(lambda match: _CPP_ESCAPES[match[0]], str(s)) + '"'
 
 
 def cpp_string(value):
@@ -113,6 +119,7 @@ class CppEmitter:
         self.function_results=[]
         self.loop_depth = 0
         self.continuation_expr = False
+        self.called_functions = set()
 
     def line(self, text):
         self.lines.append("    " * self.indent + text)
@@ -193,6 +200,7 @@ class CppEmitter:
             self.line('});')
             return result
         if expression['op'] == 'invoke':
+            self.called_functions.add(expression['type'])
             args = [self.expr(arg) for arg in expression['args']]
             self.tick(expression['node'])
             name = self.unique()
@@ -220,6 +228,7 @@ class CppEmitter:
             self.line(f'auto {name} = std::get<rt::EnumValue>(rt::CheckedValueFromJson(ctx, {cpp_string(expression["type"])}, {args[0]}));')
             return name
         if expression['op'] == 'collection_callback':
+            self.called_functions.add(expression['callback'])
             items = self.expr(expression['args'][0])
             self.tick(expression['node'])
             element_cpp = CPP_TYPES[expression['type'][6:-1]]
@@ -325,6 +334,7 @@ class CppEmitter:
                         args[index]=checked
                 self.line('return std::make_tuple(' + ', '.join(args) + ');')
             elif op == 'function_call':
+                self.called_functions.add(s['type'])
                 result = self.unique('results')
                 self.line(f'auto {result} = Function_{s["type"]}(ctx{", " if args else ""}{", ".join(args)});')
                 for i, port in enumerate(s['outputs']):
@@ -359,6 +369,7 @@ class CppEmitter:
                 self.loop_depth += 1
                 self.block(s["body"])
                 self.loop_depth -= 1
+                emit_numeric_batch(self, s, count, index)
                 self.indent -= 1
                 self.line("}")
             elif op == 'foreach':
@@ -445,7 +456,7 @@ class CppEmitter:
         self.indent -= 1
         self.line('}')
 
-    def generate(self, ir):
+    def generate(self, ir, *, units=None):
         if 'scenes' in ir:
             return self.generate_project(ir)
         self.lines, self.counter, self.indent = [], 0, 0
@@ -460,19 +471,35 @@ class CppEmitter:
         definitions = ir.get('type_definitions', {})
         self.registry = with_types(self.registry, definitions.get('structs', []), definitions.get('enums', []))
         self.registry = scoped_registry(self.registry, list(functions.values()), event_definitions=ir.get('event_definitions', []))
-        self.line('// Generated file. Do not edit.')
-        self.line('#include "node_code.hpp"')
-        self.line('#include <tuple>')
-        program = json.dumps(ir, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        self.line(f"rt::Json CompiledProgram() {{ return rt::Json::parse({quoted(program)}); }}")
-        self.line('rt::Json CompiledScene() { return CompiledProgram().at("scene"); }')
+        self.called_functions.clear()
+        if units is None:
+            self.line('// Generated file. Do not edit.')
+            self.line('#include "node_code.hpp"')
+            self.line('#include <tuple>')
+            program = json.dumps(ir, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            self.line(f"rt::Json CompiledProgram() {{ return rt::Json::parse({quoted(program)}); }}")
+            self.line('rt::Json CompiledScene() { return CompiledProgram().at("scene"); }')
+
         def declaration(f):
             results = ', '.join(CPP_TYPES[p['type']] for p in f['outputs'])
             args = ', '.join(f'{CPP_TYPES[p["type"]]} arg{i}' for i,p in enumerate(f['inputs']))
-            return f'static std::tuple<{results}> Function_{f["id"]}(rt::Ctx& ctx{", " if args else ""}{args})'
+            linkage = 'static ' if units is None else ''
+            return f'{linkage}std::tuple<{results}> Function_{f["id"]}(rt::Ctx& ctx{", " if args else ""}{args})'
+
+        def finish_unit(name):
+            if units is None:
+                return
+            prototypes = [declaration(functions[str(fid)]) + ';' for fid in sorted(self.called_functions)]
+            units[name] = '\n'.join(prototypes + self.lines)
+            # Temporary variable names must not depend on a previously emitted function.
+            self.lines = []
+            self.counter = 0
+            self.called_functions.clear()
+
         emitted_functions = [f for f in functions.values() if f['pure'] or 'continuations' not in ir]
-        for f in emitted_functions:
-            self.line(declaration(f) + ';')
+        if units is None:
+            for f in emitted_functions:
+                self.line(declaration(f) + ';')
         for f in emitted_functions:
             self.line(declaration(f) + ' {')
             self.indent += 1
@@ -486,6 +513,7 @@ class CppEmitter:
             self.block(f['body'])
             self.indent -= 1
             self.line('}')
+            finish_unit('function_' + str(f['id']))
         self.parameters, self.locals = [], {}
         self.function_results=[]
         if 'continuations' in ir:
@@ -602,21 +630,24 @@ class CppEmitter:
             self.line('});')
         self.indent -= 1
         self.line('}')
+        finish_unit('bindings')
         self.locals = {}
         for event, function in (("start", "OnStart"), ("update", "OnUpdate"), ("fixed_update", "OnFixedUpdate"),
                                 ("late_update", "OnLateUpdate"), ("quit", "OnQuit"), ("scene_loaded", "OnSceneLoaded")):
+            self.locals = {}
             self.line(f"void {function}(rt::Ctx& ctx) {{")
             self.indent += 1
             self.line('rt::ExecutionScope execution(ctx);')
             self.block(ir["events"].get(event, []))
             self.indent -= 1
             self.line("}")
+        finish_unit('events')
         return "\n".join(self.lines) + "\n"
 
     def generate_project(self,project):
         lines=['// Generated project. Do not edit.', '#include "node_code.hpp"', '#include <tuple>']
         for i,(scene_id,program) in enumerate(project['scenes'].items()):
-            source=CppEmitter().generate(program)
+            source=CppEmitter(compiler_registry()).generate(program)
             lines += [f'namespace Scene_{i} {{', '\n'.join(line for line in source.splitlines() if not line.startswith('#include ')), '}']
         program=json.dumps(project,ensure_ascii=False,sort_keys=True,separators=(',',':'))
         lines += [f'rt::Json CompiledProgram() {{ return rt::Json::parse({quoted(program)}); }}',
@@ -646,15 +677,18 @@ def generate_node_code(ir):
             for child in value:
                 visit(child, registry, scene)
 
+    # The compiler caches the base table by source contents. Both schema
+    # helpers create scoped copies, so project-specific types stay local.
+    base = compiler_registry()
     programs = ir['scenes'].items() if 'scenes' in ir else [('main', ir)]
     for scene, program in programs:
-        registry = with_components(Registry(), program['scene'].get('component_definitions', []))
+        registry = with_components(base, program['scene'].get('component_definitions', []))
         definitions = program.get('type_definitions', {})
         registry = with_types(registry, definitions.get('structs', []), definitions.get('enums', []))
         for key in ('events', 'functions', 'continuations'):
             visit(program.get(key, {}), registry, scene)
 
-    emitter = CppEmitter()
+    emitter = CppEmitter(base)
     emitter.line('// Generated embedded C++ shared by Preview and Game. Do not edit.')
     emitter.line('#include "node_code.hpp"')
     emitter.line('void RegisterEmbeddedNodeCode() {')
@@ -685,10 +719,16 @@ def generate_node_code(ir):
     return '\n'.join(emitter.lines) + '\n'
 
 
-def export(ir, directory):
+def export_runtime(ir, directory):
+    """Write the files consumed by the IR runtime and embedded C++ hooks."""
     directory = Path(directory)
-    write_text_if_changed(directory / "game.generated.cpp", CppEmitter().generate(ir))
     write_text_if_changed(directory / "node-code.generated.cpp", generate_node_code(ir))
     save_json(directory / "game.ir.json", ir)
+
+
+def export(ir, directory):
+    directory = Path(directory)
+    write_text_if_changed(directory / "game.generated.cpp", CppEmitter(compiler_registry()).generate(ir))
+    export_runtime(ir, directory)
     return directory / "game.generated.cpp"
 

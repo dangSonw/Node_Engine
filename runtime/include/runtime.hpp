@@ -7,6 +7,7 @@
 #include "camera.hpp"
 #include "audio.hpp"
 #include "ui.hpp"
+#include "smart_nodes.hpp"
 #include "persistence.hpp"
 #include "checkpoint.hpp"
 #include "physics_world.hpp"
@@ -43,6 +44,9 @@ struct QuestRuntimeState {
     bool active=false, complete=false;
 };
 struct Ctx {
+    // Host presentation state, independent of the simulation clock.
+    unsigned frame_rate_limit=0;
+    Vec2 viewport_size{960,640};
     std::shared_ptr<SceneWorld> world;
     std::shared_ptr<EventSystem> events;
     std::shared_ptr<AudioSystem> audio;
@@ -686,6 +690,11 @@ inline double Vector4Distance(Vec4 a, Vec4 b) { return finite(glm::length(a-b));
 inline double DeltaTime(Ctx& c) { return c.dt; }
 inline double GameTime(Ctx& c) { return c.time; }
 inline double FrameCount(Ctx& c) { return static_cast<double>(c.frame); }
+inline void SetFrameRateLimit(Ctx& c, std::int64_t fps) {
+    if(fps<0 || fps>240) throw std::runtime_error("FPS must be 0 (host default) or 1 to 240");
+    c.frame_rate_limit=static_cast<unsigned>(fps);
+}
+inline Vec2 ViewportSize(Ctx& c) { return c.viewport_size; }
 inline EntityRef Self(Ctx& c) { return {c.self}; }
 inline void VariableName(const std::string& name) {
     if(name.empty() || name.find_first_not_of(" \t\r\n")==std::string::npos || name.size()>512 || name.find('\0')!=std::string::npos)

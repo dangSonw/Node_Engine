@@ -10,12 +10,17 @@ function redraw() {
 }
 
 const viewport = {
-    load(vertices, edgePairs, triangles) {
+    load(vertices, edgePairs, groups, triangles) {
         points = new Float32Array(vertices);
         edges = new Uint32Array(edgePairs);
-        faces = new Uint32Array(triangles);
-        renderer.load(points, edges, faces);
+        const indices = new Uint32Array(triangles);
+        faces = indices.map(i => groups[i]);
+        renderer.load(points, edges, groups, indices);
         this.fit();
+    },
+    checker(coordinates) {
+        renderer.checker(coordinates);
+        redraw();
     },
     fit() {
         camera.fit(points);

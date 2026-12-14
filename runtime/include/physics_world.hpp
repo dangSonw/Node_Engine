@@ -86,6 +86,9 @@ public:
     void gravity_scale(const std::string&,double);
     void damping(const std::string&,double linear,double angular);
     void ignore_pair(const std::string&,const std::string&,bool ignore);
+    // Bind world-space constraints once, after both initial body transforms exist.
+    void load_joints(const Json& joints);
+    Json joint_snapshot() const;
     void kinematic_target(const std::string&,Vec3,glm::dquat,double seconds);
     // Attach Jolt's virtual controller to an upright kinematic capsule body.
     void attach_character(const std::string&,const CharacterSettings& = {});

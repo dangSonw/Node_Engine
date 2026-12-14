@@ -8,6 +8,9 @@ struct MaterialParameters {
     double opacity=1, alpha_cutoff=.5;
     std::string alpha_mode="opaque";
     bool unlit=false;
+    // A negative metallic value inherits the scene or imported surface.
+    float metallic=-1.f, roughness=.5f;
+    glm::vec3 emission{0.f};
     bool operator==(const MaterialParameters&) const = default;
 };
 struct MaterialBinding {

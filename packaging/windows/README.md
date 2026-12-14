@@ -8,13 +8,13 @@ If an update stops partway through, run the same installer again, choose the sam
 
 ## Build from the tag
 
-1. Use the 1.8.2 source tree on Windows x64 with its matching native dependencies. Follow the [dependency guide](../../docs/dependencies.md) to populate `deps/`. When a release provides a matching native dependency archive, verify it against its `SHA256SUMS.txt` and extract it at the repository root, preserving the `deps/` prefix.
+1. Use the 2.0.0 source tree on Windows x64 with its matching native dependencies. Follow the [dependency guide](../../docs/dependencies.md) to populate `deps/`. When a release provides a matching native dependency archive, verify it against its `SHA256SUMS.txt` and extract it at the repository root, preserving the `deps/` prefix.
 2. Create `.venv` with CPython 3.13 x64 and install `requirements-lock.txt`. Install CMake 3.30 or newer, Ninja, LLVM-MinGW UCRT x64, and Inno Setup 7.1.1. See [dependency provenance](../../docs/dependencies.md) and [the Windows build workflow](../../tools/build.ps1).
 3. Build the shared native preview with `tools/build.ps1` or the equivalent CMake command on your toolchain. Ensure `build/runtime-build.json` matches the current sources. Use a fresh staging directory for each installer.
 4. Run the following from the repository root in PowerShell, with the compiler tools on PATH.
 
 ```powershell
-$release = Join-Path $PWD '.work\release-1.8.2'
+$release = Join-Path $PWD '.work\release-2.0.0'
 $stage = Join-Path $release 'stage'
 .\.venv\Scripts\python packaging/windows/stage.py $stage $release --iscc ISCC.exe
 ```

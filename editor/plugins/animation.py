@@ -117,7 +117,7 @@ class AnimationEdits:
             relative, clips = save_animated_copy(root, staged, doc, index, name, tracks)
             clip = clips[-1] if create else clips[index]
             mesh = self.collect(root / relative)
-            self.staged_clips[mesh] = {item.name for item in clips}
+            self.staged_clips[mesh] = {item.name: item.duration for item in clips}
         record_instance_write(scene, item['id'], 'mesh')
         item['mesh'] = mesh
         return dict(id=item['id'], mesh=mesh, clip=clip.name, duration=clip.duration,

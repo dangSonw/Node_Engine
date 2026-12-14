@@ -20,6 +20,7 @@ struct RenderEntity {
     glm::vec4 uv{1,1,0,0};
     bool sprite=false;
     glm::vec2 wind{0}; // Local tip displacement per unit height and scene phase.
+    SpriteEffects sprite_effects{};
 };
 struct SpriteStateData {
     std::string asset, state;

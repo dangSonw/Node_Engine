@@ -33,6 +33,7 @@ def create_starter_project(directory,name,kind):
                 manifest['portable_app']={'layout':layout_id}
         elif kind == '2d':
             from .camera import default_camera
+            manifest['editor']['scene_camera'] = 'layers'
             scene = default_scene()
             camera = default_camera()
             camera['projection'] = 'orthographic'

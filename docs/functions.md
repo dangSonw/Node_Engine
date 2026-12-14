@@ -8,6 +8,59 @@ the document does not retarget calls. Function names never become C++ identifier
 The builtin registry contains concrete definitions; scene functions add
 their own call definitions from their signatures.
 
+## Import JavaScript or Python formulas
+
+Choose **Graph > Import Script Library…** and open [motion.js](../examples/formulas/motion.js).
+Keep the default prefix, confirm the list, then search for `motion.fade` in the node
+library. Wire a float to `t` and use `Result` as the opacity. Open **Graph > Edit
+Function…** to inspect or change the nodes. Undo reverses the entire import.
+
+The editor translates formulas to scene functions at import time. Preview and
+game builds run the usual graph operations. The project stores the nodes, the
+source filename and an edit fingerprint. Reimport the same filename with the
+same prefix to update matching functions and preserve call IDs. Choose another
+prefix for a different signature or a manually edited graph. Functions removed
+from the source stay available to existing calls.
+
+- JavaScript supports named function declarations, `const` arrow functions and
+  named imports such as `import { fade } from './motion.js'` from sibling
+  `.js` or `.mjs` files. Declare exports using `export function` or `export const`.
+- Python accepts a single `.py` file with plain functions and optional `import math`.
+- Use numeric parameters, finite constants, single-assignment locals, arithmetic,
+  comparisons, conditional expressions and a final return. Functions can call
+  helpers. Inputs are floats and the result is a float or boolean. Math operations
+  include sin, cos, tan, atan2, sqrt, exp, floor, ceil, pow, abs and binary min/max.
+  Use `math.fmod` for a signed remainder in Python. Native finite-number and
+  domain checks apply.
+- Limits are 32 files, 256 KiB combined and 128 functions per import. Recursion,
+  loops, objects, DOM access, npm package resolution and arbitrary Python module
+  execution are outside this subset.
+
+## Compact existing functions
+
+Open **Graph > Edit Function…** and click **Compact and Save…**. The dialog
+validates the scene functions and shows the old and new counts for each match.
+Confirm to apply all pending edits and replacements as one undo step, then save
+the project. Cancel leaves the dialog open.
+
+The editor can combine scalar sine chains, position offsets driven by a shared
+clock, rounded number labels and conditional widget captions or styles. It
+retains each output node's ID. Shared intermediates, custom code, grouped or
+renamed intermediates and imported script functions remain available for
+individual editing. These replacements are optional because combining nodes
+changes the number of trace steps and removes intermediate breakpoint targets.
+
+### Configurable nodes
+
+| Node | Inputs and behavior |
+|---|---|
+| Sample Wave | Time in seconds, Speed in radians per second, Phase in radians. Output is Offset plus Amplitude times the selected wave. |
+| Oscillate Vector3 | Adds a wave to Base with independent XYZ speed, phase and amplitude. Use a fixed Base to avoid accumulating offsets. Both wave nodes accept sine, cosine, saw, triangle and square. |
+| Damped Float | Connect Get Delta Time, a nonnegative Rate, Current and Target. Store the result for the next frame. Disabling the node snaps directly to Target. |
+| Ease Range | Maps a clamped input interval to output endpoints. Curve accepts linear, smoothstep, smootherstep, in-quad, out-quad, in-out-cubic, out-back and cubic-bezier. Cubic controls are [x1, y1, x2, y2] with both x values in [0, 1]. Overshoot is allowed. |
+| Format Number Label | Multiplies Value by Scale, rounds to 0–6 decimal places and appends Prefix and Suffix. Scale 100 and suffix % display 0.72 as 72%. |
+| Set Widget State | Condition selects the True or False string. Property text updates a caption. Other property names update an RML style. Both strings are evaluated, so use Select String for lazy evaluation of dynamic branches. |
+
 ## Authoring
 
 Use **Graph > New Function…** to enter a name, choose Pure or Action, and add typed
@@ -70,6 +123,65 @@ frames and propagates returns through structured flow. C++ export emits typed
 functions returning `std::tuple<...>`, ordinary calls and native return statements.
 Both paths still use the same runtime node functions. There is no Python game
 interpreter or duplicated arithmetic/entity behavior in templates.
+
+## Incremental compilation
+
+Preview and Android games use native implementations of the built-in nodes.
+Project compilation lowers event graphs and functions into intermediate
+representation (IR). Each successful build can reuse compressed, authenticated
+IR fragments from the local user cache. The key includes the compiler version,
+the relevant node definitions, port defaults, connections and values. Moving
+a node on the canvas preserves its key. A change to a called function's signature
+also invalidates its callers. The compiler checks scene variables, event
+receivers, input bindings and recursion across the project on every compilation.
+Graphs with embedded C++ bypass fragment reuse. Cache misses, damaged entries
+and unavailable cache storage fall back to normal compilation.
+
+Desktop **Build Game** and the command-line builder write a standalone
+`generated/game.generated.cpp` and a list of native sources in
+`generated/native/sources.txt`. Ninja reuses compiled objects within a build
+directory. Scene data, dispatch, event handlers and typed functions have
+separate inputs. By default CMake groups typed functions by scene and stable
+function ID. A manifest with up to 12 sources uses one function group per
+scene, up to 64 sources uses four, and larger manifests use eight. Crossing
+a threshold can regroup functions. The headless host reuses the graph's
+precompiled header. Use `-DNODE_ENGINE_GROUP_FUNCTIONS=OFF` for one object per
+typed function. The headless and graphical games link the same objects.
+Latent actions share the scene's continuation handlers. A scene property edit
+typically rebuilds just the data object. A function edit rebuilds its group and
+the embedded IR data. Changes to the runtime headers or toolchain can rebuild
+more objects. Creating these objects on the first build costs extra time.
+
+### Numeric For Loop compilation
+
+Release C++ exports can keep values in typed locals across iterations. This
+applies to straight-line numeric assignments with fixed variable names and
+context-free calculations, including vector and matrix math. A batch requires
+at least eight iterations, at most eight variables and 64 ticks per iteration.
+Each assigned variable must also be read. Branches, dynamic names, ambiguous
+scopes, explicit entity access, embedded code and other actions use ordinary
+per-node execution.
+
+The first iteration checks every access through the runtime. Later iterations
+consume the same instruction budget, including repeated reads. A partial
+iteration runs with individual ticks. If an arithmetic check fails, the
+export discards the batch's local values and replays from the last committed
+iteration to report the original node and preserve earlier writes. Debug C++
+builds without `NDEBUG` execute individual ticks.
+
+The Preview and Android interpreters specialize loops of at least eight
+iterations that update one float variable. The expression can chain up to
+eight additions, subtractions, multiplications, divisions, minimums or
+maximums, starting from that variable. The right operands must be constants,
+parameters or stable local outputs. With breakpoints, stepping or history
+recording active, Preview visits each node. The interpreter also falls back
+to individual instructions on arithmetic errors or a partial budget.
+
+### Portable app builds
+
+The portable Android app exporter builds the selected UI layout and app
+sources. Use **Build Android Game APK** for scenes using the native gameplay
+graph, including 2D dashboards and 3D viewers with custom graph logic.
 
 ## Example and verification
 

@@ -129,6 +129,7 @@ def test_scene_reset_discards_inflight_prefetch_for_same_mesh(tmp_path):
 #include <latch>
 
 std::latch decoding_old{1}, resume_old{1}, published_new{1};
+std::latch second_decoding{1}, resume_second{1}, second_finished{1};
 
 // This standalone worker test replaces the SDL image loader and its teardown.
 extern "C" void SDLCALL SDL_CleanupTLS(void) {}
@@ -142,6 +143,12 @@ rt::MeshData rt::LoadGltf(const std::filesystem::path& path,rt::ImageDecoders*,r
             decoding_old.count_down();
             resume_old.wait();
         }
+    } else if (path.filename() == "second.glb") {
+        second_decoding.count_down();
+        resume_second.wait();
+    } else if (path.filename() == "third.glb") {
+        second_finished.count_down();
+        throw std::runtime_error("end of budget test");
     } else if (path.filename() == "z.glb") {
         // The single worker must have processed shared.glb before starting z.glb.
         published_new.count_down();
@@ -177,6 +184,16 @@ int main() {
         std::cerr << "Replacement must contain only revision 2 and count its storage once";
         return 1;
     }
+    queue.schedule(root, {"first.glb", "second.glb", "third.glb"}, sizeof(rt::MeshData));
+    second_decoding.wait();
+    queue.stage_one([](const auto& name, const auto&) { return name == "first.glb"; });
+    resume_second.count_down();
+    second_finished.wait();
+    auto pending = queue.finish(bytes);
+    if (pending.size() != 1 || !pending.contains("second.glb") || bytes != sizeof(rt::MeshData)) {
+        std::cerr << "A successful GPU upload must free the CPU budget for the next model";
+        return 1;
+    }
 }
 """, encoding='utf-8')
     executable = tmp_path / 'prefetch_reset.exe'
@@ -205,6 +222,8 @@ def test_adjacent_prefetch_skips_active_and_cached_meshes(tmp_path, upload):
     assert [m['prefetch_requests'] for m in changes] == [1, 0, 0, 0]
     assert 0 < changes[1]['prefetch_bytes'] <= 1024 * 1024
     assert changes[1]['prefetch_hits'] == 1
+    assert changes[1]['decode_ms'] >= 0
+    assert changes[1]['gpu_mesh_bytes'] >= changes[1]['resource_bytes']
     assert changes[1]['sync_loads'] == 0
     assert changes[1]['staged_hits'] == upload
     frames = [m for m in messages if m['event'] == 'stream_frame']

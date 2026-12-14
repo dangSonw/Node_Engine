@@ -240,6 +240,71 @@ nodes:
   - {id: 4129, name: Closest Point On Triangle, category: 4, kind: pure, function: ClosestPointOnTriangle, inputs: [{name: Point, type: vec3, default: [0.25, 0.25, 1]}, {name: A, type: vec3, default: [0, 0, 0]}, {name: B, type: vec3, default: [1, 0, 0]}, {name: C, type: vec3, default: [0, 1, 0]}], outputs: [{name: Value, type: vec3}]}
   - {id: 4130, name: Sphere Overlaps Bounds, category: 4, kind: pure, function: SphereOverlapsBounds, inputs: [{name: Center, type: vec3, default: [0, 0, 0]}, {name: Radius, type: float, default: 1}, {name: Min, type: vec3, default: [-1, -1, -1]}, {name: Max, type: vec3, default: [1, 1, 1]}], outputs: [{name: Value, type: bool}]}
   - {id: 4131, name: Distance To Plane, category: 4, kind: pure, function: DistanceToPlane, inputs: [{name: Point, type: vec3, default: [0, 1, 0]}, {name: Plane Point, type: vec3, default: [0, 0, 0]}, {name: Plane Normal, type: vec3, default: [0, 1, 0]}], outputs: [{name: Value, type: float}]}
+  - id: 4140
+    name: Sample Wave
+    category: 4
+    kind: pure
+    function: SampleWave
+    inputs:
+      - {name: Time, type: float, default: 0.0}
+      - {name: Speed, type: float, default: 1.0}
+      - {name: Phase, type: float, default: 0.0}
+      - {name: Amplitude, type: float, default: 1.0}
+      - {name: Offset, type: float, default: 0.0}
+      - {name: Waveform, type: string, default: sine}
+    outputs: [{name: Value, type: float}]
+  - id: 4141
+    name: Oscillate Vector3
+    category: 4
+    kind: pure
+    function: OscillateVector3
+    inputs:
+      - {name: Base, type: vec3, default: [0, 0, 0]}
+      - {name: Time, type: float, default: 0.0}
+      - {name: Speed, type: vec3, default: [1, 1, 1]}
+      - {name: Phase, type: vec3, default: [0, 0, 0]}
+      - {name: Amplitude, type: vec3, default: [0, 1, 0]}
+      - {name: Waveform, type: string, default: sine}
+    outputs: [{name: Value, type: vec3}]
+  - id: 4142
+    name: Damped Float
+    category: 4
+    kind: pure
+    function: DampedFloat
+    inputs:
+      - {name: Current, type: float, default: 0.0}
+      - {name: Target, type: float, default: 1.0}
+      - {name: Rate, type: float, default: 5.5}
+      - {name: Delta Time, type: float, default: 0.016666666666666666}
+      - {name: Enabled, type: bool, default: true}
+    outputs: [{name: Value, type: float}]
+  - id: 4144
+    name: Tween Phase
+    category: 4
+    kind: pure
+    function: TweenPhase
+    inputs:
+      - {name: Time, type: float, default: 0.0}
+      - {name: Delay, type: float, default: 0.0}
+      - {name: Duration, type: float, default: 1.0}
+      - {name: Playback, type: string, default: once}
+      - {name: Curve, type: string, default: linear}
+      - {name: Controls, type: vec4, default: [0.25, 0.1, 0.25, 1]}
+    outputs: [{name: Value, type: float}]
+  - id: 4143
+    name: Ease Range
+    category: 4
+    kind: pure
+    function: EaseRange
+    inputs:
+      - {name: Value, type: float, default: 0.5}
+      - {name: Input Start, type: float, default: 0.0}
+      - {name: Input End, type: float, default: 1.0}
+      - {name: Output Start, type: float, default: 0.0}
+      - {name: Output End, type: float, default: 1.0}
+      - {name: Curve, type: string, default: smoothstep}
+      - {name: Controls, type: vec4, default: [0.25, 0.1, 0.25, 1]}
+    outputs: [{name: Value, type: float}]
   - {id: 4020, name: Make Vector3, category: 4, kind: pure, function: MakeVector3, inputs: [{name: X, type: float, default: 0.0}, {name: Y, type: float, default: 0.0}, {name: Z, type: float, default: 0.0}], outputs: [{name: Value, type: vec3}]}
   - {id: 4021, name: Vector Add, category: 4, kind: pure, function: VectorAdd, inputs: [{name: A, type: vec3, default: [0, 0, 0]}, {name: B, type: vec3, default: [0, 0, 0]}], outputs: [{name: Value, type: vec3}]}
   - {id: 4022, name: Vector Scale, category: 4, kind: pure, function: VectorScale, inputs: [{name: Vector, type: vec3, default: [1, 0, 0]}, {name: Scale, type: float, default: 1.0}], outputs: [{name: Value, type: vec3}]}
@@ -253,6 +318,8 @@ nodes:
   - {id: 5001, name: Get Delta Time, category: 5, kind: pure, function: DeltaTime, context: true, outputs: [{name: Value, type: float}]}
   - {id: 5002, name: Get Game Time, category: 5, kind: pure, function: GameTime, context: true, outputs: [{name: Value, type: float}]}
   - {id: 5003, name: Get Frame Count, category: 5, kind: pure, function: FrameCount, context: true, outputs: [{name: Value, type: float}]}
+  - {id: 5004, name: Set Frame Rate Limit, category: 5, kind: action, function: SetFrameRateLimit, context: true, inputs: [{name: In, type: exec}, {name: FPS, type: int, default: 30}], outputs: [{name: Out, type: exec}]}
+  - {id: 5005, name: Get Viewport Size, category: 5, kind: pure, function: ViewportSize, context: true, outputs: [{name: Value, type: vec2}]}
   - {id: 5020, name: Set Random Seed, category: 5, kind: action, function: SetRandomSeed, context: true, inputs: [{name: In, type: exec}, {name: Seed, type: int, default: 0}], outputs: [{name: Out, type: exec}]}
   - {id: 5021, name: Get Random Seed, category: 5, kind: pure, function: GetRandomSeed, context: true, outputs: [{name: Value, type: int}]}
   - {id: 5022, name: Random Float, category: 5, kind: action_result, function: RandomFloat, context: true, inputs: [{name: In, type: exec}, {name: Minimum, type: float, default: 0.0}, {name: Maximum, type: float, default: 1.0}], outputs: [{name: Out, type: exec}, {name: Value, type: float}]}
@@ -409,6 +476,18 @@ nodes:
   - {id: 4036, name: Truncate to Integer, category: 3, kind: pure, function: TruncateToInteger, inputs: [{name: Value, type: float, default: 0}], outputs: [{name: Value, type: int}]}
   - {id: 3050, name: Format Float, category: 3, kind: pure, function: FormatFloat, inputs: [{name: Value, type: float, default: 0}], outputs: [{name: Value, type: string}]}
   - {id: 3051, name: Format Integer, category: 3, kind: pure, function: FormatInteger, inputs: [{name: Value, type: int, default: 0}], outputs: [{name: Value, type: string}]}
+  - id: 3060
+    name: Format Number Label
+    category: 3
+    kind: pure
+    function: FormatNumberLabel
+    inputs:
+      - {name: Value, type: float, default: 0.0}
+      - {name: Scale, type: float, default: 1.0}
+      - {name: Decimals, type: int, default: 0}
+      - {name: Prefix, type: string, default: ''}
+      - {name: Suffix, type: string, default: ''}
+    outputs: [{name: Value, type: string}]
   - {id: 3052, name: Concat Strings, category: 3, kind: pure, function: ConcatStrings, inputs: [{name: A, type: string, default: ''}, {name: B, type: string, default: ''}], outputs: [{name: Value, type: string}]}
   - {id: 3053, name: String Equal, category: 3, kind: pure, function: StringEqual, inputs: [{name: A, type: string, default: ''}, {name: B, type: string, default: ''}], outputs: [{name: Value, type: bool}]}
   - {id: 3054, name: Format Boolean, category: 3, kind: pure, function: FormatBoolean, inputs: [{name: Value, type: bool, default: false}], outputs: [{name: Value, type: string}]}
@@ -445,6 +524,8 @@ nodes:
   - {"id": 14110, workflow: 2d, "name": "Sprite Exists", "category": 14, "kind": "pure", "function": "SpriteExists", "context": true, "inputs": [{"name": "Sprite", "type": "string", "default": "sprite"}], "outputs": [{"name": "Value", "type": "bool"}]}
   - {"id": 14111, workflow: 2d, "name": "Set Sprite State", "category": 14, "kind": "action", "function": "SetSpriteState", "context": true, "inputs": [{"name": "In", "type": "exec"}, {"name": "Entity", "type": "entity", "default": "player"}, {"name": "State", "type": "string", "default": "idle"}], "outputs": [{"name": "Out", "type": "exec"}]}
   - {"id": 14112, workflow: 2d, "name": "Get Sprite State", "category": 14, "kind": "pure", "function": "GetSpriteState", "context": true, "inputs": [{"name": "Entity", "type": "entity", "default": "player"}], "outputs": [{"name": "Value", "type": "string"}]}
+  - {id: 14113, workflow: 2d, name: Set Sprite Lighting, category: 14, kind: action, function: SetSpriteLighting, context: true, inputs: [{name: In, type: exec}, {name: Entity, type: entity, default: player}, {name: Cool Mix, type: float, default: 0}, {name: Warm Glow, type: float, default: 0}, {name: Point Gain, type: float, default: 1}, {name: Ink, type: bool, default: false}], outputs: [{name: Out, type: exec}]}
+  - {id: 14114, workflow: 2d, name: Set Sprite Wave, category: 14, kind: action, function: SetSpriteWave, context: true, inputs: [{name: In, type: exec}, {name: Entity, type: entity, default: player}, {name: Displacement, type: vec2, default: [0, 0]}, {name: Frequency, type: vec2, default: [0, 0]}, {name: Phase, type: float, default: 0}, {name: Edge, type: float, default: 0}], outputs: [{name: Out, type: exec}]}
   - {id: 15001, name: Create Camera, category: 15, kind: action_result, function: CreateCamera, context: true, inputs: [{name: In, type: exec}, {name: Name, type: string, default: Camera}, {name: Position, type: vec3, default: [0, 2, 6]}], outputs: [{name: Out, type: exec}, {name: Camera, type: entity}]}
   - {id: 15002, name: Has Camera, category: 15, kind: pure, function: HasCamera, context: true, inputs: [{name: Entity, type: entity, default: camera}], outputs: [{name: Value, type: bool}]}
   - {id: 15003, name: Set Active Camera, category: 15, kind: action, function: SetActiveCamera, context: true, inputs: [{name: In, type: exec}, {name: Camera, type: entity, default: camera}], outputs: [{name: Out, type: exec}]}
@@ -514,6 +595,41 @@ nodes:
   - {"id": 18014, "name": "Set Widget Style", "category": 18, "kind": "action", "function": "SetWidgetStyle", "context": true, "inputs": [{"name": "In", "type": "exec"}, {"name": "Widget", "type": "string", "default": "hud"}, {"name": "Element", "type": "string", "default": "score"}, {"name": "Property", "type": "string", "default": "color"}, {"name": "Value", "type": "string", "default": "#ffffff"}], "outputs": [{"name": "Out", "type": "exec"}]}
   - {"id": 18015, "name": "Set Widget Position", "category": 18, "kind": "action", "function": "SetWidgetPosition", "context": true, "inputs": [{"name": "In", "type": "exec"}, {"name": "Widget", "type": "string", "default": "hud"}, {"name": "Element", "type": "string", "default": "panel"}, {"name": "X", "type": "float", "default": 24.0}, {"name": "Y", "type": "float", "default": 24.0}], "outputs": [{"name": "Out", "type": "exec"}]}
   - {"id": 18016, "name": "Set Widget Size", "category": 18, "kind": "action", "function": "SetWidgetSize", "context": true, "inputs": [{"name": "In", "type": "exec"}, {"name": "Widget", "type": "string", "default": "hud"}, {"name": "Element", "type": "string", "default": "panel"}, {"name": "Width", "type": "float", "default": 300.0}, {"name": "Height", "type": "float", "default": 360.0}], "outputs": [{"name": "Out", "type": "exec"}]}
+  - id: 18018
+    name: Tween Widget
+    category: 18
+    kind: action
+    context: true
+    function: TweenWidget
+    inputs:
+      - {name: In, type: exec}
+      - {name: Widget, type: string, default: hud}
+      - {name: Element, type: string, default: panel}
+      - {name: Progress, type: float, default: 0.0}
+      - {name: Start Offset, type: vec2, default: [0, 24]}
+      - {name: End Offset, type: vec2, default: [0, 0]}
+      - {name: Start Scale, type: vec2, default: [1, 1]}
+      - {name: End Scale, type: vec2, default: [1, 1]}
+      - {name: Start Angle, type: float, default: 0.0}
+      - {name: End Angle, type: float, default: 0.0}
+      - {name: Start Opacity, type: float, default: 0.0}
+      - {name: End Opacity, type: float, default: 1.0}
+    outputs: [{name: Out, type: exec}]
+  - id: 18017
+    name: Set Widget State
+    category: 18
+    kind: action
+    function: SetWidgetState
+    context: true
+    inputs:
+      - {name: In, type: exec}
+      - {name: Widget, type: string, default: hud}
+      - {name: Element, type: string, default: score}
+      - {name: Property, type: string, default: text}
+      - {name: Condition, type: bool, default: true}
+      - {name: 'True', type: string, default: 'On'}
+      - {name: 'False', type: string, default: 'Off'}
+    outputs: [{name: Out, type: exec}]
   - {"id": 18101, "name": "On Button Click", "category": 18, "kind": "event", "event": "ui_click", "inputs": [{"name": "Widget Filter", "type": "string", "default": ""}, {"name": "Element Filter", "type": "string", "default": ""}], "outputs": [{"name": "Out", "type": "exec"}, {"name": "Widget", "type": "string"}, {"name": "Element", "type": "string"}, {"name": "Value", "type": "string"}, {"name": "Checked", "type": "bool"}]}
   - {"id": 18102, "name": "On UI Value Changed", "category": 18, "kind": "event", "event": "ui_change", "inputs": [{"name": "Widget Filter", "type": "string", "default": ""}, {"name": "Element Filter", "type": "string", "default": ""}], "outputs": [{"name": "Out", "type": "exec"}, {"name": "Widget", "type": "string"}, {"name": "Element", "type": "string"}, {"name": "Value", "type": "string"}, {"name": "Checked", "type": "bool"}]}
   - {"id": 18103, "name": "On UI Text Submitted", "category": 18, "kind": "event", "event": "ui_submit", "inputs": [{"name": "Widget Filter", "type": "string", "default": ""}, {"name": "Element Filter", "type": "string", "default": ""}], "outputs": [{"name": "Out", "type": "exec"}, {"name": "Widget", "type": "string"}, {"name": "Element", "type": "string"}, {"name": "Value", "type": "string"}, {"name": "Checked", "type": "bool"}]}

@@ -1,8 +1,10 @@
-"""Edit one complete collider atomically, using the shared scene validator."""
+"""Edit scene colliders and joint definitions using shared validation."""
+from copy import deepcopy
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (QDialog, QFormLayout, QComboBox, QLineEdit,
     QCheckBox, QLabel, QDialogButtonBox, QHBoxLayout)
-from editor.core.physics import SURFACE_PRESETS, default_body, default_character, validate_body
+from editor.core.physics import (SURFACE_PRESETS, default_body, default_character,
+    edit_joint, joint_settings, scene_joints, validate_body)
 
 
 class RigidBodyDialog(QDialog):
@@ -119,4 +121,90 @@ class RigidBodyDialog(QDialog):
         except ValueError as error:
             self.error.setText(str(error)); return
         self.result_body = body
+        super().accept()
+
+
+class JointDialog(QDialog):
+    """Create or replace one pair in the same transaction as an Inspector edit."""
+
+    def __init__(self, scene, selected, joint=None, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Physics Joint')
+        self.scene = scene
+        self.original = joint
+        form = QFormLayout(self)
+        self.name = QLineEdit(joint['id'] if joint else '')
+        self.name.setReadOnly(joint is not None)
+        self.kind = QComboBox()
+        self.kind.addItems(['hinge', 'slider'])
+        form.addRow('ID', self.name)
+        form.addRow('Type', self.kind)
+        self.first, self.second = QComboBox(), QComboBox()
+        for obj in scene['entities']:
+            body = obj.get('rigid_body')
+            if body and not body['sensor'] and 'character' not in body:
+                for combo in (self.first, self.second):
+                    combo.addItem(f"{obj['name']} ({obj['id']})", obj['id'])
+        self.first.setCurrentIndex(self.first.findData(joint['first'] if joint else selected))
+        self.second.setCurrentIndex(self.second.findData(joint['second']) if joint else
+                                    (1 if self.first.currentIndex() == 0 else 0))
+        form.addRow('Reference body', self.first)
+        form.addRow('Moving body', self.second)
+        self.anchor, self.axis, self.limits, self.friction = QLineEdit(), QLineEdit(), QLineEdit(), QLineEdit('0')
+        self.anchor.setPlaceholderText('Default: moving body origin')
+        form.addRow('World pivot (X, Y, Z)', self.anchor)
+        form.addRow('World axis (X, Y, Z)', self.axis)
+        self.limit_label = QLabel()
+        self.friction_label = QLabel()
+        form.addRow(self.limit_label, self.limits)
+        form.addRow(self.friction_label, self.friction)
+        self.collide = QCheckBox('Allow contact between the two bodies')
+        form.addRow(self.collide)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        form.addRow(self.error)
+        self.kind.currentTextChanged.connect(self.change_kind)
+        self.change_kind(self.kind.currentText())
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        if joint:
+            self.kind.setCurrentText(joint['kind'])
+            for key in ('anchor', 'axis', 'limits'):
+                getattr(self, key).setText(', '.join(map(str, joint[key] or [])))
+            self.friction.setText(str(joint['friction']))
+            self.collide.setChecked(joint['collide'])
+            remove = buttons.addButton('Remove joint', QDialogButtonBox.ButtonRole.DestructiveRole)
+            remove.clicked.connect(self.remove)
+        form.addRow(buttons)
+
+    def change_kind(self, kind):
+        hinge = kind == 'hinge'
+        self.axis.setText('0, 1, 0' if hinge else '1, 0, 0')
+        self.limit_label.setText('Limits (degrees)' if hinge else 'Limits (world units)')
+        self.friction_label.setText('Friction torque' if hinge else 'Friction force')
+        self.limits.setText('-180, 180' if hinge else '-1, 1')
+
+    def remove(self):
+        self.result_scene = deepcopy(self.scene)
+        edit_joint(self.result_scene, self.original['id'], None)
+        super().accept()
+
+    def accept(self):
+        def vector(field):
+            return [float(value) for value in field.text().split(',')]
+
+        try:
+            name = self.name.text()
+            if not self.original and any(j['id'] == name for j in scene_joints(self.scene)):
+                raise ValueError('Choose a new joint ID')
+            joint = joint_settings(self.kind.currentText(), name, self.first.currentData(), self.second.currentData(),
+                                   axis=vector(self.axis), limits=vector(self.limits),
+                                   anchor=vector(self.anchor) if self.anchor.text().strip() else None,
+                                   collide=self.collide.isChecked(), friction=float(self.friction.text()))
+            self.result_scene = deepcopy(self.scene)
+            edit_joint(self.result_scene, name, joint)
+        except ValueError as error:
+            self.error.setText(str(error))
+            return
         super().accept()

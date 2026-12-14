@@ -12,6 +12,26 @@ sound asset and have independent position, volume, loop and pause state.
 The node's Loop setting repeats the whole sound; embedded file loop points are
 ignored so they cannot silently override one-shot playback or its duration.
 
+## Preview a media file
+
+Select a sound in **Scene > Sounds…** or an audio or video entry in **Creator Library** and click **Preview…**. Play, pause, mute or drag the timeline to seek. Video clips with embedded subtitles offer a track selector. The preview reads codec information and shows author, license and source when the current scene links the file to a catalog entry.
+
+The desktop preview requires Qt Multimedia from a matching PySide6 Addons installation. It decodes the waveform for clips up to 20 minutes into a fixed-size image. Click or drag on the waveform to seek. Longer clips retain the playback controls. Verify game sound in Play mode using the runtime mixer.
+
+### Time captions against a clip
+
+1. Open **Captions…** and choose **Open SRT…** or seek to the first spoken line and click **Cue here**. Replace the selected caption with the line. Each new cue starts at the playhead, lasts up to two seconds and ends within the clip. Adjust its start and end in the text editor. Ctrl+Z and Ctrl+Y undo and redo text edits.
+2. Choose **Preview draft** to apply your edits. Thin marks on the waveform indicate cue starts. The track selector switches between the SRT draft, embedded tracks and subtitles off. Playback and seeking follow the player clock. A cue disappears at its end time.
+3. Choose **Save copy…** and pick a new `.srt` filename. The editor writes a standalone UTF-8 file. Keep it with the source media for reuse and load it explicitly when reopening the preview.
+
+Use numbered plain-text cues in chronological order with blank lines between cues. Each cue has a positive duration and may start at the previous end time. The draft supports up to 1 MiB, 4,096 cues and 4,096 characters per cue. Keep lines short for the three-line preview. Invalid edits leave the last valid preview in place.
+
+```text
+1
+00:00:00,230 --> 00:00:02,620
+Chuyến tàu đã đến.
+```
+
 ## Contact sounds
 
 Import clips under **Scene > Sounds…**, open **Contact sounds…** and add a
@@ -139,7 +159,9 @@ projects; scenes without sound assets do not require an audio device.
 WAV and MP3 are directly verified on Windows/WASAPI. Ogg and FLAC use the pinned
 decoder but still need format-specific fixtures. These checks prove PCM and
 device delivery; they do not certify acoustic output quality across hardware.
-Pitch, fading/crossfade, buses, spatial audio/listeners, completion event nodes,
+See [spatial stereo and occlusion](nodescp-motion.md#spatial-stereo-and-occlusion) for listener placement,
+per-channel gain fades, physics masks and the spatial voice budget.
+Pitch, general crossfades, buses, completion event nodes,
 streaming, runtime file loading and device-change recovery remain pending.
 
 ## Runtime checkpoint groundwork

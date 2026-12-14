@@ -10,7 +10,50 @@ from .projects import project_child
 from .registry import ROOT
 
 
-SHAPES = ('Box','Sphere','Cylinder','Cone','Capsule','Torus','Plane','Quad')
+POLYHEDRA = ('Tetrahedron', 'Octahedron', 'Dodecahedron', 'Icosahedron')
+FIXED_SHAPES = ('Box', 'Plane', 'Quad', *POLYHEDRA)
+SHAPES = ('Box','Sphere','Cylinder','Cone','Capsule','Torus','Plane','Quad', *POLYHEDRA)
+
+
+def _polyhedron(shape):
+    """Generate a flat-shaded solid. Its dual supplies the face normals."""
+    from itertools import product
+    import numpy as np
+
+    signs = (-1, 1)
+    cube = np.array(list(product(signs, repeat=3)), dtype=float)
+    if shape == 'Tetrahedron':
+        vertices = cube[cube.prod(axis=1) > 0]
+        directions = -vertices
+    elif shape == 'Octahedron':
+        vertices = np.vstack((np.eye(3), -np.eye(3)))
+        directions = cube
+    else:
+        phi = (1 + 5**.5) / 2
+        def rings(y, z):
+            return np.array([np.roll([0, a*y, b*z], rotation)
+                             for rotation in range(3) for a, b in product(signs, repeat=2)])
+        vertices = np.vstack((cube, rings(1/phi, phi)))
+        directions = rings(phi, 1)
+        if shape == 'Icosahedron':
+            vertices, directions = directions, vertices
+    vertices *= .5 / np.linalg.norm(vertices[0])
+    positions, normals, uv, indices = [], [], [], []
+    for direction in directions:
+        normal = direction / np.linalg.norm(direction)
+        projection = vertices @ normal
+        face = vertices[projection >= projection.max() - 1e-9]
+        local = face - face.mean(axis=0)
+        tangent = local[0] / np.linalg.norm(local[0])
+        angles = np.arctan2(local @ np.cross(normal, tangent), local @ tangent)
+        start = len(positions)
+        for i in angles.argsort():
+            positions.append(face[i].tolist())
+            normals.append(normal.tolist())
+            uv.append((.5 + .5*cos(angles[i]), .5 - .5*sin(angles[i])))
+        for i in range(1, len(face)-1):
+            indices.extend((start, start+i, start+i+1))
+    return mesh_document(shape, positions, normals, uv, indices)
 
 
 def _rings(shape, sides):
@@ -37,6 +80,8 @@ def _rings(shape, sides):
 def primitive_gltf(shape,sides=32):
     if shape not in SHAPES or type(sides) is not int or not 3<=sides<=128:
         raise ValueError('Expected a built-in shape and 3–128 radial segments.')
+    if shape in POLYHEDRA:
+        return _polyhedron(shape)
     if shape=='Box':
         path=ROOT/'templates/games/isometric_snake_3d/assets/cube.gltf'
         return json.loads(path.read_text('utf-8'))
@@ -97,7 +142,7 @@ def mesh_document(name,positions,normals,uv,indices,*,double_sided=False,colors=
 def primitive_file(shape,sides=32):
     """Return the project path and glTF text without writing a file."""
     model=primitive_gltf(shape,sides)
-    model['asset']['extras']={'shape':shape,'segments':sides if shape not in ('Box','Quad','Plane') else 32}
+    model['asset']['extras']={'shape':shape,'segments':32 if shape in FIXED_SHAPES else sides}
     return _mesh_file('primitives',shape.lower(),model)
 
 

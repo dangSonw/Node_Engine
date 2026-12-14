@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from editor.core import sprites
+from editor.core.creator_package import _target as asset_target
 from editor.core.physics import default_body
 from editor.core.prefabs import record_instance_write
 from editor.core.primitives import primitive_file
@@ -47,6 +48,9 @@ class SceneAssets:
         self.meshes = {}
         self.mesh_input_bytes = self.mesh_output_bytes = 0
         self.checked_textures = set()
+        self.library_files = {}
+        self.library_bytes = 0
+        self.library_ids = set()
 
     def move_mesh(self, scene, args):
         item = entity(scene, args['id'])
@@ -94,14 +98,24 @@ class SceneAssets:
         entity['mesh'] = self.meshes[key][0]
         if 'material' in args:
             entity['material'] = dict(asset=args['material'], overrides={})
-        if args.get('solid'):
-            # Match the static box collider in the editor's Create Primitive dialog.
+        if args.get('solid') or 'body' in args:
+            if args.get('solid') and 'body' in args:
+                raise ValueError('Choose solid or body for a primitive')
             body = default_body()
-            body['motion'] = 'static'
-            body['half_extents'] = {
-                'Capsule': [.25, .5, .25], 'Torus': [.5, .15, .5],
-                'Plane': [.5, .01, .5], 'Quad': [.5, .5, .01],
-            }.get(shape, body['half_extents'])
+            motion = args.get('body', 'static')
+            if motion not in ('static', 'fixed', 'dynamic', 'kinematic'):
+                raise ValueError('Choose a fixed, dynamic or kinematic body')
+            body['motion'] = 'static' if motion == 'fixed' else motion
+            # Legacy solid always uses the same box as Create Primitive.
+            if 'body' in args and shape == 'Sphere':
+                body['shape'] = 'sphere'
+            elif 'body' in args and shape == 'Capsule':
+                body.update(shape='capsule', radius=.25, half_height=.25)
+            else:
+                body['half_extents'] = {
+                    'Capsule': [.25, .5, .25], 'Torus': [.5, .15, .5],
+                    'Plane': [.5, .01, .5], 'Quad': [.5, .5, .01],
+                }.get(shape, body['half_extents'])
             entity['rigid_body'] = body
         return dict(id=entity['id'], mesh=entity['mesh'])
 
@@ -137,6 +151,13 @@ class SceneAssets:
     def pending_files(self, scene):
         """Check existing assets and collect the files a commit would create."""
         pending = {}
+        for relative, data in self.library_files.items():
+            target = asset_target(self.root, relative)
+            if target.exists():
+                if target.stat().st_size != len(data) or target.read_bytes() != data:
+                    raise ValueError(f'Imported library file was modified: {relative}')
+            else:
+                pending[relative] = data
         if not self.meshes and not self.animations.copies:
             return pending
         referenced = {e.get('mesh') for e in scene['entities'] if e.get('mesh')}

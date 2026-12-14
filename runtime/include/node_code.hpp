@@ -1,5 +1,6 @@
 #pragma once
 #include "runtime.hpp"
+#include "tween_nodes.hpp"
 #include <functional>
 #include <tuple>
 

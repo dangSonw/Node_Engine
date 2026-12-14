@@ -3,7 +3,6 @@
 #include "Atmosphere.hlsli"
 // SDL's SPIR-V backend requires a combined sampler in set 2, binding 0.
 #include "Environment.hlsli"
-#include "SurfaceGraph.hlsli"
 #include "Shadows.hlsli"
 [[vk::combinedImageSampler]] Texture2D<float> shelterDepth : register(t4,space2);
 [[vk::combinedImageSampler]] SamplerState shelterSampler : register(s4,space2);
@@ -27,7 +26,13 @@ cbuffer Material : register(b0, space3) {
     float4 airHorizon,airZenith,airSun;
     float4 weatherSurface; // Wetness, snow, elapsed seconds, seed.
 #endif
+    float4 spriteLighting; // Cool mix, warm emission, point light gain, ink response.
+    float4 spriteWave; // UV displacement and spatial frequencies in radians.
+    float4 spritePhase; // Phase, signed edge, seconds, opacity register + 1 (-1 disables graph).
 };
+#ifndef BASIC_MATERIAL
+#include "SurfaceGraph.hlsli"
+#endif
 struct Input {
     float4 Color : TEXCOORD0;
     float2 UV : TEXCOORD1;
@@ -50,14 +55,30 @@ float4 main(Input input, out float4 motion : SV_Target1) : SV_Target0 {
 #else
 float4 main(Input input) : SV_Target0 {
 #endif
-    float2 uv = parameters.w != 0 ? clamp(input.UV, uvBounds.xy, uvBounds.zw) : input.UV;
-    float4 color = input.Color * baseColor * BaseColor.Sample(TextureSampler, uv);
+    float2 uv=input.UV;
+    if(parameters.w!=0) {
+        if(any(spriteWave.xy!=0)) {
+            // Compute a local wave in one atlas cell, then clamp the sample to that cell.
+            float2 span=max(uvBounds.zw-uvBounds.xy,1e-6);
+            float2 local=saturate((uv-uvBounds.xy)/span);
+            float edge=spritePhase.y<0 ? 1-local.x : local.x;
+            float weight=lerp(1,smoothstep(.47,.97,edge),abs(spritePhase.y));
+            float angle=dot(local,spriteWave.zw)+spritePhase.x;
+            float wave=sin(angle)+.4*sin(1.47*spritePhase.x+7*local.y);
+            uv+=span*spriteWave.xy*weight*wave;
+        }
+        uv=clamp(uv,uvBounds.xy,uvBounds.zw);
+    }
+    float4 texel=BaseColor.Sample(TextureSampler,uv);
+    if(spriteLighting.w>0) texel.a=smoothstep(.12,.92,texel.a);
+    float4 color=input.Color*baseColor*texel;
 #ifdef BASIC_MATERIAL
     color.rgb *= parameters.z != 0 ? 1 : input.Shade;
 #else
     // Evaluate derivatives before the per-pixel branches and cascade selection.
     float3 receiverDx=ddx(input.WorldPosition),receiverDy=ddy(input.WorldPosition);
-    color.rgb=surfaceColor(color.rgb,uv,input.WorldNormal);
+    if(spritePhase.w>=0)
+        color=surfaceColor(color,uv,input.WorldNormal,input.WorldPosition);
     bool weatherEnabled = parameters.z == 0 && parameters.w == 0 && any(weatherSurface.xy > 0);
     float4 localWeather = weatherSurface;
     if (weatherEnabled && programHeader.z > 0) {
@@ -69,7 +90,28 @@ float4 main(Input input) : SV_Target0 {
     float2 coverage = 0;
     if (weatherEnabled && exposure > 0 && waterSettings.x == 0 && any(localWeather.xy > 0))
         coverage = surfaceCoverage(input.WorldPosition.xz, input.WorldNormal, localWeather, color.rgb);
-    if (waterSettings.x==0 && pbr.z != 0 && parameters.z == 0) {
+    if(spriteLighting.w>0 && parameters.z==0 && pbr.z!=0) {
+        // Flat painted surfaces receive fill light and a soft local pool, without specular glare.
+        float3 pigment=sqrt(max(color.rgb,0));
+        float3 lit=0;
+        for(int i=0;i<lightCount.x;++i) {
+            float3 light=lights[i].colorKind.rgb*lights[i].directionIntensity.w;
+            if(lights[i].colorKind.w==0) {
+                lit+=pigment*light*.83;
+            } else {
+                float3 delta=lights[i].directionIntensity.xyz-input.WorldPosition;
+                float d2=max(dot(delta,delta),.0001);
+                float3 direction=delta*rsqrt(d2);
+                float response=saturate(dot(normalize(input.WorldNormal),direction)+.12);
+                if(dot(lights[i].cone.xyz,lights[i].cone.xyz)>.5) {
+                    float outer=lights[i].cone.w;
+                    response*=smoothstep(outer,lerp(outer,1,.3),dot(-direction,lights[i].cone.xyz));
+                }
+                lit+=light*spriteLighting.z*response*(.16+.96*pigment)/(.08+3*d2);
+            }
+        }
+        color.rgb=lit*lit;
+    } else if (waterSettings.x==0 && pbr.z != 0 && parameters.z == 0) {
         float3 N = normalize(input.WorldNormal);
         if (pbr.w != 0) {
             float3 encoded = NormalMap.Sample(NormalSampler, uv).xyz * 2.0 - 1.0;
@@ -124,6 +166,7 @@ float4 main(Input input) : SV_Target0 {
             float3 specular = (D * Gv * Gl * F) / max(4.0 * NdotV * NdotL, .001);
             float3 diffuse = (1.0 - F) * (1.0 - metallic) * color.rgb / 3.14159265;
             float attenuation = lights[light].colorKind.w == 0 ? 1.0 : 1.0 / max(1.0 + distanceToLight * distanceToLight, 1.0);
+            if (lights[light].colorKind.w != 0) attenuation*=spriteLighting.z;
             if(dot(lights[light].cone.xyz,lights[light].cone.xyz)>.5) {
                 float outer=lights[light].cone.w;
                 attenuation*=smoothstep(outer,lerp(outer,1,.3),dot(-L,lights[light].cone.xyz));
@@ -151,7 +194,7 @@ float4 main(Input input) : SV_Target0 {
             lighting += (1-environmentSettings.z)*environmentSettings.x * (specular * F + irradiance * color.rgb * (1-F) * (1-metallic));
         }
         color.rgb = lighting + emission.rgb;
-    } else {
+    } else if(waterSettings.x==0) {
         color.rgb *= parameters.z != 0 ? 1 : input.Shade;
     }
     if(waterSettings.x>0) {
@@ -173,7 +216,9 @@ float4 main(Input input) : SV_Target0 {
             }
         }
         float gloss=pow(saturate(dot(reflect(-L,N),V)),waterSettings.z>0?210:80);
-        color.rgb=lerp(lerp(1,airZenith.w,environmentSettings.z)*float3(.012,.12,.15)*(.45+.55*saturate(dot(N,L))),sky,f)+gloss*sunlight*.35;
+        // Keep the authored surface beneath Fresnel, depth absorption and crest foam.
+        float3 pigment=spritePhase.w>=0 ? color.rgb : float3(.012,.12,.15);
+        color.rgb=lerp(lerp(1,airZenith.w,environmentSettings.z)*pigment*(.45+.55*saturate(dot(N,L))),sky,f)+gloss*sunlight*.35;
         if(waterSettings.x>1) {
             // Vertex alpha holds normalized bathymetry. Refraction limits the
             // underwater path angle even when the camera looks along the surface.
@@ -182,7 +227,7 @@ float4 main(Input input) : SV_Target0 {
             float3 transmission=exp(-path*float3(1.48,.72,.43));
             float shade=visibility(input.WorldPosition,saturate(dot(N,L)),shadowSettings.x>=0?cascadeIndex(input.WorldPosition):-1,receiverDx,receiverDy);
             float3 bed=float3(.20,.154,.086);
-            float3 diffuse=lerp(float3(.009,.059,.057),bed,transmission);
+            float3 diffuse=lerp(spritePhase.w>=0 ? pigment : float3(.009,.059,.057),bed,transmission);
             float3 light=lerp(1,.22*airZenith.w+sunlight*(shade*saturate(L.y)*.50),environmentSettings.z);
             color.rgb=lerp(diffuse*light,sky,f)+gloss*sunlight*shade*.35;
         }
@@ -194,6 +239,15 @@ float4 main(Input input) : SV_Target0 {
         else color.rgb=visibility(input.WorldPosition,1,c,receiverDx,receiverDy);
     }
 #endif
+    if(spriteLighting.y>0) {
+        float warmth=smoothstep(.08,.36,sqrt(texel.r)-sqrt(texel.b));
+        color.rgb+=float3(1,.49,.085)*spriteLighting.y*warmth;
+    }
+    if(spriteLighting.x>0) {
+        float value=dot(sqrt(max(color.rgb,0)),float3(.65,.26,.09));
+        float3 cool=value*float3(.78,.94,1.1)+float3(.035,.05,.073);
+        color.rgb=lerp(color.rgb,cool*cool,spriteLighting.x);
+    }
     if (parameters.x == 1 && color.a < parameters.y) discard;
     if (parameters.x != 2) color.a = 1;
 #ifndef BASIC_MATERIAL

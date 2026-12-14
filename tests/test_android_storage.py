@@ -9,6 +9,56 @@ import pytest
 from editor.android_build import package_game_assets
 
 
+def test_apk_excludes_only_verified_import_history_and_supports_undo(tmp_path):
+    from editor.core.animation_keys import source_fingerprint
+    payload = tmp_path / 'stage'
+    library = payload / 'assets/library'
+    assets = tmp_path / 'build/assets'
+
+    def image(data):
+        name = 'coin-' + hashlib.sha256(data).hexdigest()[:20]
+        path = library / name / 'media.png'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(data)
+        return path.relative_to(payload).as_posix()
+
+    old, new, changed = image(b'first'), image(b'second'), image(b'third')
+    (payload / changed).write_bytes(b'edited')
+    model = library / 'source'
+    model.mkdir()
+    (model / 'mesh.gltf').write_text(json.dumps(dict(asset=dict(version='2.0'), buffers=[dict(uri='mesh.bin')])))
+    (model / 'mesh.bin').write_bytes(b'geometry')
+    version = 'actor-' + source_fingerprint(model / 'mesh.gltf')[:20]
+    model.rename(library / version)
+    model_files = {'assets/library/' + version + '/' + file for file in ('mesh.gltf', 'mesh.bin')}
+    coin = dict(id='coin', path=new)
+    graph = dict(nodes=[])
+    scene = dict(library_assets=dict(coin=coin, actor=dict(id='actor', path='assets/new.gltf')))
+    snapshot = dict(scenes=dict(main=dict(scene=scene, graph=graph)))
+
+    def package(manifest=None):
+        package_game_assets(payload, assets, assets.parent, snapshot=snapshot, manifest=manifest)
+        with ZipFile(assets/'game.zip') as archive:
+            names = set(archive.namelist())
+            assert names == json.loads((assets/'asset-sizes.json').read_text()).keys()
+            return names
+
+    assert package() == {new, changed}
+    assert (payload / old).read_bytes() == b'first'
+    coin['path'] = old
+    assert package() == {old, changed}
+    assert package(dict(assets=[new])) == {old, changed, new}
+    snapshot['scenes']['extra'] = dict(scene=dict(ui_assets=[dict(rml=f'<img src="{new}"/>')]), graph=graph)
+    assert package() == {old, changed, new}
+    del snapshot['scenes']['extra']
+    graph['nodes'] = [dict(type=8010)]
+    assert package() == {old, changed, new} | model_files
+    graph['nodes'] = []
+    (payload / 'assets/ref.gltf').write_text(json.dumps(dict(asset=dict(version='2.0'),
+        images=[dict(uri=new.removeprefix('assets/').replace('media', '%6dedia'))])))
+    assert package() == {old, changed, new, 'assets/ref.gltf'}
+
+
 def test_game_archive_tracks_content_across_independent_builds(tmp_path):
     payload = tmp_path / 'payload'
     payload.mkdir()

@@ -9,9 +9,8 @@ unique `set<T>` type: 40 builtin value types. Declared Struct/Enum types also
 support these three collection families. Nested collections remain future work;
 named Struct/Enum values and typed collection callbacks are supported.
 
-This milestone introduced the typed collection families and callback variants. The
-current registry includes 1175 builtin definitions. These include type variants
-of the same collection operations, rather than independent gameplay systems.
+The [node reference](node-reference.md) counts each typed variant of a
+collection operation or callback as a separate definition.
 The family declarations and explicit ID offsets in `nodes/registry.yaml` generate
 the UI classes, port types and native adapters. Existing IDs remain unchanged.
 Do not change family ID bases or type offsets; doing so would break saved graphs.

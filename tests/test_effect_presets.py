@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QDialog, QWidget
 from editor.core.compiler import compile_graph
 from editor.core.document import load_project
 from editor.core.registry import ROOT
-from editor.ui.effects import EffectsDialog, EMITTER_PRESETS
+from editor.ui.effects import EffectsDialog, EmitterProfileDialog, EMITTER_PRESETS
 from editor.ui.main_window import MainWindow
 
 
@@ -62,6 +62,35 @@ def test_legacy_effects_keep_unedited_data(host):
     dialog.preset.setCurrentText('Smoke')
     updated = dialog.result_scene()['features']['3d']['effects']
     assert updated == [{**emitter, **EMITTER_PRESETS['Smoke']}, fog]
+
+
+def test_emitter_profile_updates_only_on_valid_input(host):
+    dialog = EffectsDialog(host)
+    dialog.add_effect()
+    profile = EmitterProfileDialog(dialog, dialog.entries[0])
+    profile.burst.setValue(64)
+    profile.inputs['acceleration'].setText('1, 0, -2')
+    profile.inputs['bounce'].setText('.35')
+    profile.inputs['opacity_curve'].setText('0, 1, 0.1, 0')
+    profile.accept()
+    assert 'floor_y' in profile.error.text()
+    assert 'burst' not in dialog.entries[0]
+    profile.inputs['floor_y'].setText('-1')
+    profile.accept()
+    assert profile.result() == QDialog.Accepted
+    effect = dialog.result_scene()['features']['3d']['effects'][0]
+    assert effect['burst'] == 64 and effect['bounce'] == .35
+    assert effect['acceleration'] == [1, 0, -2]
+    assert effect['opacity_curve'] == [0, 1, .1, 0]
+    assert 'size_curve' not in effect
+    again = EmitterProfileDialog(dialog, dialog.entries[0])
+    again.inputs['floor_y'].clear()
+    again.accept()
+    assert 'floor_y' not in dialog.entries[0] and 'bounce' not in dialog.entries[0]
+    dialog.kind.setCurrentIndex(dialog.kind.findData('trail'))
+    assert not dialog.profile.isEnabled()
+    dialog.reject()
+    assert 'features' not in host.scene
 
 
 def test_scene_effects_menu_undo_save_and_reopen(app, tmp_path, monkeypatch):

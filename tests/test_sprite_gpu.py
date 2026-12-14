@@ -86,6 +86,26 @@ def test_material_color_and_opacity_apply_to_sprite(sprite_gpu):
     close(rgb(image, -2, 2), (100, 8, 13)); close(rgb(image, 1, 2), (255, 255, 0))
 
 
+def test_surface_detail_mask_only_affects_selected_material(sprite_gpu):
+    def surface(scene):
+        scene['material_assets'] = [dict(new_asset(), id='paint', alpha_mode='mask', unlit=True)]
+        scene['entities'][0]['material'] = {'asset': 'paint', 'overrides': {}}
+        # Expose the full atlas as a second, unbound, single-frame texture.
+        scene['sprite_assets'].append(dict(scene['sprite_assets'][0], id='detail', columns=1, rows=1))
+        graph = dict(version=1, material='paint', detail_sprite='detail', output='sample', opacity='left',
+                     edges=[['coord', 'sample'], ['uv', 'left']], nodes=[
+            dict(id='coord', op='Color', value=[.25, .75, 0]),
+            dict(id='sample', op='SampleDetail', inputs=['coord']),
+            dict(id='uv', op='LocalUV'),
+            dict(id='left', op='OneMinus', inputs=['uv']),
+        ])
+        scene.setdefault('features', {}).setdefault('3d', {})['shader_graph'] = graph
+    image = sprite_gpu(mutate=surface)
+    close(rgb(image, -2, 2), (255, 128, 0))
+    close(rgb(image, -1, 2), (11, 15, 21))
+    close(rgb(image, 1, 2), (255, 255, 0))
+
+
 def test_grid_mismatch_fails_before_render(sprite_gpu):
     result = sprite_gpu(mutate=lambda scene: scene['sprite_assets'][0].update(columns=3), success=False)
     assert result.returncode != 0 and 'divide texture' in result.stdout + result.stderr

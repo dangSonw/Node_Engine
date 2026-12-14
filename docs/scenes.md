@@ -2,8 +2,8 @@
 
 Projects can contain up to 64 named scenes, each with its own scene document and
 gameplay graph. The Python editor, headless interpreter, generated game and SDL
-viewport use the same scene replacement and checkpoint code. There are **873
-builtin nodes**, including these eight additions:
+viewport use the same scene replacement and checkpoint code. The
+[node reference](node-reference.md) includes these eight scene operations.
 
 | ID | Node | Behavior |
 |---|---|---|

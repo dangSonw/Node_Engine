@@ -2,7 +2,7 @@
 
 Run `python -m editor.main` (or `node-engine`) to start at the project manager.
 Choose **New Project**, browse a project, or select a recent project and click
-**Open Project**. The editor is constructed only after this choice. Passing a
+**Open Project**. You can also paste a local file URL, a copied Windows path or the path to a directory with one .nen manifest. The editor is constructed only after this choice. Passing a
 project on the command line preselects it in the manager; it still requires Open.
 Use **File > Project Manager…** or Ctrl+Shift+O to choose another project.
 Save/Discard/Cancel protects current work before switching. Missing documents,

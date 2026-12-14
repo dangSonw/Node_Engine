@@ -46,7 +46,7 @@ static SDL_GPUGraphicsPipeline* mesh_pipeline(SDL_GPUDevice* gpu,SDL_GPUTextureF
     Shader vs(LoadDisplayShader(gpu,vertex,SDL_GPU_SHADERSTAGE_VERTEX,2+motion+skin,0,skin?1:0),release);
     const auto* fragment=motion?"Motion.frag.spv":"Mesh.frag.spv";
     if(basic) fragment=motion?"BasicMotion.frag.spv":"Basic.frag.spv";
-    Shader fs(LoadDisplayShader(gpu,fragment,SDL_GPU_SHADERSTAGE_FRAGMENT,basic?1:3,basic?1:5),release);
+    Shader fs(LoadDisplayShader(gpu,fragment,SDL_GPU_SHADERSTAGE_FRAGMENT,basic?1:3,basic?1:6),release);
     SDL_GPUVertexBufferDescription vb{}; vb.slot=0; vb.pitch=sizeof(Vertex); vb.input_rate=SDL_GPU_VERTEXINPUTRATE_VERTEX;
     SDL_GPUVertexAttribute attrs[5]{};
     attrs[0].location=0; attrs[0].buffer_slot=0; attrs[0].format=SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3; attrs[0].offset=0;
@@ -745,7 +745,8 @@ void GpuDeformation::upload(SDL_GPUCopyPass* copy) {
     SDL_GPUTransferBufferLocation source{transfer,0}; SDL_GPUBufferRegion destination{vertex,0,bytes};
     SDL_UploadToGPUBuffer(copy,&source,&destination,true);
 }
-void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thumbnail) {
+void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thumbnail,bool show_hud) {
+    acquire_ns=submit_ns=0;
     auto entities=RenderEntities(ctx);
     if(auto_frame && needs_initial_frame) frame_scene(ctx);
     auto* command=SDL_AcquireGPUCommandBuffer(gpu); require(command!=nullptr);
@@ -762,8 +763,12 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
         info.width=w; info.height=h; info.num_levels=info.layer_count_or_depth=1;
         info.sample_count=SDL_GPU_SAMPLECOUNT_1;
         offscreen.reset(SDL_CreateGPUTexture(gpu,&info)); swap=offscreen.get(); require(swap!=nullptr);
-    } else if(!SDL_WaitAndAcquireGPUSwapchainTexture(command,window,&swap,&w,&h)) {
-        SDL_CancelGPUCommandBuffer(command); throw std::runtime_error(SDL_GetError());
+    } else {
+        const auto begin=SDL_GetTicksNS();
+        if(!SDL_WaitAndAcquireGPUSwapchainTexture(command,window,&swap,&w,&h)) {
+            SDL_CancelGPUCommandBuffer(command); throw std::runtime_error(SDL_GetError());
+        }
+        acquire_ns=SDL_GetTicksNS()-begin;
     }
     if(!swap || !w || !h) { SDL_SubmitGPUCommandBuffer(command); return; }
     const double scale=play_settings?play_settings->scale:render_scale;
@@ -840,11 +845,20 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
     if(!inspector && !isolated.empty())
         std::erase_if(entities,[&](const auto& e){return !isolated.contains(e.id);});
     const glm::vec2 wind_sample{wind.value("strength",.08f)*(1+gust*3),float(ctx.time*wind.value("speed",2.4))};
+    const auto& program=three_d.contains("surface_program") ? three_d.at("surface_program") : empty;
+    const auto target_material=program.value("material",std::string{});
+    const bool vertex_wind=program.value("vertex_wind",false);
+    auto receives_surface=[&](const RenderEntity& e) {
+        return target_material.empty() || (e.material && GetMaterial(ctx,{e.id})==target_material);
+    };
     if(!wind.empty()) {
         const auto tag=wind.value("tag",std::string("wind"));
         for(auto& e:entities) if(HasEntityTag(ctx,{e.id},tag))
             e.wind=wind_sample;
     }
+    // Use the same wind sample in the main, shadow, reflection and motion passes.
+    if(vertex_wind && !target_material.empty())
+        for(auto& e:entities) if(receives_surface(e)) e.wind=wind_sample;
     const bool selected=uses_game_camera(ctx);
     const auto camera=selected ? GameCameraMatrices(ctx,double(w)/h) : std::nullopt;
     glm::mat4 editor_view(1.f),editor_projection(1.f);
@@ -970,7 +984,10 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
         if(it!=sun) add_light(*it,false);
     const bool simple=!has_air && !use_scene_lights && water_id.empty() && environment.empty() &&
                       weather.surface.x==0 && weather.surface.y==0 &&
-                      !three_d.contains("pbr") && !three_d.contains("surface_program");
+                      !three_d.contains("pbr") && !three_d.contains("surface_program") &&
+                      std::none_of(entities.begin(),entities.end(),[](const RenderEntity& e) {
+                          return e.material && e.material->metallic>=0;
+                      });
     const bool wants_taa=hdr && post.value("taa",false) && !inspector;
     MeshPipelines* shaders=nullptr;
     if(!wants_taa) {
@@ -1036,18 +1053,20 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
             float z;
             bool multi_pose;
             bool pose_changed;
+            bool surface_enabled;
         };
         std::vector<Draw> opaque,transparent;
         const auto& visible=prepare_draws(uploads,entities,projection*view,DrawPass::Camera,water_id);
         culled=entities.size()-visible.size();
         for(const auto& [instance,mesh,deformation]:visible) {
+            const bool surface_enabled=!program.empty() && receives_surface(instance);
             for(const auto& part:deformation ? deformation->parts : mesh.parts) {
                 const float z=(view*instance.matrix*glm::vec4(part.center,1.f)).z;
                 const bool blend=instance.material ? instance.material->alpha_mode=="blend" : mesh.materials[part.material].alpha_mode==2;
                 auto& list=blend ? transparent : opaque;
                 const bool multi_pose=deformation && deformation->group && deformation->group->capacity>1 && instance.id!=water_id;
                 list.push_back({&instance,&mesh,&part,deformation ? deformation->binding() : SDL_GPUBufferBinding{mesh.vertex,0},
-                                z,multi_pose,deformation && deformation->pose_changed});
+                                z,multi_pose,deformation && deformation->pose_changed,surface_enabled});
             }
         }
         // shortcut: sort transparent primitives by center; intersecting transparent
@@ -1069,22 +1088,33 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
         // SurfaceGraph.hlsli packs the active instructions first, then up to
         // eight XZ rectangles and nine scalar levels (background first).
         static_assert(std::tuple_size_v<decltype(weather.levels.regions)> == 8);
-        struct SurfaceUniforms { glm::ivec4 header{0}; glm::vec4 data[48+8+3]{}; } surface;
-        if(auto p=three_d.find("surface_program");p!=three_d.end()) {
-            const auto& ops=p->at("instructions");
-            if(!ops.is_array() || ops.empty() || ops.size()>24) throw std::runtime_error("Invalid surface program length");
-            surface.header={int(ops.size()),p->at("output").get<int>(),0,0};
+        constexpr int max_surface_ops=48;
+        struct SurfaceUniforms { glm::ivec4 header{0}; glm::vec4 data[2*max_surface_ops+8+3]{}; } surface;
+        const GpuMesh* detail=nullptr;
+        int opacity_register=-1;
+        if(!program.empty()) {
+            if(program.contains("detail_sprite"))
+                detail=meshes.at("@sprite:"+program.at("detail_sprite").get<std::string>()).get();
+            const auto& ops=program.at("instructions");
+            if(!ops.is_array() || ops.empty() || ops.size()>max_surface_ops) throw std::runtime_error("Invalid surface program length");
+            surface.header={int(ops.size()),program.at("output").get<int>(),0,0};
             if(surface.header.y<0 || surface.header.y>=surface.header.x) throw std::runtime_error("Invalid surface output");
+            opacity_register=program.value("opacity",-1);
+            if(opacity_register < -1 || opacity_register>=surface.header.x) throw std::runtime_error("Invalid opacity output");
             for(size_t i=0;i<ops.size();++i) {
                 const auto& op=ops[i].at(0);
                 const int code=op.at(0).get<int>();
-                if(code<0 || code>8) throw std::runtime_error("Unknown surface operation");
-                for(int j=1;j<=2;++j) {
+                // Keep the arity table in sync with editor/core/surface_graph.py.
+                constexpr int inputs[]={0,0,0,0,2,2,2,1,1,0,1,1,2,1,1,1,3,0,1,2,1,0,1,1,1,0};
+                if(code<0 || size_t(code)>=std::size(inputs)) throw std::runtime_error("Unknown surface operation");
+                if(code==14 && !detail) throw std::runtime_error("Surface detail texture missing");
+                for(int j=1;j<=3;++j) {
                     int r=op.at(j).get<int>();
-                    if(r<0 || r>=int(std::max<size_t>(1,i))) throw std::runtime_error("Invalid surface register");
+                    if(r<0 || (j<=inputs[code] && r>=int(i))) throw std::runtime_error("Invalid surface register");
+                    surface.data[2*i][j]=float(r);
                 }
+                surface.data[2*i][0]=float(code);
                 for(int j=0;j<4;++j) {
-                    surface.data[2*i][j]=op.at(j).get<float>();
                     surface.data[2*i+1][j]=ops[i].at(1).at(j).get<float>();
                 }
             }
@@ -1131,7 +1161,7 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
                 SDL_PushGPUVertexUniformData(command,2,&previous,Uint32(offsetof(TemporalAA::Previous,models)+count*sizeof(glm::mat4)));
             }
             const auto& material=mesh.materials[part.material];
-            glm::vec4 parameters[12];
+            glm::vec4 parameters[15];
             parameters[0]={float(material.alpha_mode),material.alpha_cutoff,material.unlit ? 1.f : 0.f,0};
             parameters[1]=material.base_color;
             parameters[2]={};
@@ -1149,18 +1179,28 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
                 parameters[2]=glm::vec4(glm::min(start,end)+half,glm::max(start,end)-half);
             }
             SDL_GPUTextureSamplerBinding base{mesh.textures[material.image].get(),mesh.samplers[part.material]};
+            // Sprite uniforms follow the common material data in both pipelines.
+            const auto& fx=instance.sprite_effects;
+            const size_t offset=shaders->basic ? 3 : 12;
+            parameters[offset]={float(fx.cool),float(fx.glow),float(fx.point_gain),fx.ink?1.f:0.f};
+            parameters[offset+1]=glm::vec4(glm::vec2(fx.displacement),glm::vec2(fx.frequency));
+            parameters[offset+2]={float(fx.phase),float(fx.edge),float(ctx.time),item.surface_enabled?float(opacity_register+1):-1.f};
             if(shaders->basic) {
-                SDL_PushGPUFragmentUniformData(command,0,parameters,3*sizeof(glm::vec4));
+                SDL_PushGPUFragmentUniformData(command,0,parameters,6*sizeof(glm::vec4));
                 SDL_BindGPUFragmentSamplers(pass,0,&base,1);
             } else {
                 parameters[3]=pbr;
                 parameters[4]=scene_emission+glm::vec4(material.emission,0.f);
                 parameters[5]=glm::vec4(eye,1.f);
-                if(pbr.z!=0 && pbr.x<0) {
+                if(instance.material && instance.material->metallic>=0) {
+                    const auto& surface=*instance.material;
+                    parameters[3]={surface.metallic,surface.roughness,1.f,0.f};
+                    parameters[4]=glm::vec4(surface.emission,0.f);
+                } else if(pbr.z!=0 && pbr.x<0) {
                     parameters[3].x=material.metallic;
                     parameters[3].y=material.roughness;
                 }
-                if(pbr.z!=0 && (material.normal_image!=std::numeric_limits<std::size_t>::max() || feature_normal)) parameters[3].w=material.normal_image==std::numeric_limits<std::size_t>::max() ? 1.f : material.normal_scale;
+                if(parameters[3].z!=0 && (material.normal_image!=std::numeric_limits<std::size_t>::max() || feature_normal)) parameters[3].w=material.normal_image==std::numeric_limits<std::size_t>::max() ? 1.f : material.normal_scale;
                 parameters[8]=air.horizon; parameters[9]=air.zenith; parameters[10]=air.sun;
                 parameters[11]=weather.surface;
                 parameters[6]=environment_settings;
@@ -1169,15 +1209,16 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
                 parameters[7]={is_water?1.f+water.value("bed_depth_range",0.f):0.f,water.value("foam",.7f),water_gpu.parameters.z,water_gpu.parameters.w};
                 SDL_PushGPUFragmentUniformData(command,0,parameters,sizeof(parameters));
                 const auto normal_image=material.normal_image==std::numeric_limits<std::size_t>::max() ? material.image : material.normal_image;
-                SDL_GPUTextureSamplerBinding textures[5]={base,
+                SDL_GPUTextureSamplerBinding textures[6]={base,
                     {feature_normal ? feature_normal->textures[0].get() : mesh.textures[normal_image].get(),
                      feature_normal ? feature_normal->samplers[0] : mesh.samplers[part.material]},
                     {probe ? probe->textures[0].get() : base.texture,probe ? probe->samplers[0] : mesh.samplers[part.material]},
                     {shadows.settings.x>=0?shadow_map->atlas:base.texture,
                      shadows.settings.x>=0?shadow_map->sampler:mesh.samplers[part.material]},
                     {shelter?shelter->atlas:base.texture,
-                     shelter?shelter->sampler:mesh.samplers[part.material]}};
-                SDL_BindGPUFragmentSamplers(pass,0,textures,5);
+                     shelter?shelter->sampler:mesh.samplers[part.material]},
+                    {detail?detail->textures[0].get():base.texture,detail?detail->samplers[0]:base.sampler}};
+                SDL_BindGPUFragmentSamplers(pass,0,textures,6);
             }
             if(skin) {
                 // Animated triangles have identity indices. Each instance can start
@@ -1200,13 +1241,14 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
         // Only coalesce adjacent opaque draws. Layer order and alpha blending retain
         // their established semantics, including coplanar meshes and sorted sprites.
         auto compatible=[&](const Draw& a,const Draw& b,bool skin) {
+            if(a.surface_enabled!=b.surface_enabled) return false;
             if(skin) {
                 if(a.mesh!=b.mesh || a.part->material!=b.part->material || a.part->count!=b.part->count) return false;
             } else if(a.part!=b.part || a.vertex.offset!=b.vertex.offset) return false;
             const auto &x=*a.instance, &y=*b.instance;
             return a.vertex.buffer==b.vertex.buffer && x.id!=water_id && y.id!=water_id && x.material==y.material &&
                    x.wind==y.wind && x.sprite==y.sprite && x.uv==y.uv && x.sorting_layer==y.sorting_layer &&
-                   x.sorting_order==y.sorting_order;
+                   x.sorting_order==y.sorting_order && x.sprite_effects==y.sprite_effects;
         };
         auto* indexed=temporal?shaders->motion:shaders->opaque;
         SDL_GPUGraphicsPipeline* bound=nullptr;
@@ -1356,7 +1398,7 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
         blit.load_op=SDL_GPU_LOADOP_DONT_CARE; blit.filter=SDL_GPU_FILTER_LINEAR;
         SDL_BlitGPUTexture(command,&blit);
     }
-    const bool has_ui=ui_renderer && !UiAssets(ctx).empty();
+    const bool has_ui=show_hud && ui_renderer && !UiAssets(ctx).empty();
     if(timed) gpu_timer->mark(command,2);
     if(has_ui) {
         UpdateUi(ctx,w,h,SDL_GetWindowDisplayScale(window));
@@ -1373,8 +1415,10 @@ void Display::render(Ctx& ctx,EntityRef preview,const std::filesystem::path& thu
         readback.read(command,swap,w,h,output_format,pass_capture_directory/"output.bmp");
     if(inspector) readback.read(command,swap,w,h,output_format,thumbnail);
     if(!capture_path.empty()) readback.read(command,swap,w,h,output_format,capture_path);
+    const auto submit_begin=SDL_GetTicksNS();
     if(timed) { gpu_timer->mark(command,3); gpu_timer->submit(command); }
     else readback.submit(command);
+    submit_ns=SDL_GetTicksNS()-submit_begin;
     if(!capture_path.empty()) { completed_capture=capture_path; capture_path.clear(); }
     if(!pass_capture_directory.empty()) {
         completed_passes={{"event","frame_passes"},{"frame",ctx.frame},{"scaled",sw!=w || sh!=h},{"hdr",hdr},{"ui",has_ui},

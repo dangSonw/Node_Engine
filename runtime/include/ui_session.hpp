@@ -9,6 +9,8 @@ struct SDL_Window;
 union SDL_Event;
 namespace Rml { class RenderInterface; }
 namespace rt {
+struct Ctx;
+nlohmann::json InspectUiLayout(const Ctx&);
 struct UiEvent {
     std::string document, element, type, value;
     bool checked=false;
@@ -43,13 +45,14 @@ public:
     void render(); // Inside the renderer's begin/end frame pair.
     bool process(SDL_Event&);
     bool pointer_move(int x,int y,int modifiers=0);
+    void tap(const std::string& widget,const std::string& element);
     bool pointer_button(int button,bool down,int modifiers=0);
     bool text_input(const std::string& text);
     bool key_input(int rml_key,bool down,int modifiers=0);
     std::vector<UiEvent> take_events();
     bool alive(const UiEvent&) const;
     void clear_input();
-    nlohmann::json snapshot() const;
+    nlohmann::json snapshot(bool include_layout=false) const;
     nlohmann::json pick(float x,float y) const;
     void preserve_controls(const UiSession& running);
     nlohmann::json checkpoint() const;

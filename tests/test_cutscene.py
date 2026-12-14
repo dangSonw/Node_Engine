@@ -68,6 +68,9 @@ def test_editor_menu_undo_save_and_static_view(app, tmp_path, monkeypatch):
         table.item(4, 3).setText('Beat')
         table.setCurrentCell(5, 0)
         dialog.up.click()
+        dialog.action.setCurrentIndex(dialog.action.findData('checkpoint'))
+        dialog.add.click()
+        table.item(6, 3).setText('Bến tàu')
         dialog.accept()
         assert dialog.result() == QDialog.Accepted, dialog.status.text()
         return dialog.result()
@@ -77,7 +80,8 @@ def test_editor_menu_undo_save_and_static_view(app, tmp_path, monkeypatch):
         window.actions['Cutscene Timeline…'].trigger()
         expected = deepcopy(window.scene)
         cues = expected['features']['3d']['cutscene']
-        assert [c['kind'] for c in cues] == ['camera', 'animation', 'event', 'marker', 'sound', 'stop_sound']
+        assert [c['kind'] for c in cues] == ['camera', 'animation', 'event', 'marker', 'sound', 'stop_sound', 'checkpoint']
+        assert cues[6] == dict(kind='checkpoint', time=1, slot='Bến tàu')
         assert cues[1] == dict(time=0, kind='animation', entity='player', clip='Wave', loop=True)
         assert cues[2]['event'] == graph['event_definitions'][0]['id']
         assert cues[3]['name'] == 'Beat'
@@ -89,9 +93,10 @@ def test_editor_menu_undo_save_and_static_view(app, tmp_path, monkeypatch):
         assert window.save_project() and window.open_project(path)
         assert window.scene == expected
         dialog = CutsceneDialog(window)
+        assert dialog.table.item(6, 3).text() == 'Bến tàu'
         dialog.table.setCurrentCell(0, 0)
         dialog.remove.click()
-        assert dialog.table.rowCount() == 5
+        assert dialog.table.rowCount() == 6
         dialog.reject()
         assert window.scene == expected
     finally:

@@ -20,6 +20,161 @@ Use the session name returned by the first command. Pass a UTF-8 JSON object wit
 
 NodeSCP uses a user-local Qt named pipe on Windows and a local socket on Unix. Enabling the plugin gives processes under the same user account access to the open editor, including unsaved documents. Disabling it closes the endpoint and its clients. Each editor window gets a separate session name.
 
+## Repeated edits and draft replays
+
+Run `python -m editor.nodescp SESSION --stream` once. Send UTF-8 JSON objects on stdin, one per line. Read one flushed reply per line in order. The process keeps Qt loaded and uses a separate local socket for each request. Full requests use `{"method":"project.read","params":{"section":"graph"}}`.
+
+On a starter graph with a current native preview build, send these lines individually. Inspect the replay result before sending the third line.
+
+~~~json
+{"method":"project.read"}
+{"replay":180,"graph":"start>>sets(score=0,lives=3); rise=wave(time(),2); update>>pos('player',[0,rise,0])"}
+{"apply":true}
+{"preview":"rise.amplitude=.25"}
+{"apply":true}
+~~~
+
+The replay runs a copy of the active main graph. It skips creating visual nodes, leaves the editor and undo stack untouched and returns the final native state. The regular **preview.replay** method accepts the same optional **graph** string alongside **revision**, **frames**, **input**, **ui** and **restart**. Both runs use the draft. The same expansion and validation limits apply as in a graph edit.
+
+**apply** with the boolean value **true** submits only the immediately preceding successful shorthand preview or replay draft. The editor checks the revision again and commits one undo step. To send an edit directly, use `{"apply":"rise.speed=4"}`. Both **preview** and **apply** also accept operation arrays. The shorthand tracks revisions returned by **project.read**, **edit.apply** and **project.save**. After any error, read the project again. Closing stdin ends the client with status 1 if any request failed.
+
+## Build a scene and test it in one request
+
+With a fresh project open, send each line separately to the stream client.
+Read the reply before deciding to apply the draft.
+
+~~~json
+"read"
+{"replay":60,"draft":"vars(lives=3); mesh.sphere('ball',[0,2,0],material='#ef6633',body='dynamic'); camera.iso('eye'); hud.hearts('hp','lives',3); loaded()>>mount()","only":["frame","variables.lives"]}
+{"apply":true}
+"validate"
+"save"
+~~~
+
+Use `draft` for a mixed edit string or JSON operation array. New assets go into a
+private directory. The shared headless host can read unchanged files through
+same-volume hard links. Read-only files, unsupported volumes and project-specific
+hosts use copies. Draft writes require a new path. Saves have a separate root.
+Use `graph` for graph-only drafts. Use one of these fields per replay. The
+optional `only` array requests up to 64 dot-separated snapshot fields. Restart
+applies the same selection to each result. Omit it to get the full snapshot.
+An unsuccessful request clears the stream client's remembered revision and draft.
+
+- `{"find":"THREE.MeshStandardMaterial"}`, `{"find":"RAPIER.World.castRay"}` and `{"find":"Blender.look"}` search native operations by familiar names. Read `references` for examples and units, `commands` for required and optional fields, positional arguments and fixed shortcut values, and `limits` for unsupported features. Some examples provide approximations. Use paginated `nodes.search` for concrete signatures and `nodes.catalog` with optional `workflow`, `category`, `query` and `variants:true` for families.
+- `{"asset":"coin"}` finds up to four entries. Inspect the source with `assets.preview`, then import with `assets.use('coin','pack/title',place=false)`. Use `icon='@coin'` in a HUD command. [Library search and reimport](nodescp-assets.md)
+- `{"inspect":"ball"}` returns the authored entity and world matrix. Static mesh and sprite bounds are in world units. For the hierarchy selection use `scene.inspect` with `select:true`. For an active game use `preview.snapshot` to read simulated state.
+- After pausing Play, `{"views":["game",{"preset":"layers","focus":"ball"},"iso"]}` returns paths, image dimensions, the shared frame and `widgets.hud.elements.hp.bounds` as left, top, width and height in UI pixels. Presets include game, front, layers, side, top and iso. Supply yaw, pitch in degrees or distance for an orbit. A session retains the two latest view sets. Copy images needed for a report before the session ends.
+- `vars(score=0,title='Harbor',ready=false)` declares a float, string and boolean. Use `vars(level={'type':'int','value':1})` for an integer. The graph expressions `get('level')` and `set('level',2)` infer its type. Explicit forms include `get('gold',type='int',scope='global')`. A repeated `var.score` shares a reader within a graph expression block. Existing nodes called `var` retain their original pin access.
+- `node.mode('calc','Multiply')` changes an arithmetic node in place by ID. Matching inputs, compatible connections and a custom label survive. An incompatible connected port rejects the edit. Use `graph.prune()` in a preview to list unreferenced data nodes and repeated pure expressions. Generated IDs are eligible by default. `named=true` includes user-chosen IDs. Labels, embedded code, execution nodes, layout annotations and breakpoint targets protect nodes. Use `merge=false` to limit cleanup to unused expressions.
+
+Use `graph.prune(inline=true)` to move eligible literal scalars and vectors directly into matching input fields. Check `unused`, `merged` and `inlined` in the preview. The editor's Clean Up Graph action requests all three.
+
+### Test a control at two screen sizes
+
+On a fresh scene, send one request after `"read"`. The first snapshot shows the phone layout. The restarted run uses a new viewport and the same private save root.
+
+~~~json
+{"replay":2,"viewport":[390,780],"draft":"vars(clicked=false); hud.button('go','Play')>>sets(clicked=true); loaded()>>mount()","ui":[{"frame":0,"tap":"go"}],"restart":{"frames":2,"viewport":[960,540],"ui":[{"frame":1,"tap":"go"}]},"only":["variables.clicked.value","ui.widgets.hud.elements.go.bounds"]}
+~~~
+
+In a mixed draft, put a control at the start of an action chain. A button or icon button generates an On Button Click event. An input or checkbox generates On UI Value Changed. The event targets the template ID as the runtime widget name. Mount each template once on scene load. For an independently named widget use an explicit `click(widget, element)` or `change(widget, element)` event. Use `hud.patch` for subsequent visual edits to an existing control. A new action chain adds another listener.
+
+Use `viewport` with two integers in 1–16384 pixels to include UI bounds. Restart inherits it unless overridden. Both results should report `variables.clicked.value` as true. After applying the draft, use `{"preview":"hud.patch('go',text='Continue',width=160)"}` to change the caption and width. [HUD properties](ui.md#add-native-game-controls)
+
+Scene commands use literal arguments. `describe.scene_text` lists shortcuts,
+ordered arguments and reference terms. Scene transforms use degrees. Body
+dimensions use half-extents or radii. `body.fixed`, `body.dynamic` and
+`body.kinematic` configure an existing entity. `collider.add` can extend a
+simple collider into a compound body. Use `collider.fit` for mesh dimensions.
+For a ray, supply the origin and the entire displacement vector.
+
+See [scene recipes](nodescp-scene.md), [geometry](nodescp-shapes.md),
+[animation and audio](nodescp-motion.md), [native HUD](ui.md),
+[portable recipes](creator-library.md) and [replay isolation](replay-worker.md).
+
+## Reuse a short function
+
+In a mixed edit or a Creator Library recipe, declare a function once and call
+it by name. Each use creates one ordinary call node in the main graph. Open
+the function to edit the underlying nodes. On a starter graph this example
+sets the score to 12 and marks the player alive.
+
+~~~python
+vars(score=0,alive={'type':'bool','value':False})
+def earn(v,k=2):
+    bonus=v*2
+    return bonus+k
+def celebrate(v):
+    set('score',earn(v))
+    set('alive',True)
+start>>celebrate(5)
+~~~
+
+Use a final return for a pure expression, or list action calls in order.
+Use local assignments to name intermediate expressions. Inputs and the result
+default to float. Write `def finished(n:float) -> bool: return n>=24` to
+specify types. A new definition needs a distinct name. Use the returned
+function ID in a subsequent edit to change its graph. The JSON form of a
+definition is `{"op":"function.add","code":"def doubleValue(x): return x*2"}`.
+NodeSCP parses this syntax into typed graph operations. The same operation
+budget covers the definitions and the calls.
+
+## Compact graph edits
+
+With a widget named `hud` and an element named `panel`, use
+`intro=update>>tween('hud','panel',phase(time(),0,.4,'once','out-quad'))`
+to slide and fade it in over 400 ms. Change the entrance direction with
+`intro.startoffset=[-48,0]`. The generated nodes are **Get Game Time**,
+**Tween Phase**, and **Tween Widget**. A phase can also drive a sprite or
+model with `update>>pos('player',mix3([0,0,0],[2,1,0],phase(time(),0,2,'ping-pong')))`.
+
+Use the current revision from **project.read**. On a blank project these commands animate the player's Y coordinate with a sine wave. Preview reports four new node IDs and four connections. Apply commits the same changes as one Undo step.
+
+~~~powershell
+.\.venv\Scripts\python.exe -m editor.nodescp SESSION edit.preview --graph REVISION "rise=wave(time(),2); update>>pos('player',[0,rise,0])"
+.\.venv\Scripts\python.exe -m editor.nodescp SESSION edit.apply --graph REVISION "rise=wave(time(),2); update>>pos('player',[0,rise,0])"
+~~~
+
+The server expands the text into editable nodes and wires. Breakpoints, stepping, save and export use the same graph as manual edits. Use the revision returned by Apply for the next edit. The following JSON changes the existing wave amplitude. Both **edit.preview** and **edit.apply** accept this form, including their optional **function** and **label** fields.
+
+~~~json
+{"revision":"NEW_REVISION","operations":"rise.amplitude=.5"}
+~~~
+
+| Task | Graph text |
+|---|---|
+| Initialize and increment a named variable | `start>>set('score',0); click('hud','add')>>set('score',get('score')+1)` |
+| Show a panel and change a caption | `click('hud','more')>>show('panel')>>text('hud','msg','More')` |
+| Branch on an event output | `press=click('hud','toggle'); gate=press>>branch(press.checked); gate.true>>show('panel'); gate.false>>show('panel',False)` |
+| Animate a 2D sprite's displacement | `update>>ripple('river',[.01,0],[4,1],time()*2)` |
+| Blend a 3D clip | `walk=start>>blend('actor','Walk',blend=.25)` |
+| Edit a clip speed by ID | `walk.speed=1.4` |
+| Share an action binding and a HUD button | `(press('retry'),click('hud','retry'))>>sets(score=0,lives=3)` |
+| Combine Boolean pins | `ready=not (dead or won) and not paused` |
+| Replace one data wire | `ref('move-1').value=[0,rise,0]` |
+
+Define the **retry** action in the scene input map first. Each source in the tuple feeds the same execution input. **sets** writes numeric variables in order using normal Set Variable nodes. A name assigned to the chain identifies the last write. Boolean operators produce the engine's AND, OR and NOT nodes.
+
+Each row assumes the referenced entities, assets, widgets and existing IDs are present and the execution output is available. Use **project.read** with `{"section":"graph"}` to inspect IDs. **start** and **update** are the existing IDs in a blank project. When an output already has a target, connect from the last action or explicitly edit its connections.
+
+- Call a node by name without spaces, by its stable type number such as `n4140(time(),2)`, or by alias. **describe → graph_text** lists aliases. **nodes.search** accepts aliases and returns **call**, inputs and outputs. Use the numeric form for ambiguous names and project functions.
+- Positional arguments follow the data input list. Named inputs ignore case, spaces and underscores. Omitted values use registry defaults. Use quoted strings, numbers, `True`, `False`, lists and dictionaries for literals. Vector inputs support expressions inside lists. Arithmetic and comparison operators expand to the corresponding numeric nodes, including `%` for the engine's signed remainder.
+- Chain execution with `>>`. A bare node ID in a data argument selects its single data output. Specify a port for nodes with multiple outputs, such as `press.checked` or `gate.true`. Select an execution input explicitly with `source>>target.reset`.
+- Assign a fresh ID with `name=call(...)` or `name=source>>call(...)`. The latter names the last action. Generated IDs and names appear in **elements** under the operation index. Use `ref('id-with-dashes')` for IDs outside identifier syntax.
+- Assigning `id.input=value` replaces the wire or literal for that input. Former source nodes stay available. A duplicate node ID, invalid type or invalid execution path rejects the batch. Text is parsed as a restricted expression grammar. The editor executes the resulting graph during play.
+
+Mix text and ordinary operations using **graph**. Each text block can contain at most 16,384 characters, separated into statements with semicolons or newlines. The batch limit of 512 operations includes the expanded edits. When a shared formula feeds several inputs it expands once per use in the intermediate representation. Split expressions larger than 65,536 expanded nodes into helper functions.
+
+~~~json
+{
+  "revision":"REVISION",
+  "operations":[
+    {"op":"variable.set","name":"score","value":0},
+    {"op":"graph","code":"award=start>>set('score',7)"}
+  ]
+}
+~~~
+
 ## Author and run a game
 
 On a **Blank 3D** project, read **project.read** to obtain its revision. Set **query.json** to **{"query":"Set Variable"}** to inspect the node's input names and types. The following **edits.json** adds a score variable and assigns it when the game starts. Replace **REVISION** with the value returned by the editor.
@@ -66,6 +221,10 @@ To check progress after a fresh launch, include **restart** in the same **previe
 ```
 
 The reply contains two snapshots under **result.first** and **result.restart**. Both launches use the same compiled graph and temporary save directory. The game graph handles saving and loading. The second launch starts at frame zero with its own optional **input** and **ui** arrays. The two runs together can use up to 10,000 frames. Each new request starts with empty storage. To test a one-time reward, reach an ending in each run and compare the coin balance and reward logs in the two snapshots.
+
+## Adjust sky and fog
+
+Use `{"op":"atmosphere.set","atmosphere":{"preset":"Day","fog":0.46,"cycle_seconds":0}}` in an edit batch to replace the atmosphere. **describe** lists presets and ranges. A cycle of zero holds the time of day fixed. Pass **null** as the atmosphere value to disable it. **edit.preview** reports the old and new settings under **changes.atmosphere**.
 
 ## Place primitives and sprites
 

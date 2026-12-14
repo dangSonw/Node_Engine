@@ -85,7 +85,9 @@ With both budgets enabled, set `upload_mib_per_frame` (0–512 MiB, default 0)
 to upload up to one decoded static model after drawing a frame. Work starts
 only if less than half the target frame time has elapsed. The entire model,
 including texture mip levels, must fit both this per-frame limit and the free
-space in `cache_mib`. Previously cached models keep priority. The byte limit
+space in `cache_mib`. A completed upload frees its CPU budget for the
+next model. Shared pixels stay charged until the last reference expires.
+Previously cached models keep priority. The byte limit
 controls speculative uploads. Upload time depends on the driver and hardware.
 
 On entry the renderer uses resident, cached and staged models first. A decoded
@@ -110,18 +112,22 @@ synchronization time in `sync_ms`. Its `resource_bytes` estimate covers mesh
 vertex and index data plus RGBA texture mip levels. `cached_mesh_bytes`
 reports the estimate for retired meshes and `reused_meshes` counts cache hits during
 that change of cells. `prefetch_requests` counts paths queued for the next
-move. `prefetch_bytes` counts decoded storage charged to the previous batch,
-including arrays released after staging. `prefetch_hits` counts the models
+move. `prefetch_bytes` reports peak charged decoded storage for the previous
+batch. `prefetch_hits` counts the models
 used from that batch and `staged_hits` counts the subset already uploaded.
 `sync_loads`, `sync_load_ms` and `sync_upload_ms` report synchronous loads
 and host time spent loading and submitting uploads during the transition.
 
 Pass `--trace-streaming` to a graphical game or preview to add
-`unique_textures` to each `streaming` event. This counts distinct active
-model texture objects. The `textures` and `resource_bytes` fields count
+`unique_textures`, `decode_ms` and `gpu_mesh_bytes` to each `streaming` event.
+These report distinct active model textures, cumulative background model
+load time for completed static decodes, and estimated resident, cached and
+staged mesh storage. The `textures` and `resource_bytes` fields count
 each binding separately, including shared textures. Tracing also emits a
 `stream_frame` event after each streamed frame. It records start-to-start
 `interval_ms`, host work including staging in `host_ms`, and the staging
-portion in `stage_ms`. `stage_bytes` measures the estimate for the model
+portion in `stage_ms`. Host timing separates swapchain acquisition
+(`acquire_ms`), command submission (`submit_ms`) and other rendering work
+(`encode_ms`). These intervals include driver waits. `stage_bytes` measures the estimate for the model
 uploaded this frame. `staged_bytes` and `cached_mesh_bytes` share the GPU
 cache budget. Tracing adds per-frame output, so leave it off during play.

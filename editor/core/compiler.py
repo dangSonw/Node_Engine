@@ -1,4 +1,5 @@
 """Validate typed domain graphs and lower to a small, deterministic structured IR."""
+from copy import deepcopy
 from dataclasses import dataclass
 from graphlib import TopologicalSorter, CycleError
 import re
@@ -6,7 +7,7 @@ from .registry import Registry
 from .scene import validate_scene
 from .data_types import literal_valid, variable
 from .typed_schema import build_schema, validate_variable, with_types
-from .functions import signatures, scoped_registry, ENTRY, RETURN
+from .functions import signatures, scoped_registry, function_scope, ENTRY, RETURN
 from .switches import node_spec, checked_cases, default_cases, case_port
 from .node_code import validate_embedded_code
 
@@ -113,7 +114,7 @@ def validate(graph, registry=None):
     return problems
 
 
-def compile_graph(graph, scene=None, registry=None, *, global_types=None):
+def compile_graph(graph, scene=None, registry=None, *, global_types=None, cache=None):
     from .components import with_components
     from .prefabs import prepare_scene_prefabs
     base = registry or Registry()
@@ -135,10 +136,20 @@ def compile_graph(graph, scene=None, registry=None, *, global_types=None):
     try:
         functions = signatures(definitions,schema)
         registry = scoped_registry(base, definitions, event_definitions=graph.get('event_definitions', []))
-        base = registry
     except ValueError as e:
         raise GraphError([Problem('functions', str(e))]) from e
-    problems = validate(graph, registry)
+    def lookup(document, table, function=None):
+        if cache is None:
+            return None, None
+        key = cache.key(document, table, function)
+        return key, cache.get(key)
+
+    # Generated nodes must participate in the key, so wait until expansion
+    # for main graphs containing a dialogue or a cutscene.
+    features = scene.get('features', {})
+    expanding = 'cutscene' in features.get('3d', {}) or 'dialogue' in features.get('gameplay', {})
+    main = (None, None) if expanding else lookup(graph, registry)
+    problems = validate(graph, registry) if main[1] is None else []
     def input_problems(document, prefix=''):
         from .input import BUTTONS, GAMEPAD_AXES, GAMEPAD_BUTTONS
         linked = {(str(link['to'][0]), link['to'][1]) for link in document['links']}
@@ -170,9 +181,11 @@ def compile_graph(graph, scene=None, registry=None, *, global_types=None):
     if not problems:
         input_problems(graph)
     dependencies = {fid:set() for fid in functions}
+    artifacts = {}
     for fid, f in functions.items():
-        scoped = scoped_registry(base, definitions, fid)
-        errors = validate(f.get('graph'), scoped)
+        scoped = function_scope(registry, f)
+        artifacts[fid] = lookup(f.get('graph'), scoped, f)
+        errors = validate(f.get('graph'), scoped) if artifacts[fid][1] is None else []
         problems.extend(Problem(f'{fid}/{p.node}', p.message) for p in errors)
         if not errors:
             input_problems(f['graph'], f'{fid}/')
@@ -192,7 +205,6 @@ def compile_graph(graph, scene=None, registry=None, *, global_types=None):
         problems.append(Problem('functions', 'Recursive call cycle: ' + ' -> '.join(functions[f]['name'] for f in e.args[1])))
     if problems:
         raise GraphError(problems)
-    scene = validate_scene(scene if scene is not None else {'entities':[], 'variables':{}})
     if 'cutscene' in scene.get('features', {}).get('3d', {}):
         from .cutscene import with_cutscene, without_cutscene
         graph = with_cutscene(graph, scene, registry)
@@ -202,14 +214,19 @@ def compile_graph(graph, scene=None, registry=None, *, global_types=None):
         graph, scene = lower_dialogue(graph, scene, registry)
     surface = scene.get('features', {}).get('3d', {}).get('shader_graph', {})
     if surface.get('version') == 1:
-        from copy import deepcopy
         from .surface_graph import compile_surface
         scene = deepcopy(scene)
         scene['features']['3d']['surface_program'] = compile_surface(surface)
     scopes = scene.get('variable_scopes', {})
     variable_types = {(scopes.get(name, 'scene'), name): validate_variable(value, schema)[0] for name, value in scene['variables'].items()}
     variable_types.update({('global', name): kind for name, kind in (global_types or {}).items()})
-    events = _lower_graph(graph, registry, variable_types, schema=schema, variable_scopes=scopes)
+    # Cutscenes and dialogue can introduce nodes after initial validation.
+    if expanding:
+        main = lookup(graph, registry)
+        problems = validate(graph, registry) if main[1] is None else []
+        if problems:
+            raise GraphError(problems)
+    events = _compile_body(graph, registry, variable_types, None, schema, scopes, cache, main)
     subscriptions = {}
     for handler in events.get('timers', []) + events.get('custom', []) + events.get('physics', []) + events.get('animation_finished', []) + events.get('animation_notify', []) + events.get('entity_lifecycle', []):
         if handler['owner'] and handler['owner'] not in {e['id'] for e in scene['entities']}:
@@ -222,8 +239,10 @@ def compile_graph(graph, scene=None, registry=None, *, global_types=None):
     for fid in sorted(functions):
         f = functions[fid]
         compiled[str(fid)] = {k:f[k] for k in ('id','name','pure','inputs','outputs')}
-        compiled[str(fid)]['body'] = _lower_graph(f['graph'], scoped_registry(base, definitions, fid), variable_types, f, schema, scopes)
-    ir = {'version':1, 'events':events, 'scene':scene,
+        compiled[str(fid)]['body'] = _compile_body(f['graph'], function_scope(registry, f), variable_types,
+                                                   f, schema, scopes, cache, artifacts[fid])
+    from .ui import compile_bindings
+    ir = {'version':1, 'events':events, 'scene':compile_bindings(scene),
           'type_definitions': {'structs': merged_structs, 'enums': merged_enums},
           'variable_scopes': scene.get('variable_scopes', {})}
     if registry.event_definitions:
@@ -234,10 +253,10 @@ def compile_graph(graph, scene=None, registry=None, *, global_types=None):
     return lower_continuations(ir, graph, registry)
 
 
-def _lower_graph(graph, registry, variable_types, function=None, schema=None, variable_scopes=None):
-    problems = validate(graph, registry)
-    if problems:
-        raise GraphError(problems)
+def _compile_body(graph, registry, variable_types, function, schema, variable_scopes, cache, artifact):
+    # Replay variable inference on every build. A cached function can still
+    # conflict with a newly declared global or a variable in another function.
+    problems = []
     nodes = {str(n["id"]): n for n in graph["nodes"]}
     def origin(nid):
         return f'{function["id"]}/{nid}' if function else nid
@@ -295,6 +314,16 @@ def _lower_graph(graph, registry, variable_types, function=None, schema=None, va
     if problems:
         raise GraphError(problems)
 
+    key, cached = artifact
+    if cached is not None:
+        return cached
+    body = _lower_graph(nodes, inputs, edges, registry, function, origin, fail)
+    if key is not None:
+        cache.put(key, body)
+    return body
+
+
+def _lower_graph(nodes, inputs, edges, registry, function, origin, fail):
     def expr(nid, port, scopes, depth=0):
         if depth > 256:
             fail(nid, 'Data nesting exceeds 256')
@@ -341,7 +370,8 @@ def _lower_graph(graph, registry, variable_types, function=None, schema=None, va
                 fail(source, 'Data output has no available value in this execution scope')
             return {"op": "select" if spec.kind == 'select' else "call", "node": origin(source), "type": spec.id,
                     "args": [expr(source, p, scopes, depth + 1) for p in spec.data_inputs]}
-        value = nodes[nid].get("values", {}).get(port.name, port.default)
+        values = nodes[nid].get('values', {})
+        value = values[port.name] if port.name in values else deepcopy(port.default)
         return {"op": "literal", "type": port.type, "value": value}
 
     def chain(nid, depth=0, scopes=(), loops=()):

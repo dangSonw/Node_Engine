@@ -96,6 +96,13 @@ void LoadAuthoredPhysics(Ctx& c) {
     for(const auto& entity:SceneEntities(c))
         if(entity.contains("rigid_body")&&!entity.at("rigid_body").is_null())
             CreateAuthoredBody(c,{entity.at("id").get<std::string>()},entity.at("rigid_body"));
+    const auto& features=FeatureMetadata(c);
+    const auto three=features.find("3d");
+    if(three!=features.end() && three->contains("joints")) {
+        const auto& joints=three->at("joints");
+        Require(joints.is_array() && (joints.empty() || c.physics),"Joints require rigid bodies");
+        if(c.physics) c.physics->load_joints(joints);
+    }
 }
 void SyncPhysics(Ctx& c) {
     if(c.physics_scene.bodies.empty()) return;
@@ -330,7 +337,12 @@ Json PhysicsSnapshot(const Ctx& c) {
                 {"floor_snap",config.floor_snap},{"max_strength",config.max_strength}};
         }
     }
-    return {{"ticks",c.physics_scene.ticks},{"remainder",c.physics_scene.remainder},{"bodies",bodies}};
+    Json snapshot={{"ticks",c.physics_scene.ticks},{"remainder",c.physics_scene.remainder},{"bodies",std::move(bodies)}};
+    if(c.physics) {
+        auto joints=c.physics->joint_snapshot();
+        if(!joints.empty()) snapshot["joints"]=std::move(joints);
+    }
+    return snapshot;
 }
 Json PhysicsStateCheckpoint(const Ctx& c) {
     Require(!c.physics_advancing,"Physics checkpoint requires a simulation boundary");

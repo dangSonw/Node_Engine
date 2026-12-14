@@ -12,12 +12,12 @@ import numpy as np
 from .animation_clips import _buffer
 from .assets import _commit_replacement, model_document
 from .projects import project_child
-from .scene import asset_path
+from .scene import asset_path, finite_number
 
 
 def _geometry(path, doc):
     # The editor only changes the tightly packed streams emitted by mesh_document
-    # and the built-in cube. Keep their UV/color streams and material verbatim.
+    # and the built-in cube. Keep their color streams and material verbatim.
     if (doc['asset'].get('generator') not in ('NodeEngine', 'Node_Engine snake template')
             or any(doc.get(key) for key in ('animations', 'skins', 'images', 'textures', 'extensionsUsed'))
             or len(doc['nodes']) != 1 or doc['nodes'][0].get('mesh') != 0
@@ -75,12 +75,15 @@ def _geometry(path, doc):
             or indices.max() >= len(vertices) or not np.isfinite(vertices).all()
             or len(normals) != len(vertices) or not np.isfinite(normals).all()):
         raise ValueError('Use finite geometry with at most 100,000 vertices and 200,000 triangles.')
+    uv = None
     for key, kind in (('TEXCOORD_0', 'VEC2'), ('COLOR_0', 'VEC3')):
         if key in attrs:
             values = read(attrs[key], kind)
             if len(values) != len(vertices) or not np.isfinite(values).all():
                 raise ValueError('Invalid vertex attribute.')
-    return data, vertices, normals, indices.reshape(-1, 3)
+            if key == 'TEXCOORD_0':
+                uv = values
+    return data, vertices, normals, indices.reshape(-1, 3), uv
 
 
 def open_mesh(root, relative):
@@ -99,7 +102,9 @@ class DirectMesh:
         self.doc = model_document(path)
         with path.open('rb') as stream:
             self.digest = file_digest(stream, 'sha256').digest()
-        self.data, self.vertices, self.normals, self.indices = _geometry(path, self.doc)
+        self.data, self.vertices, self.normals, self.indices, self.original_uv = _geometry(path, self.doc)
+        self.uv = self.original_uv
+        self.uv_matrix = None
         self.attributes = self.doc['meshes'][0]['primitives'][0]['attributes']
         self.position = self.doc['accessors'][self.attributes['POSITION']]
         # The two ends of a parametric ring can differ by roundoff near zero.
@@ -130,6 +135,53 @@ class DirectMesh:
         self._validate(candidate)
         return candidate[selection]
 
+    def _box_uv(self):
+        """The built-in cube has split normals and no TEXCOORD_0 stream."""
+        size = np.ptp(self.vertices, axis=0)
+        xyz = (self.vertices - self.vertices.min(axis=0)) / np.where(size > 0, size, 1)
+        axis = np.abs(self.normals).argmax(axis=1)
+        u = np.where(axis == 0, xyz[:, 2], xyz[:, 0])
+        v = np.where(axis == 1, xyz[:, 2], 1 - xyz[:, 1])
+        reverse = np.where(axis == 0, self.normals[:, 0] > 0,
+                           np.where(axis == 1, self.normals[:, 1] < 0, self.normals[:, 2] < 0))
+        return np.column_stack((np.where(reverse, 1 - u, u), v))
+
+    def transformed_uv(self, scale=1, rotation=0, offset=(0, 0), pivot=(.5, .5)):
+        """Compose UV-space operations. The undo stack only needs this matrix."""
+        if finite_number(scale):
+            scale = (scale, scale)
+        for name, pair in [('scale', scale), ('offset', offset), ('pivot', pivot)]:
+            if (not isinstance(pair, (list, tuple)) or len(pair) != 2 or
+                    not all(finite_number(v) and abs(v) <= 1e6 for v in pair)):
+                raise ValueError(f'UV {name} requires a finite pair within ±1,000,000.')
+        if min(map(abs, scale)) < 1e-6 or not finite_number(rotation):
+            raise ValueError('Use nonzero UV scales of magnitude ≥ 0.000001 and a finite angle in degrees.')
+        angle = rotation % 360
+        if angle % 90 == 0:
+            c, s = ((1, 0), (0, 1), (-1, 0), (0, -1))[int(angle // 90)]
+        else:
+            c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        transform = np.eye(3)
+        transform[:2, :2] = np.array([[c, -s], [s, c]]) * scale
+        transform[:2, 2] = np.add(pivot, offset) - transform[:2, :2] @ pivot
+        return transform if self.uv_matrix is None else transform @ self.uv_matrix
+
+    def set_uv_matrix(self, matrix):
+        if matrix is None:
+            self.uv, self.uv_matrix = self.original_uv, None
+            return
+        base = self.original_uv
+        if base is None or np.all(base == base[0]):
+            base = self._box_uv()
+        uv = base @ matrix[:2, :2].T + matrix[:2, 2]
+        if not np.isfinite(uv).all() or np.abs(uv).max() > 1e6:
+            raise ValueError('Use finite UV coordinates within ±1,000,000.')
+        self.uv = uv.astype('<f4')
+        self.uv_matrix = matrix
+
+    def uv_changed(self):
+        return self.uv is not self.original_uv and not np.array_equal(self.uv, self.original_uv)
+
     def _update_normals(self, target, changed, area):
         # Shared UV seams need all incident triangles, including unchanged ones.
         # Keep distinct source normals at hard edges, such as a cylinder cap.
@@ -157,9 +209,9 @@ class DirectMesh:
     def _glb(self):
         area = self._validate(self.points)
         changed = np.any(self.points != self.original, axis=1)
-        if not changed.any():
-            raise ValueError('Move a vertex, edge or face before saving.')
-        # A failed save must be retryable after Undo. Patch a copy of the two
+        if not changed.any() and not self.uv_changed():
+            raise ValueError('Move a vertex, edge or face or change UVs before saving.')
+        # A failed save must be retryable after Undo. Patch a copy of the
         # streams and keep the original normals everywhere outside the edit.
         doc = deepcopy(self.doc)
         doc['asset'] = {'version': '2.0', 'generator': 'NodeEngine'}
@@ -167,17 +219,34 @@ class DirectMesh:
         binary = bytearray(self.data)
         binary.extend(bytes(-len(binary) % 4))
 
-        def stream(key):
+        def stream(key, components=3):
             index = doc['accessors'][self.attributes[key]]['bufferView']
             start = doc['bufferViews'][index].get('byteOffset', 0)
-            return np.ndarray(self.vertices.shape, dtype='<f4', buffer=binary, offset=start)
+            return np.ndarray((len(self.vertices), components), dtype='<f4', buffer=binary, offset=start)
 
-        mask = changed[self.groups]
-        vertices = stream('POSITION')
-        vertices[mask] = self.points[self.groups[mask]]
-        position = doc['accessors'][self.attributes['POSITION']]
-        position.update(min=vertices.min(axis=0).tolist(), max=vertices.max(axis=0).tolist())
-        self._update_normals(stream('NORMAL'), changed, area)
+        if self.uv_changed():
+            if self.original_uv is None:
+                if len(binary) + self.uv.nbytes > 32 * 1024 * 1024:
+                    raise ValueError('The UV stream would exceed the 32 MiB mesh buffer limit.')
+                attrs = doc['meshes'][0]['primitives'][0]['attributes']
+                attrs['TEXCOORD_0'] = len(doc['accessors'])
+                doc['accessors'].append(dict(bufferView=len(doc['bufferViews']), componentType=5126,
+                                             count=len(self.uv), type='VEC2'))
+                doc['bufferViews'].append(dict(buffer=0, byteOffset=len(binary), byteLength=self.uv.nbytes, target=34962))
+                binary.extend(self.uv.tobytes())
+                doc['buffers'][0]['byteLength'] = len(binary)
+            else:
+                stream('TEXCOORD_0', 2)[:] = self.uv
+                accessor = doc['accessors'][self.attributes['TEXCOORD_0']]
+                if 'min' in accessor or 'max' in accessor:
+                    accessor.update(min=self.uv.min(axis=0).tolist(), max=self.uv.max(axis=0).tolist())
+        if changed.any():
+            mask = changed[self.groups]
+            vertices = stream('POSITION')
+            vertices[mask] = self.points[self.groups[mask]]
+            position = doc['accessors'][self.attributes['POSITION']]
+            position.update(min=vertices.min(axis=0).tolist(), max=vertices.max(axis=0).tolist())
+            self._update_normals(stream('NORMAL'), changed, area)
         encoded = json.dumps(doc, separators=(',', ':'), allow_nan=False).encode()
         encoded += b' ' * (-len(encoded) % 4)
         header = struct.pack('<4sIII4s', b'glTF', 2, 28 + len(encoded) + len(binary), len(encoded), b'JSON')

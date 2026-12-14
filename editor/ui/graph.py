@@ -8,18 +8,21 @@ from PySide6.QtCore import QObject, Signal, Qt, QPointF
 from PySide6.QtGui import QColor, QPolygonF, QUndoStack
 from PySide6.QtWidgets import QApplication
 from NodeGraphQt import BaseNode, NodeGraph
+from NodeGraphQt.base.factory import NodeFactory
 from NodeGraphQt.constants import PortTypeEnum
 from NodeGraphQt.widgets.viewer import NodeViewer
 from NodeGraphQt.qgraphics.node_abstract import AbstractNodeItem
+from NodeGraphQt.qgraphics.node_base import NodeItem
 from NodeGraphQt.qgraphics.port import PortItem
 from NodeGraphQt.qgraphics.pipe import PipeItem
 from editor.core.registry import Registry
+from editor.core.node_catalog import catalog
 from editor.core.compiler import validate, GraphError
 from editor.core.scene import finite_number
 from editor.core.functions import scoped_registry, ENTRY, RETURN, MIN_FUNCTION_ID
 from editor.core.switches import node_spec, checked_cases, default_cases, case_port
 from .theme import PIN_COLORS
-from .search import SearchDialog
+from .search import SearchDialog, mode_dialog
 from .graph_layout import GraphLayout, RoutedPipe, read_layout
 
 
@@ -161,9 +164,54 @@ def class_name(spec):
     return name
 
 
-def node_class(spec, registry):
+def _reject_incompatible_ports(node, spec, other_types):
+    inputs = node.inputs()
+    outputs = node.outputs()
+    for other_type, other in other_types.items():
+        for source in other.outputs:
+            for target in spec.inputs:
+                if source.type != target.type or spec.constant_inputs:
+                    node.add_reject_port_type(inputs[target.name], {
+                        'port_name': source.name, 'port_type': PortTypeEnum.OUT.value,
+                        'node_type': other_type})
+        if spec.kind == 'switch':
+            continue  # configure_node handles the variable case outputs.
+        for target in other.inputs:
+            for source in spec.outputs:
+                if source.type != target.type or other.constant_inputs:
+                    node.add_reject_port_type(outputs[source.name], {
+                        'port_name': target.name, 'port_type': PortTypeEnum.IN.value,
+                        'node_type': other_type})
+
+
+class GraphNodeItem(NodeItem):
+    """Layout once, after NodeGraphQt has installed all ports and assigned the scene."""
+
+    def draw_node(self):
+        if self.scene() is not None:
+            super().draw_node()
+
+
+class GraphNode(BaseNode):
+    def pos(self):
+        # Capture the live drag position once. NodeGraphQt's default accessor
+        # crosses into Qt four to six times per node on each graph read.
+        point = self.view.scenePos()
+        position = [point.x(), point.y()]
+        if position != self.model.pos:
+            self.model.pos = position
+        return self.model.pos
+
+    def get_property(self, name):
+        custom = self.model.custom_properties
+        if name in custom:
+            return custom[name]
+        return super().get_property(name)
+
+
+def node_class(spec, registry, created_types=None):
     def init(self):
-        BaseNode.__init__(self)
+        BaseNode.__init__(self, GraphNodeItem)
         self.create_property("stable_id", uuid.uuid4().hex)
         self.create_property("type_id", spec.id)
         # Optional C++ integration hook edited by the Node Code dialog.  It is
@@ -180,24 +228,22 @@ def node_class(spec, registry):
             port = self.add_input(p.name, multi_input=p.type == "exec",
                                   color=PIN_COLORS[p.type], painter_func=port_painter(p.type))
             port.view.setToolTip(f"{p.name}: {p.type}" + (' — set a constant in the Inspector' if spec.constant_inputs else ''))
-            # Reject constraints are explicit for every incompatible endpoint.
-            for other in registry.nodes.values():
-                for out in other.outputs:
-                    if out.type != p.type or spec.constant_inputs:
-                        self.add_reject_port_type(port, {"port_name": out.name, "port_type": PortTypeEnum.OUT.value,
-                                                       "node_type": f"obsidian.{class_name(other)}"})
         for p in (() if spec.kind == 'switch' else spec.outputs):
             port = self.add_output(p.name, multi_output=p.type != "exec",
                                    color=PIN_COLORS[p.type], painter_func=port_painter(p.type))
             port.view.setToolTip(f"{p.name}: {p.type}")
-            for other in registry.nodes.values():
-                for inp in other.inputs:
-                    if inp.type != p.type or other.constant_inputs:
-                        self.add_reject_port_type(port, {'port_name':inp.name, 'port_type':PortTypeEnum.IN.value,
-                                                        'node_type':f'obsidian.{class_name(other)}'})
         if spec.kind == 'switch':
             from .switches import configure_node
             configure_node(self, self.get_property('switch_cases'), registry)
+        # NodeGraphQt checks both endpoints and stores rules by class, even
+        # across clear_session(). Register each pair once, on its newer type.
+        if created_types is None:
+            # Standalone help diagrams supply a small, complete registry.
+            _reject_incompatible_ports(self, spec, {
+                f'obsidian.{class_name(s)}': s for s in registry.nodes.values()})
+        elif self.type_ not in created_types:
+            created_types[self.type_] = spec
+            _reject_incompatible_ports(self, spec, created_types)
     methods = {"__identifier__": "obsidian", "NODE_NAME": spec.name, "__init__": init}
     if spec.kind == 'switch':
         def set_ports(self, data):
@@ -206,7 +252,25 @@ def node_class(spec, registry):
             validate_serialized_ports(resolved,data)
             configure_node(self,self.get_property('switch_cases'),registry)
         methods['set_ports']=set_ports
-    return type(class_name(spec), (BaseNode,), methods)
+    return type(class_name(spec), (GraphNode,), methods)
+
+
+class GraphNodeFactory(NodeFactory):
+    """Build Qt classes on first use, including paste and undo after signature changes."""
+
+    def __init__(self, registry):
+        super().__init__()
+        self.created_types = {}
+        self.configure(registry)
+
+    def configure(self, registry):
+        self.registry = registry
+        self.types = {'obsidian.' + class_name(spec): spec for spec in registry.nodes.values()}
+
+    def create_node_instance(self, node_type=None):
+        if node_type not in self.nodes and node_type in self.types:
+            self.register_node(node_class(self.types[node_type], self.registry, self.created_types))
+        return super().create_node_instance(node_type)
 
 
 class GraphAdapter(QObject):
@@ -230,7 +294,8 @@ class GraphAdapter(QObject):
         self.registry = scoped_registry(self.registry, self.functions, current_function, self.event_definitions)
         stack = undo_stack if undo_stack is not None else QUndoStack(self)
         viewer = GraphViewer(undo_stack=stack)
-        self.graph = NodeGraph(parent=self, viewer=viewer, undo_stack=stack)
+        self.graph = NodeGraph(parent=self, viewer=viewer, undo_stack=stack,
+                               node_factory=GraphNodeFactory(self.registry))
         self.organization = GraphLayout(self)
         viewer.port_dropped.connect(self.search_from_port, Qt.ConnectionType.QueuedConnection)
         self._search_usage = {}
@@ -246,8 +311,6 @@ class GraphAdapter(QObject):
         self.graph.set_acyclic(False)
         self.graph.set_background_color(11, 15, 21)
         self.graph.set_grid_color(29, 37, 49)
-        for spec in self.registry.nodes.values():
-            self.graph.register_node(node_class(spec, self.registry))
         self.graph.node_selected.connect(self.selected)
         self.graph.undo_stack().indexChanged.connect(self._changed)
         self.graph.property_changed.connect(lambda *_: self._changed())
@@ -372,25 +435,34 @@ class GraphAdapter(QObject):
 
     def document(self):
         nodes, links = [], []
-        for node in self.graph.all_nodes():
-            spec = self.registry[node.get_property("type_id")]
-            nid = node.get_property("stable_id")
+        objects = self.graph.model.nodes
+        for node in objects.values():
+            # These are all custom properties. NodeGraphQt's generic getter
+            # rebuilds the built-in property dictionary on every pin lookup.
+            fields = node.model.custom_properties
+            spec = self.registry[fields["type_id"]]
+            nid = fields["stable_id"]
             nodes.append({"id": nid, "type": spec.id, "values": {
-                p.name: node.get_property("value_" + p.name) for p in spec.data_inputs},
+                p.name: fields.get("value_" + p.name) for p in spec.data_inputs},
                 "position": node.pos(), "label": node.name()})
-            if node.get_property("embedded_code"):
-                nodes[-1]["code"] = node.get_property("embedded_code")
+            if fields.get("embedded_code"):
+                nodes[-1]["code"] = fields["embedded_code"]
             if spec.kind == 'switch':
-                nodes[-1]['cases'] = deepcopy(node.get_property('switch_cases'))
-            for port in node.output_ports():
-                for target in port.connected_ports():
-                    links.append({"from": [nid, port.name()],
-                                  "to": [target.node().get_property("stable_id"), target.name()]})
+                nodes[-1]['cases'] = deepcopy(fields['switch_cases'])
+            # Port models already store target IDs and pin names. Avoid
+            # reconstructing a node's input dictionary for every wire.
+            for output, port in node.model.outputs.items():
+                for target_id, inputs in port.connected_ports.items():
+                    # Undo can leave an empty list for a deleted target.
+                    for pin in inputs:
+                        target = objects[target_id].model.custom_properties['stable_id']
+                        links.append({"from": [nid, output], "to": [target, pin]})
         result = {"version": 1, "name": self.name, "nodes": sorted(nodes, key=lambda n: n["id"]),
                   "links": sorted(links, key=lambda l: (l["from"], l["to"]))}
-        layout = self.organization.document(nodes, links)
-        if layout:
-            result['layout'] = layout
+        if self.organization.data:
+            layout = self.organization.document(nodes, links)
+            if layout:
+                result['layout'] = layout
         if self.current_function is None and self.functions:
             result['functions'] = deepcopy(self.functions)
         if self.current_function is None and self.event_definitions:
@@ -408,10 +480,7 @@ class GraphAdapter(QObject):
         self.registry.nodes = configured.nodes
         self.registry.event_definitions = configured.event_definitions
         self.functions = deepcopy(definitions)
-        registered = set(self.graph.registered_nodes())
-        for spec in self.registry.nodes.values():
-            if f'obsidian.{class_name(spec)}' not in registered:
-                self.graph.register_node(node_class(spec, self.registry))
+        self.graph.node_factory.configure(self.registry)
 
     def available_specs(self, registry=None, definitions=None):
         registry = registry if registry is not None else self.registry
@@ -431,6 +500,25 @@ class GraphAdapter(QObject):
         for spec in self.available_specs():
             if self.node_workflow == 'all' or spec.workflow in ('shared', self.node_workflow):
                 yield spec
+
+    def library_entries(self):
+        for category, name, variants in catalog(self.registry, self.suggested_specs()):
+            if len(variants) == 1:
+                spec = variants[0]
+                pins = '\n'.join(f'{p.name}: {p.type}' for p in spec.inputs)
+                yield category, name, spec.id, f'{name}\nStable type ID: {spec.id}\n{pins}'
+            else:
+                names = '\n'.join(f'{s.name}  ·  {s.id}' for s in variants)
+                yield category, name + '…', [s.id for s in variants], names
+
+    def add_entry(self, entry, query=''):
+        if not isinstance(entry, list):
+            return self.add(entry)
+        dialog = mode_dialog([self.registry[i] for i in entry], self.graph.viewer().window(), query=query)
+        accepted = dialog.exec() == SearchDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        if accepted:
+            return self.add(dialog.result_value)
 
     def configure_components(self, definitions):
         from editor.core.components import with_components
@@ -513,6 +601,9 @@ class GraphAdapter(QObject):
         self.graph.begin_undo("Duplicate selection")
         try:
             copies = self.graph.duplicate_nodes(self.graph.selected_nodes())
+            # Deserializing replaces the model's rule table. Keep drag checks
+            # on the same table as programmatic connections for new types.
+            self.graph.viewer().reject_connection_types = self.graph.model.reject_connection_types
             for n in copies or []:
                 n.set_property("stable_id", uuid.uuid4().hex)
         finally:

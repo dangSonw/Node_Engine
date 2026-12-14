@@ -6,7 +6,7 @@ namespace rt {
 class Display;
 struct Weather;
 class SceneEffects {
-    struct Particle {glm::vec3 p,v; double born;};
+    struct Particle {glm::vec3 p,v; double born; bool bounced=false;};
     struct TrailPoint {glm::vec3 p; double born;};
     struct Emitter {
         std::vector<Particle> particles;
@@ -16,6 +16,7 @@ class SceneEffects {
         glm::vec3 last_position{0};
     };
     std::map<std::string,Emitter> emitters;
+    std::map<std::string,glm::ivec2> sprite_grids;
     SDL_GPUDevice* gpu;
     SDL_GPUSampler* nearest=nullptr;
     SDL_GPUGraphicsPipeline* sprites=nullptr;

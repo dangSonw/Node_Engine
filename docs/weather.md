@@ -104,3 +104,10 @@ Falling petals. Adjust tint, radius, rate, lifetime, speed, gravity,
 opacity and seed. Each emitter has a pool of 512 particles and can
 request up to 256 particles per second. A scene can have 32 effects,
 including trails, fog volumes and decals.
+
+Open **Motion and lifetime…** on an emitter to configure an initial burst,
+world acceleration, a horizontal floor and a single bounce. Set the regular
+emission rate to zero for a single spray. Enter comma-separated radius or
+opacity multipliers at evenly spaced ages. For example, `0, 1, 0` peaks at
+half the lifetime. Clear a curve to restore its default. The same controls
+are available through [NodeSCP](nodescp-scene.md#particle-bursts-and-lifetime-curves).

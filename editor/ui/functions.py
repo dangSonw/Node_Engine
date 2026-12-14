@@ -6,7 +6,7 @@ from PySide6.QtGui import QKeySequence, QShortcut, QUndoCommand, QUndoStack
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLineEdit,
     QCheckBox, QLabel, QPushButton, QDialogButtonBox, QTableWidget, QTableWidgetItem,
     QComboBox, QSplitter, QWidget, QListWidget, QListWidgetItem, QStackedWidget,
-    QScrollArea, QHeaderView)
+    QScrollArea, QHeaderView, QMessageBox)
 from editor.core.data_types import TYPES, default_value, literal_valid
 from editor.core.functions import new_function,signatures
 from editor.core.events import new_event,signatures as event_signatures
@@ -323,6 +323,9 @@ class FunctionEditorDialog(QDialog):
         self.buttons.rejected.connect(self.reject)
         validate = self.buttons.addButton('Validate', QDialogButtonBox.ButtonRole.ActionRole)
         validate.clicked.connect(self.validate_functions)
+        compact = self.buttons.addButton('Compact and Save…', QDialogButtonBox.ButtonRole.ActionRole)
+        compact.setToolTip('Review combinations of wave, formatted number and widget nodes across scene functions.')
+        compact.clicked.connect(self.compact_and_save)
         self.extract_button=self.buttons.addButton('Extract Function…',QDialogButtonBox.ButtonRole.ActionRole)
         self.extract_button.clicked.connect(self.extract_selection)
         help_button=self.buttons.addButton('Node Help (F1)',QDialogButtonBox.ButtonRole.ActionRole)
@@ -332,7 +335,7 @@ class FunctionEditorDialog(QDialog):
             button.setDefault(False)
         layout.addWidget(self.buttons)
         self.chooser.currentIndexChanged.connect(lambda i:self.navigate(self.chooser.itemData(i)))
-        self.library.itemActivated.connect(lambda item:self.adapter.add(item.data(Qt.ItemDataRole.UserRole)))
+        self.library.itemActivated.connect(lambda item:self.adapter.add_entry(item.data(Qt.ItemDataRole.UserRole), self.search.text()))
         self.search.textChanged.connect(self.filter_library)
         self.node_workflow.currentIndexChanged.connect(lambda:self.navigate(self.current_id))
         for key, callback in [('Ctrl+Z',lambda:self.adapter.graph.undo_stack().undo()),
@@ -382,9 +385,10 @@ class FunctionEditorDialog(QDialog):
         self.chooser.setCurrentIndex(self.chooser.findData(function_id))
         self.chooser.blockSignals(False)
         self.library.clear()
-        for spec in self.adapter.suggested_specs():
-            item = QListWidgetItem(spec.name)
-            item.setData(Qt.ItemDataRole.UserRole,spec.id)
+        for _, name, choice, details in self.adapter.library_entries():
+            item = QListWidgetItem(name)
+            item.setData(Qt.ItemDataRole.UserRole,choice)
+            item.setToolTip(details)
             self.library.addItem(item)
         self.filter_library(self.search.text())
         self.inspect(None)
@@ -418,7 +422,8 @@ class FunctionEditorDialog(QDialog):
         words = text.casefold().split()
         for i in range(self.library.count()):
             item = self.library.item(i)
-            item.setHidden(not all(w in item.text().casefold() for w in words))
+            text = (item.text() + ' ' + item.toolTip()).casefold() if words else ''
+            item.setHidden(not all(w in text for w in words))
 
     def refresh_selection(self):
         if self.inspected is not None and self.inspected not in self.adapter.graph.all_nodes():
@@ -490,8 +495,9 @@ class FunctionEditorDialog(QDialog):
                 f['graph'] = self.adapters[f['id']].document()
         return definitions
 
-    def validate_functions(self):
-        definitions = self.snapshot()
+    def validate_functions(self, *, definitions=None):
+        if definitions is None:
+            definitions = self.snapshot()
         try:
             compile_graph({'version':1,'nodes':[],'links':[],'functions':definitions,
                            'event_definitions':self.event_definitions},self.scene)
@@ -506,6 +512,34 @@ class FunctionEditorDialog(QDialog):
             return False
         self.message.setText('Functions valid')
         return True
+
+    def compact_and_save(self):
+        from editor.core.compact_nodes import compact_functions
+        before = self.snapshot()
+        if not self.validate_functions(definitions=before):
+            return
+        after = compact_functions(before)
+        changed = []
+        for old, new in zip(before, after):
+            start, end = len(old['graph']['nodes']), len(new['graph']['nodes'])
+            if start != end:
+                changed.append(f"{old['name']}   {start} → {end}")
+        if not changed:
+            self.message.setText('No eligible node chains in this scene’s functions.')
+            return
+        if not self.validate_functions(definitions=after):
+            return
+        prompt = QMessageBox(self)
+        prompt.setWindowTitle('Compact and Save')
+        prompt.setTextFormat(Qt.TextFormat.PlainText)
+        prompt.setText(f'Combine repeated nodes in {len(changed)} scene functions and apply all edits?')
+        prompt.setInformativeText('\n'.join(changed[:8]) + ('\n…' if len(changed) > 8 else ''))
+        prompt.setDetailedText('\n'.join(changed))
+        prompt.setStandardButtons(QMessageBox.Save | QMessageBox.Cancel)
+        prompt.setDefaultButton(QMessageBox.Cancel)
+        if prompt.exec() == QMessageBox.Save:
+            self.result_definitions = after
+            super().accept()
 
     def accept(self):
         if self.validate_functions():

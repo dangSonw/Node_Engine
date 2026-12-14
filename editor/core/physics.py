@@ -1,5 +1,5 @@
 """Authored rigid-body settings; live motion belongs to the native physics world."""
-from .scene import finite_number
+from .scene import entity_text, finite_number
 import math
 
 
@@ -21,6 +21,90 @@ def default_body():
 
 def default_character():
     return dict(max_slope=45., step_height=.3, floor_snap=.4, max_strength=100.)
+
+
+def joint_settings(kind, id, first, second, axis=None, limits=None, anchor=None, collide=False, friction=0):
+    if axis is None:
+        axis = [0, 1, 0] if kind == 'hinge' else [1, 0, 0]
+    if limits is None:
+        limits = [-180, 180] if kind == 'hinge' else [-1, 1]
+    return dict(kind=kind, id=id, first=first, second=second, axis=axis,
+                limits=limits, anchor=anchor, collide=collide, friction=friction)
+
+
+def scene_joints(scene):
+    return scene.get('features', {}).get('3d', {}).get('joints', [])
+
+
+def _validate_joints(joints, entities):
+    if not isinstance(joints, list) or len(joints) > 4096:
+        raise ValueError('Supply a list of at most 4096 joints')
+    ids, pairs = set(), set()
+    for joint in joints:
+        if not isinstance(joint, dict) or joint.keys() != {
+                'kind', 'id', 'first', 'second', 'axis', 'limits', 'anchor', 'collide', 'friction'}:
+            raise ValueError('Invalid joint fields')
+        name, kind = joint['id'], joint['kind']
+        if not entity_text(name, 128) or name in ids or kind not in ('hinge', 'slider'):
+            raise ValueError('Use a unique ID and a hinge or slider joint')
+        ids.add(name)
+        first, second = joint['first'], joint['second']
+        if not all(isinstance(key, str) and entities.get(key, {}).get('rigid_body') for key in (first, second)):
+            raise ValueError(f'{name}: joint endpoints must be existing rigid bodies')
+        pair = frozenset((first, second))
+        if len(pair) != 2 or pair in pairs:
+            raise ValueError(f'{name}: select a distinct pair with no other joint')
+        pairs.add(pair)
+        bodies = [entities[key]['rigid_body'] for key in pair]
+        if (not any(body['motion'] == 'dynamic' for body in bodies)
+                or any(body['sensor'] or 'character' in body for body in bodies)):
+            raise ValueError(f'{name}: use two solid bodies, at least one dynamic, without character controllers')
+        for field in ('anchor', 'axis'):
+            values = joint[field]
+            if field == 'anchor' and values is None:
+                continue
+            if (not isinstance(values, list) or len(values) != 3
+                    or any(not finite_number(v) or abs(v) > 1e9 for v in values)):
+                raise ValueError(f'{name}: {field} expects a finite world-space vec3')
+        if math.hypot(*joint['axis']) < 1e-6:
+            raise ValueError(f'{name}: joint axis must be nonzero')
+        limits = joint['limits']
+        bound = 180 if kind == 'hinge' else 1e6
+        if (not isinstance(limits, list) or len(limits) != 2 or not all(map(finite_number, limits))
+                or not -bound <= limits[0] <= 0 <= limits[1] <= bound or limits[1] - limits[0] < 1e-6):
+            raise ValueError(f'{name}: provide distinct limits spanning zero within ±{bound:g}')
+        if (type(joint['collide']) is not bool or not finite_number(joint['friction'])
+                or not 0 <= joint['friction'] <= 1e9):
+            raise ValueError(f'{name}: collide needs a boolean and friction must be in [0, 1e9]')
+
+
+def _write_joints(scene, joints):
+    if joints:
+        scene.setdefault('features', {}).setdefault('3d', {})['joints'] = joints
+    else:
+        scene.get('features', {}).get('3d', {}).pop('joints', None)
+
+
+def edit_joint(scene, name, settings):
+    joints = list(scene_joints(scene))
+    index = next((i for i, item in enumerate(joints) if item['id'] == name), None)
+    if settings is None:
+        if index is None:
+            raise ValueError(f'Unknown joint {name}')
+        joints.pop(index)
+    elif index is None:
+        joints.append(settings)
+    else:
+        joints[index] = settings
+    _validate_joints(joints, {e['id']: e for e in scene['entities']})
+    _write_joints(scene, joints)
+
+
+def remove_body_joints(scene, removed):
+    joints = scene_joints(scene)
+    if joints:
+        _write_joints(scene, [joint for joint in joints
+                              if joint['first'] not in removed and joint['second'] not in removed])
 
 
 def validate_body(value):
@@ -103,6 +187,7 @@ def validate_body(value):
 
 def validate_body_transforms(scene):
     entities = {e['id']: e for e in scene['entities']}
+    _validate_joints(scene_joints(scene), entities)
     bodies = [e for e in entities.values() if e.get('rigid_body') is not None]
     if len(bodies) > 4096:
         raise ValueError('At most 4096 rigid bodies are allowed')

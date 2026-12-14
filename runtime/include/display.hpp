@@ -231,6 +231,7 @@ public:
     uint64_t draws=0,triangles=0,culled=0,lod_swaps=0,shadow_triangles=0,mirror_triangles=0;
     uint64_t cached_mesh_bytes=0,stream_reuses=0;
     uint64_t stream_load_ns=0,stream_upload_ns=0,stream_loads=0;
+    uint64_t acquire_ns=0,submit_ns=0;
     uint64_t staged_bytes=0,staged_hits=0;
     double render_scale=1, thumbnail_aspect=16./9;
     glm::mat4 inverse_view_projection{1};
@@ -276,7 +277,7 @@ public:
     std::pair<Vec3,Vec3> screen_ray(double x,double y) const;
     std::optional<Hit> intersect(Ctx&, Vec3 origin, Vec3 direction, const std::string& exclude={}) const;
     Json placement(Ctx&, EntityRef, bool align, std::optional<glm::dvec2> screen) const;
-    void render(Ctx&,EntityRef camera={},const std::filesystem::path& thumbnail={});
+    void render(Ctx&,EntityRef camera={},const std::filesystem::path& thumbnail={},bool show_hud=true);
     void prepare_ui(Ctx&,const std::filesystem::path& root);
     void update_ui(Ctx&);
     void validate_checkpoint_resources(const Ctx&) const;

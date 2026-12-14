@@ -187,6 +187,7 @@ def runtime_source_excerpt(spec, context_lines: int = 4, max_lines: int = 240) -
         return "// This node is lowered by the graph compiler; it has no single runtime function."
     pattern = re.compile(rf"\b{re.escape(function)}\s*\(")
     candidates = [ROOT / "runtime" / "include" / "runtime.hpp"]
+    candidates.append(ROOT / "runtime" / "include" / "smart_nodes.hpp")
     candidates += sorted((ROOT / "runtime" / "src").glob("*.cpp"))
     candidates += [ROOT / "runtime" / "generated" / "adapters.generated.cpp"]
     for path in candidates:

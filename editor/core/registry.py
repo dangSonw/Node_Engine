@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from copy import deepcopy
@@ -55,9 +55,25 @@ def _registry_document(source):
 
 class Registry:
     def __init__(self, path=None):
-        data = _registry_document(Path(path or ROOT / "nodes/registry.yaml").read_text("utf-8"))
+        source = Path(path or ROOT / "nodes/registry.yaml").read_text("utf-8")
+        base = _compiler_registry(source)
+        self.categories = base.categories.copy()
+        self.families = base.families.copy()
+        self.nodes = base.nodes.copy()
+        # Frozen descriptors can be shared except for editable list/dict defaults.
+        for node_id in base.mutable_defaults:
+            node = self.nodes[node_id]
+            self.nodes[node_id] = replace(node, inputs=_copy_defaults(node.inputs),
+                                         outputs=_copy_defaults(node.outputs))
+        self.event_definitions = []
+        self.component_definitions = []
+
+    def _load(self, source):
+        data = _registry_document(source)
         self.categories = deepcopy(data["categories"])
         self.nodes = {}
+        self.families = {}
+        self.mutable_defaults = []
         self.event_definitions = []
         self.component_definitions = []
         definitions = list(data["nodes"])
@@ -75,6 +91,7 @@ class Registry:
                 for template in family['nodes']:
                     definition = expand(template)
                     definition['id'] = template['id'] + variant['offset']
+                    self.families[definition['id']] = template['name'].replace('{label}', '').replace('  ', ' ').strip()
                     definitions.append(definition)
         for n in definitions:
             n = dict(n)
@@ -86,9 +103,28 @@ class Registry:
             if spec.id in self.nodes:
                 raise ValueError(f"Duplicate stable node type ID {spec.id}")
             self.nodes[spec.id] = spec
+            if any(isinstance(p.default, (list, dict)) for p in spec.inputs + spec.outputs):
+                self.mutable_defaults.append(spec.id)
 
     def __getitem__(self, key):
         return self.nodes[int(key)]
 
     def by_name(self, name):
         return next(n for n in self.nodes.values() if n.name == name)
+
+
+def _copy_defaults(ports):
+    return tuple(replace(port, default=deepcopy(port.default))
+                 if isinstance(port.default, (list, dict)) else port for port in ports)
+
+
+@lru_cache(maxsize=1)
+def _compiler_registry(source):
+    """Compiler-only read-only registry. Editor registries stay independent."""
+    registry = Registry.__new__(Registry)
+    registry._load(source)
+    return registry
+
+
+def compiler_registry():
+    return _compiler_registry((ROOT / 'nodes/registry.yaml').read_text('utf-8'))

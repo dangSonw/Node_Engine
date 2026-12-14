@@ -2,12 +2,14 @@
 #include "runtime.hpp"
 #include "weather.hpp"
 #include "prefab_edits.hpp"
+#include "preview_patch.hpp"
 #include <flecs.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtx/euler_angles.hpp>
 #include <regex>
 #include <deque>
 #include <exception>
+#include <string_view>
 
 namespace rt {
 namespace {
@@ -1515,6 +1517,7 @@ std::vector<RenderEntity> RenderEntities(const Ctx& c) {
                 (frame%columns+(sprite.flip_x ? 1 : 0))*u,
                 (frame/columns+(sprite.flip_y ? 1 : 0))*v};
             result.push_back({identity.id,"@sprite:"+sprite.asset,sorting_layer,sorting_order,glm::mat4(matrix),material,uv,true});
+            result.back().sprite_effects=sprite.effects;
         }
     });
     for(const auto& tilemap:w.tilemaps) {
@@ -1658,6 +1661,136 @@ void SetSpriteFlip(Ctx& c,EntityRef id,bool x,bool y) {
 }
 bool GetSpriteFlipX(Ctx& c,EntityRef id) { return SpriteValue(c,id).flip_x; }
 bool GetSpriteFlipY(Ctx& c,EntityRef id) { return SpriteValue(c,id).flip_y; }
+void SetSpriteLighting(Ctx& c,EntityRef id,double cool,double glow,double gain,bool ink) {
+    auto binding=SpriteValue(c,id);
+    auto& fx=binding.effects;
+    fx.cool=cool;
+    fx.glow=glow;
+    fx.point_gain=gain;
+    fx.ink=ink;
+    fx.validate();
+    Handle(c,id.id).set<SpriteBinding>(binding);
+}
+void SetSpriteWave(Ctx& c,EntityRef id,Vec2 displacement,Vec2 frequency,double phase,double edge) {
+    auto binding=SpriteValue(c,id);
+    auto& fx=binding.effects;
+    fx.displacement=displacement;
+    fx.frequency=frequency;
+    fx.phase=phase;
+    fx.edge=edge;
+    fx.validate();
+    Handle(c,id.id).set<SpriteBinding>(binding);
+}
+
+namespace {
+bool same_except(const Json& a,const Json& b,std::initializer_list<std::string_view> ignored) {
+    if(!a.is_object() || !b.is_object()) return false;
+    const auto skip=[&](const std::string& key) {
+        return std::find(ignored.begin(),ignored.end(),key)!=ignored.end();
+    };
+    for(const auto& [key,value]:a.items())
+        if(!skip(key) && (!b.contains(key) || b.at(key)!=value)) return false;
+    for(const auto& [key,value]:b.items())
+        if(!skip(key) && !a.contains(key)) return false;
+    return true;
+}
+}
+
+bool PatchPreviewVisuals(Ctx& c,const Json& previous,const Json& next) {
+    if(!same_except(previous,next,{"entities","material_assets","features"})) return false;
+    auto& world=World(c);
+    const auto& before=previous.at("entities");
+    const auto& after=next.at("entities");
+    if(!after.is_array() || before.size()!=after.size()) return false;
+
+    // Stage every changed value before touching the running Flecs world.
+    std::optional<Json> features;
+    if(previous.value("features",Json::object())!=next.value("features",Json::object())) {
+        const auto old_features=previous.value("features",Json::object());
+        features=next.value("features",Json::object());
+        if(!same_except(old_features,*features,{"3d"})) return false;
+        const auto old_3d=old_features.value("3d",Json::object());
+        const auto new_3d=features->value("3d",Json::object());
+        if(!same_except(old_3d,new_3d,{"lights","light_budget","shadows","shader_graph","surface_program"}))
+            return false;
+        // Play Settings keeps a separate copy of rendering preferences.
+        if(old_3d.value("presentation",Json::object()).value("play_settings",false)) return false;
+        ValidateFeatureMetadata(*features);
+    }
+    std::optional<MaterialLibrary> library;
+    if(previous.value("material_assets",Json::array())!=next.value("material_assets",Json::array())) {
+        library=ReadMaterialAssets(next.value("material_assets",Json::array()));
+        for(const auto& prefab:next.value("prefab_assets",Json::array()))
+            MergeMaterialAssets(*library,prefab.value("material_assets",Json::array()));
+        if(library->size()!=world.materials.size()) return false;
+        for(const auto& [id,asset]:*library) if(!world.materials.contains(id)) return false;
+    }
+    std::vector<std::pair<flecs::entity,MaterialBinding>> materials;
+    std::vector<std::pair<flecs::entity,SpriteEffects>> sprites;
+    for(size_t i=0;i<after.size();++i) {
+        const auto& a=before.at(i);
+        const auto& b=after.at(i);
+        if(a==b) continue;
+        if(!same_except(a,b,{"sprite","material","position","rotation","scale"})) return false;
+        const auto id=b.at("id").get<std::string>();
+        if(!world.index.contains(id)) return false;
+        auto entity=Handle(c,id);
+        if(entity.has<PrefabLink>()) return false;
+        // Transform commands update the live entity before the next IR arrives.
+        const auto& pose=entity.get<Entity>();
+        if((a.at("position")!=b.at("position") && b.at("position")!=vec_json(pose.position)) ||
+           (a.at("rotation")!=b.at("rotation") && b.at("rotation")!=vec_json(pose.rotation)) ||
+           (a.at("scale")!=b.at("scale") && b.at("scale")!=vec_json(pose.scale))) return false;
+        if(a.value("material",Json())!=b.value("material",Json())) {
+            const auto old=ReadMaterialBinding(a.value("material",Json()),world.materials);
+            auto updated=ReadMaterialBinding(b.value("material",Json()),world.materials);
+            const auto& current=entity.get<MaterialBinding>();
+            if(!entity.owns<MaterialBinding>() || current.asset!=old.asset) return false;
+            // Keep graph-written overrides for properties the editor did not change.
+            if(old.asset==updated.asset) {
+                for(const auto& [key,value]:old.overrides.items())
+                    if(!current.overrides.contains(key) && updated.overrides.value(key,Json())==value)
+                        updated.overrides.erase(key);
+                for(const auto& [key,value]:current.overrides.items())
+                    if(old.overrides.value(key,Json())==updated.overrides.value(key,Json()))
+                        updated.overrides[key]=value;
+            }
+            materials.emplace_back(entity,std::move(updated));
+        }
+        if(a.value("sprite",Json())!=b.value("sprite",Json())) {
+            if(!same_except(a.value("sprite",Json()),b.value("sprite",Json()),{"effects"})) return false;
+            const auto old=ReadSpriteBinding(a.at("sprite"),world.sprites);
+            const auto updated=ReadSpriteBinding(b.at("sprite"),world.sprites);
+            const auto& current=entity.get<SpriteBinding>();
+            if(!entity.owns<SpriteBinding>() || current.asset!=old.asset) return false;
+            auto effects=current.effects;
+            auto apply=[&](auto field) {
+                if(old.effects.*field!=updated.effects.*field) effects.*field=updated.effects.*field;
+            };
+            apply(&SpriteEffects::cool);
+            apply(&SpriteEffects::glow);
+            apply(&SpriteEffects::ink);
+            apply(&SpriteEffects::point_gain);
+            apply(&SpriteEffects::displacement);
+            apply(&SpriteEffects::frequency);
+            apply(&SpriteEffects::phase);
+            apply(&SpriteEffects::edge);
+            sprites.emplace_back(entity,effects);
+        }
+    }
+    if(features) world.features.swap(*features);
+    if(library) world.materials.swap(*library);
+    for(auto& [entity,binding]:materials) {
+        entity.get_mut<MaterialBinding>()=std::move(binding);
+        entity.modified<MaterialBinding>();
+    }
+    for(auto& [entity,effects]:sprites) {
+        entity.get_mut<SpriteBinding>().effects=effects;
+        entity.modified<SpriteBinding>();
+    }
+    return true;
+}
+
 static const Json& SpriteStateAsset(const SceneWorld& w,const std::string& id) {
     for(const auto& asset:w.sprite_state_assets) if(asset.at("id")==id) return asset;
     throw std::runtime_error("Unknown sprite state machine: "+id);

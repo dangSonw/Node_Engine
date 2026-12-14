@@ -7,8 +7,9 @@ can coexist with a static mesh on the same entity.
 
 ## Authoring
 
-1. Open **Scene > Sprites…**, choose **Import Image…**, and select PNG/JPEG.
-   The editor copies the image into the project's `assets/sprites` directory.
+1. Open **Scene > Sprites…**, choose **Import Image…**, and select PNG, JPEG or
+   static WebP. The editor stores sprites under `assets/sprites` and converts
+   WebP to editable PNG for desktop and Android compatibility.
 2. Choose **Edit…** to set the grid's columns/rows, world width/height, pivot
    and nearest/linear filter. The grid must divide the image exactly.
 3. Select an entity, assign **Sprite** in the Inspector, then choose its frame
@@ -119,6 +120,25 @@ The `scene_loaded` event reports image slots across loaded meshes
 (`texture_bindings`), distinct GPU textures (`unique_textures`) and the total
 bytes of base-level pixels uploaded once per texture (`texture_upload_bytes`).
 Generated mipmaps and driver allocations consume additional GPU memory.
+
+## Android sprite export
+
+**Build Android Game APK** supports universal, ARM64 and x86-64 builds.
+By default Android game builds compress native libraries in the APK. Android
+extracts them once during installation, which trades extra installed storage
+for a smaller download. For direct loading from the APK, clear **Compress
+native libraries in the APK** or pass `--direct-native-libs`. Both options
+use the same compiled libraries and game artwork. The build log reports the
+compressed sizes of libraries, game data and the complete APK.
+
+To reduce the asset archive, enable WebP compression or run
+`python -m editor.android_build project.nen --abi arm64-v8a --webp-quality 92`.
+Level 100 selects lossless WebP. Lower levels can change colors and alpha.
+Only the staged Android copy of eligible PNG sprites changes. The exporter
+keeps small files, shared textures, nearest-filtered sprites, atlases and
+any PNG whose WebP would be larger. Encoded images are cached between builds.
+Android decodes each image into RGBA pixels when loading the scene.
+GPU memory still depends on texture dimensions and mipmaps.
 
 ## Example and evidence
 

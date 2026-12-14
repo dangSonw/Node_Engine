@@ -7,7 +7,8 @@ from pathlib import Path
 import subprocess
 from time import perf_counter
 
-from editor.core.codegen import export, generate_adapters
+from editor.core.codegen import generate_adapters
+from editor.core.native_units import export_desktop
 from editor.core.document import save_json, write_text_if_changed
 from editor.core.projects import compile_project, project_snapshot
 from editor.core.registry import ROOT
@@ -31,16 +32,21 @@ def generate(project, generated):
     key = [inputs, digest_files(sources)]
     adapters = ROOT / 'runtime/generated/adapters.generated.cpp'
     outputs = [generated / name for name in ('game.generated.cpp', 'node-code.generated.cpp', 'game.ir.json')]
-    outputs.append(adapters)
+    units = generated / 'native'
+    outputs.extend([adapters, units / 'sources.txt'])
+
+    def output_digest():
+        return digest_files([*outputs, *sorted(units.glob('*.cpp'))])
+
     marker = generated / '.engine-graph.json'
     if marker.is_file() and all(path.is_file() for path in outputs):
-        if marker.read_bytes() == json.dumps([key, digest_files(outputs)]).encode():
+        if marker.read_bytes() == json.dumps([key, output_digest()]).encode():
             print('Graph reused (scene, graph, registry, compiler and generated content match)')
             return
     print('Generating graph (new or changed inputs or outputs)')
-    export(compile_project(snapshot), generated)
+    export_desktop(compile_project(snapshot), generated)
     write_text_if_changed(adapters, generate_adapters())
-    write_text_if_changed(marker, json.dumps([key, digest_files(outputs)]))
+    write_text_if_changed(marker, json.dumps([key, output_digest()]))
 
 
 def build(project, directory):
@@ -53,6 +59,7 @@ def build(project, directory):
     cc = compiler.with_name('clang' + compiler.suffix)
     env = dict(os.environ, PATH=str(compiler.parent) + os.pathsep + os.environ.get('PATH', ''))
     flags = ['-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={ninja}', f'-DNODE_ENGINE_GENERATED={generated / "game.generated.cpp"}',
+             f'-DNODE_ENGINE_GRAPH_UNITS={generated / "native/sources.txt"}',
              '-DNODE_ENGINE_SDL=ON', '-DCMAKE_BUILD_TYPE=Release']
     tools = [[str(path), path.stat().st_mtime_ns, path.stat().st_size] for path in (compiler, cc, cmake, ninja)]
     cache = directory / 'CMakeCache.txt'
@@ -90,7 +97,9 @@ def build(project, directory):
         subprocess.run([cmake, '-S', ROOT, '-B', directory, *flags_for_run], env=env, check=True)
         save_json(marker, dict(tools=tools, flags=flags, cache=digest_files([cache])))
     configure_end = perf_counter()
-    subprocess.run([cmake, '--build', directory, '--parallel', '2'], env=env, check=True)
+    # The configured generator is Ninja. It tracks CMake inputs and performs
+    # automatic regeneration even when invoked without the CMake launcher.
+    subprocess.run([ninja, '-C', directory, '-j', '2'], env=env, check=True)
     native_end = perf_counter()
     record(directory, expected)
     end = perf_counter()

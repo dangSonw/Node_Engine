@@ -28,6 +28,25 @@ class MaterialParametersDialog(QDialog):
         self.mode.setCurrentText(parameters['alpha_mode']); self.mode.setAccessibleName('Material alpha mode')
         form.addRow('Alpha mode', self.mode)
         self.unlit = QCheckBox('Unlit'); self.unlit.setChecked(parameters['unlit']); form.addRow(self.unlit)
+        if self.name:
+            pbr = parameters.get('pbr', materials.default_pbr())
+            self.enable_pbr = QCheckBox('Use material PBR settings')
+            self.enable_pbr.setChecked('pbr' in parameters)
+            form.addRow(self.enable_pbr)
+            self.metallic = QLineEdit(str(pbr['metallic']))
+            self.roughness = QLineEdit(str(pbr['roughness']))
+            self.emission = [QLineEdit(str(value)) for value in pbr['emission']]
+            form.addRow('Metallic (0–1)', self.metallic)
+            form.addRow('Roughness (0–1)', self.roughness)
+            channels = QHBoxLayout()
+            for name, field in zip('RGB', self.emission):
+                field.setAccessibleName('Emission ' + name)
+                channels.addWidget(QLabel(name))
+                channels.addWidget(field)
+            form.addRow('Emission (linear RGB)', channels)
+            for field in (self.metallic, self.roughness, *self.emission):
+                field.setEnabled(self.enable_pbr.isChecked())
+                self.enable_pbr.toggled.connect(field.setEnabled)
         hint = QLabel('Opacity affects blend/mask modes. Imported textures and UVs stay in use.')
         hint.setWordWrap(True); form.addRow(hint)
         self.error = QLabel(); self.error.setWordWrap(True); form.addRow(self.error)
@@ -40,6 +59,10 @@ class MaterialParametersDialog(QDialog):
                 **{k: float(f.text()) for k, f in self.fields.items()},
                 alpha_mode=self.mode.currentText(), unlit=self.unlit.isChecked())
             materials.validate_parameters(value)
+            if self.name and self.enable_pbr.isChecked():
+                value['pbr'] = dict(metallic=float(self.metallic.text()), roughness=float(self.roughness.text()),
+                                    emission=[float(f.text()) for f in self.emission])
+                materials.validate_pbr(value['pbr'])
             if self.name and not materials.entity_text(self.name.text().strip(), 512):
                 raise ValueError('Material name must be nonempty and at most 512 UTF-8 bytes')
         except ValueError as error:
@@ -81,9 +104,11 @@ class MaterialLibraryDialog(QDialog):
             self.edit_asset(next(a for a in materials.scene_assets(self.result_scene) if a['id'] == mid))
 
     def edit_asset(self, asset):
-        dialog = MaterialParametersDialog({k: asset[k] for k in materials.default_parameters()}, self, name=asset['name'])
+        dialog = MaterialParametersDialog(asset, self, name=asset['name'])
         if dialog.exec() != QDialog.DialogCode.Accepted: return
         asset = dict(asset, name=dialog.name.text().strip(), **dialog.result_parameters)
+        if 'pbr' not in dialog.result_parameters:
+            asset.pop('pbr', None)
         try:
             self.result_scene = materials.put_asset(self.result_scene, asset)
         except ValueError as error:

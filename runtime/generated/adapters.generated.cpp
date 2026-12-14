@@ -49,6 +49,9 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 3059:
         if(args.size()!=2) throw std::runtime_error("Invalid argument count");
         return rt::ReferenceEqual(std::get<rt::EntityRef>(args.at(0)), std::get<rt::EntityRef>(args.at(1)));
+    case 3060:
+        if(args.size()!=5) throw std::runtime_error("Invalid argument count");
+        return rt::FormatNumberLabel(std::get<double>(args.at(0)), std::get<double>(args.at(1)), std::get<std::int64_t>(args.at(2)), std::get<std::string>(args.at(3)), std::get<std::string>(args.at(4)));
     case 3090:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::Integer(std::get<std::int64_t>(args.at(0)));
@@ -1453,6 +1456,21 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 4131:
         if(args.size()!=3) throw std::runtime_error("Invalid argument count");
         return rt::DistanceToPlane(std::get<rt::Vec3>(args.at(0)), std::get<rt::Vec3>(args.at(1)), std::get<rt::Vec3>(args.at(2)));
+    case 4140:
+        if(args.size()!=6) throw std::runtime_error("Invalid argument count");
+        return rt::SampleWave(std::get<double>(args.at(0)), std::get<double>(args.at(1)), std::get<double>(args.at(2)), std::get<double>(args.at(3)), std::get<double>(args.at(4)), std::get<std::string>(args.at(5)));
+    case 4141:
+        if(args.size()!=6) throw std::runtime_error("Invalid argument count");
+        return rt::OscillateVector3(std::get<rt::Vec3>(args.at(0)), std::get<double>(args.at(1)), std::get<rt::Vec3>(args.at(2)), std::get<rt::Vec3>(args.at(3)), std::get<rt::Vec3>(args.at(4)), std::get<std::string>(args.at(5)));
+    case 4142:
+        if(args.size()!=5) throw std::runtime_error("Invalid argument count");
+        return rt::DampedFloat(std::get<double>(args.at(0)), std::get<double>(args.at(1)), std::get<double>(args.at(2)), std::get<double>(args.at(3)), std::get<bool>(args.at(4)));
+    case 4143:
+        if(args.size()!=7) throw std::runtime_error("Invalid argument count");
+        return rt::EaseRange(std::get<double>(args.at(0)), std::get<double>(args.at(1)), std::get<double>(args.at(2)), std::get<double>(args.at(3)), std::get<double>(args.at(4)), std::get<std::string>(args.at(5)), std::get<rt::Vec4>(args.at(6)));
+    case 4144:
+        if(args.size()!=6) throw std::runtime_error("Invalid argument count");
+        return rt::TweenPhase(std::get<double>(args.at(0)), std::get<double>(args.at(1)), std::get<double>(args.at(2)), std::get<std::string>(args.at(3)), std::get<std::string>(args.at(4)), std::get<rt::Vec4>(args.at(5)));
     case 5001:
         if(args.size()!=0) throw std::runtime_error("Invalid argument count");
         return rt::DeltaTime(ctx);
@@ -1462,6 +1480,12 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 5003:
         if(args.size()!=0) throw std::runtime_error("Invalid argument count");
         return rt::FrameCount(ctx);
+    case 5004:
+        if(args.size()!=1) throw std::runtime_error("Invalid argument count");
+        rt::SetFrameRateLimit(ctx, std::get<std::int64_t>(args.at(0))); return 0.0;
+    case 5005:
+        if(args.size()!=0) throw std::runtime_error("Invalid argument count");
+        return rt::ViewportSize(ctx);
     case 5010:
         if(args.size()!=5) throw std::runtime_error("Invalid argument count");
         rt::StartTimer(ctx, std::get<std::string>(args.at(0)), std::get<double>(args.at(1)), std::get<bool>(args.at(2)), std::get<rt::EntityRef>(args.at(3)), std::get<bool>(args.at(4))); return 0.0;
@@ -2026,6 +2050,12 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 14112:
         if(args.size()!=1) throw std::runtime_error("Invalid argument count");
         return rt::GetSpriteState(ctx, std::get<rt::EntityRef>(args.at(0)));
+    case 14113:
+        if(args.size()!=5) throw std::runtime_error("Invalid argument count");
+        rt::SetSpriteLighting(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<double>(args.at(1)), std::get<double>(args.at(2)), std::get<double>(args.at(3)), std::get<bool>(args.at(4))); return 0.0;
+    case 14114:
+        if(args.size()!=5) throw std::runtime_error("Invalid argument count");
+        rt::SetSpriteWave(ctx, std::get<rt::EntityRef>(args.at(0)), std::get<rt::Vec2>(args.at(1)), std::get<rt::Vec2>(args.at(2)), std::get<double>(args.at(3)), std::get<double>(args.at(4))); return 0.0;
     case 15001:
         if(args.size()!=2) throw std::runtime_error("Invalid argument count");
         return rt::CreateCamera(ctx, std::get<std::string>(args.at(0)), std::get<rt::Vec3>(args.at(1)));
@@ -2173,6 +2203,12 @@ Value dispatch(Ctx& ctx, int type, const std::vector<Value>& args) {
     case 18016:
         if(args.size()!=4) throw std::runtime_error("Invalid argument count");
         rt::SetWidgetSize(ctx, std::get<std::string>(args.at(0)), std::get<std::string>(args.at(1)), std::get<double>(args.at(2)), std::get<double>(args.at(3))); return 0.0;
+    case 18017:
+        if(args.size()!=6) throw std::runtime_error("Invalid argument count");
+        rt::SetWidgetState(ctx, std::get<std::string>(args.at(0)), std::get<std::string>(args.at(1)), std::get<std::string>(args.at(2)), std::get<bool>(args.at(3)), std::get<std::string>(args.at(4)), std::get<std::string>(args.at(5))); return 0.0;
+    case 18018:
+        if(args.size()!=11) throw std::runtime_error("Invalid argument count");
+        rt::TweenWidget(ctx, std::get<std::string>(args.at(0)), std::get<std::string>(args.at(1)), std::get<double>(args.at(2)), std::get<rt::Vec2>(args.at(3)), std::get<rt::Vec2>(args.at(4)), std::get<rt::Vec2>(args.at(5)), std::get<rt::Vec2>(args.at(6)), std::get<double>(args.at(7)), std::get<double>(args.at(8)), std::get<double>(args.at(9)), std::get<double>(args.at(10))); return 0.0;
     case 19001:
         if(args.size()!=2) throw std::runtime_error("Invalid argument count");
         return rt::FindNavigationPath(ctx, std::get<rt::Vec2>(args.at(0)), std::get<rt::Vec2>(args.at(1)));

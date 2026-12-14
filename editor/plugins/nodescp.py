@@ -2,20 +2,20 @@
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 from uuid import uuid4
 
-from PySide6.QtCore import QLockFile, QProcess, QTemporaryDir, QTimer
+from PySide6.QtCore import QLockFile, QTemporaryDir, QTimer
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import QApplication
 
 from editor.core.app_starters import create_starter_project
 from editor.core.app_widgets import WIDGETS
 from editor.core.compiler import GraphError
-from editor.core.document import save_json
 from editor.core.feature_pipeline import (
-    MAX_WEATHER_ZONES, WEATHER_CONTROLS, WEATHER_WIND, WEATHER_ZONE_KINDS, WEATHER_ZONE_LIMIT,
+    ATMOSPHERES, MAX_WEATHER_ZONES, WEATHER_CONTROLS, WEATHER_WIND, WEATHER_ZONE_KINDS, WEATHER_ZONE_LIMIT,
 )
 from editor.core.primitives import SHAPES
 from editor.core.profile_mesh import profile_settings
@@ -24,18 +24,28 @@ from editor.core.registry import ROOT
 from editor.core.scene import entity
 from editor.nodescp import session_directory
 from .animation import ANIMATION_SCHEMA, inspect_animation
-from .authoring import OPERATIONS, PROFILE_BATCH_BYTES, apply_batch
+from .authoring import OPERATIONS, PROFILE_BATCH_BYTES, apply_batch, expand_graph
 from .chapter import CHAPTER_SCHEMA, read_chapter
+from .replay_worker import ReplayWorker
+from .graph_text import ALIAS_IDS, SCHEMA as GRAPH_SCHEMA, check_expansion, key as graph_key
 from .scene_assets import MESH_SCHEMA, inspect_mesh
+from . import asset_library, creator_recipe
+from .scene_text import SHORTCUTS, POSITIONAL, REFERENCE, LIMITS
+from .inspect_scene import VIEWS, capture_plan, inspect_entity
+from editor.core.node_catalog import catalog
 
 
 EDIT_FIELDS = 'revision operations label? function?'
 METHODS = {
+    **creator_recipe.METHODS,
+    **asset_library.METHODS,
+    'nodes.catalog': 'query? category? workflow? variants?',
+    'scene.inspect': 'id select?', 'preview.views': 'views?',
     'describe': '', 'project.read': 'section? function?', 'nodes.search': 'query? offset? limit?',
     'project.create': 'revision folder template name?', 'edit.preview': EDIT_FIELDS, 'edit.apply': EDIT_FIELDS,
     'project.validate': '', 'project.save': 'revision', 'preview.play': 'revision',
     'preview.pause': '', 'preview.stop': '', 'preview.snapshot': '', 'status': '',
-    'build.game': 'revision', 'preview.replay': 'revision frames input? ui? restart?',
+    'build.game': 'revision', 'preview.replay': 'revision frames input? ui? restart? graph? draft? only? viewport?',
     'preview.capture': '', 'scene.select': 'revision scene', 'profile.read': 'id',
     'animation.read': 'id clip?', 'chapter.read': '', 'mesh.read': 'id kind number',
     'app.open': 'revision', 'app.inspect': '', 'app.style': 'revision selector property value',
@@ -48,14 +58,120 @@ METHODS = {
 REQUEST_LIMIT = 2 * 1024 * 1024
 
 
+def node_catalog(adapter, args):
+    workflow = args.get('workflow', adapter.node_workflow)
+    if workflow not in ('all', '2d', '3d') or type(args.get('variants', False)) is not bool:
+        raise ValueError('Use workflow all, 2d or 3d and a boolean variants option')
+    query = graph_key(args.get('query', ''))
+    alias = ALIAS_IDS.get(query)
+    category = args.get('category')
+    registry = adapter.registry
+    specs = (s for s in adapter.available_specs()
+             if (workflow == 'all' or s.workflow in ('shared', workflow))
+             and category in (None, s.category, registry.categories[s.category]))
+    families = []
+    for group, name, variants in catalog(registry, specs):
+        if query and query not in graph_key(name):
+            variants = [s for s in variants if query in graph_key(s.name)
+                        or query in graph_key(registry.families.get(s.id, ''))
+                        or query in (str(s.id), f'n{s.id}') or s.id == alias]
+        if not variants:
+            continue
+        item = dict(category=group, name=name, count=len(variants))
+        if len(variants) == 1:
+            item['call'] = f'n{variants[0].id}'
+        if args.get('variants'):
+            item['variants'] = [dict(id=s.id, name=s.name) for s in variants]
+        families.append(item)
+    return dict(workflow=workflow, total=len(families), signatures=sum(f['count'] for f in families),
+                categories={f['category']: registry.categories[f['category']] for f in families},
+                families=families)
+
+
+def search_commands(term, guides):
+    """Show the call signature for a name, shortcut or matched external API."""
+    if not term:
+        return []
+    mapped = {g['example'].partition('(')[0] for g in guides if graph_key(g['name']) == term}
+    result = []
+    for name in (*OPERATIONS, *SHORTCUTS, *METHODS):
+        if name not in mapped and term not in graph_key(name):
+            continue
+        if name in METHODS:
+            result.append(dict(method=name, fields=METHODS[name]))
+            continue
+        op, fixed = SHORTCUTS.get(name, (name, {}))
+        fields = OPERATIONS[op].split()
+        positional = POSITIONAL.get(op, OPERATIONS[op]).split()
+        result.append(dict(call=name, fields=' '.join(k for k in fields if k.rstrip('?') not in fixed),
+                           positional=[k.rstrip('?') for k in positional if k.rstrip('?') not in fixed],
+                           fixed=fixed))
+    result.sort(key=lambda item: graph_key(item.get('call', item.get('method'))) != term)
+    return result
+
+
+def write_replay_input(path, data):
+    # Only the child process reads these private files, after all writes close.
+    path.write_bytes(json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode())
+
+
+def stage_draft_assets(project, destination, files, *, read_only_host=False):
+    """The child sees both existing dependencies and unpublished additions."""
+    import shutil
+    from editor.build_worker import _asset_inventory
+    from editor.core.projects import project_child
+
+    destination.mkdir()
+    link_assets = read_only_host and destination.drive.casefold() == project.drive.casefold()
+    for relative, size in _asset_inventory(project / 'assets').items():
+        target = destination / relative
+        if size is None:
+            target.mkdir()
+            continue
+        source = project / relative
+        # The shared headless runtime reads assets and writes saves elsewhere.
+        # Keep read-only files private so temp cleanup never changes their flags.
+        if link_assets and os.access(source, os.W_OK):
+            try:
+                os.link(source, target)
+                continue
+            except FileExistsError:
+                raise
+            except OSError:
+                link_assets = False
+        shutil.copyfile(source, target)
+    for relative, data in files.items():
+        target = project_child(destination, relative)
+        if not target.is_relative_to(destination / 'assets'):
+            raise ValueError('Draft files must be project assets')
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('xb') as output:
+            output.write(data)
+    return destination
+
+
 def replay_runs(args):
+    if 'only' in args:
+        paths = args['only']
+        if (not isinstance(paths, list) or not 1 <= len(paths) <= 64
+                or any(not isinstance(p, str) or not 1 <= len(p) <= 256 for p in paths)):
+            raise ValueError('Choose 1–64 snapshot field paths')
+    if 'graph' in args and 'draft' in args:
+        raise ValueError('Choose graph or draft for a replay')
     runs = {'first': args}
     if 'restart' in args:
         restart = args['restart']
-        if not isinstance(restart, dict) or restart.keys() - {'frames', 'input', 'ui'}:
-            raise ValueError('Replay restart expects frames and optional input and ui')
-        runs['restart'] = restart
+        if not isinstance(restart, dict) or restart.keys() - {'frames', 'input', 'ui', 'viewport'}:
+            raise ValueError('Replay restart expects frames and optional input, ui and viewport')
+        runs['restart'] = dict(restart)
+        if 'viewport' in args:
+            runs['restart'].setdefault('viewport', args['viewport'])
     for run in runs.values():
+        if 'viewport' in run:
+            size = run['viewport']
+            if (not isinstance(size, list) or len(size) != 2
+                    or any(type(n) is not int or not 1 <= n <= 16384 for n in size)):
+                raise ValueError('Use viewport [width, height] from 1 to 16384 pixels')
         frames = run.get('frames')
         if type(frames) is not int or not 1 <= frames <= 10000:
             raise ValueError('Replay requires 1–10000 frames')
@@ -66,6 +182,20 @@ def replay_runs(args):
     return runs
 
 
+def select_snapshot(snapshot, paths):
+    if not paths:
+        return snapshot
+    result = {}
+    for path in paths:
+        value = snapshot
+        for field in path.split('.'):
+            if not isinstance(value, dict) or field not in value:
+                raise ValueError(f'Unknown snapshot field {path}')
+            value = value[field]
+        result[path] = value
+    return result
+
+
 class NodeSCP:
     def start(self, window):
         self.window = window
@@ -74,8 +204,10 @@ class NodeSCP:
         self.clients = set()
         self.snapshots = {}
         self.replay = None
+        self.replay_worker = ReplayWorker(self.server)
         self.capture = None
         self.frames = None
+        self.view_sessions = []
         self.last_build = None
         self.play_revision = self.revision() if window.project_path and window.runtime.ready else None
         self.record = None
@@ -95,6 +227,7 @@ class NodeSCP:
 
     def stop(self):
         self.server.close()
+        self.cancel_replay()
         if self.record and self.record.isLocked():
             self.record.unlock()
         for signal, slot in ((self.window.runtime.message, self.runtime_event),
@@ -107,6 +240,7 @@ class NodeSCP:
         for socket in list(self.clients):
             socket.abort()
         self.snapshots.clear()
+        self.view_sessions.clear()
         self.frames = None
         self.server.deleteLater()
 
@@ -133,7 +267,7 @@ class NodeSCP:
         if self.capture and self.capture[0] is socket:
             self.capture = None
         if self.replay and self.replay[0] is socket:
-            self.replay[1].kill()
+            self.cancel_replay()
         socket.deleteLater()
 
     def reply(self, socket, request_id, **payload):
@@ -200,9 +334,23 @@ class NodeSCP:
                 self.snapshots[socket] = request_id
                 self.window.runtime.send('snapshot')
                 return
-            if method == 'preview.capture':
+            if method in ('preview.capture', 'preview.views'):
                 if not self.window.runtime.ready or self.capture or self.window.thumbnail_request:
                     raise ValueError('Preview is unavailable or a capture is pending')
+                if method == 'preview.views':
+                    if self.window.graph_debugger.halted:
+                        raise ValueError('Continue to a regular paused frame before capturing multiple views')
+                    if self.window.runtime.state == 'running':
+                        raise ValueError('Pause preview before taking inspection views')
+                    folder = QTemporaryDir()
+                    if not folder.isValid():
+                        raise OSError('Cannot create capture directory')
+                    views = capture_plan(Path(folder.path()), args.get('views', ['game','layers','iso']))
+                    self.view_sessions.append(folder)
+                    self.view_sessions = self.view_sessions[-2:]
+                    ticket = self.window.runtime.send('capture_views', views=views)
+                    self.capture = (socket, request_id, ticket)
+                    return
                 if self.frames is None:
                     self.frames = QTemporaryDir()
                 if not self.frames.isValid():
@@ -212,8 +360,6 @@ class NodeSCP:
                 self.window.runtime.send('capture', path=str(path))
                 return
             if method == 'preview.replay':
-                if self.window.project_path is None or self.revision() != args['revision']:
-                    raise ValueError('Read the current project revision first')
                 self.run_replay(socket, request_id, args)
                 return
             result = self.dispatch(method, args)
@@ -224,6 +370,16 @@ class NodeSCP:
             self.reply(socket, request_id, error=str(error) or type(error).__name__)
 
     def runtime_event(self, message):
+        if message.get('event') == 'views_done' and self.capture:
+            socket, request_id, ticket = self.capture
+            if message['id'] == ticket:
+                self.capture = None
+                if 'error' in message:
+                    self.reply(socket, request_id, error=message['error'])
+                else:
+                    result = {k: message[k] for k in ('frame', 'views', 'widgets')}
+                    self.reply(socket, request_id, result=result)
+            return
         if message.get('event') == 'state' and message.get('state') == 'running' and self.window.project_path:
             self.play_revision = self.revision()
         if message.get('event') == 'capture_done' and self.capture:
@@ -248,77 +404,116 @@ class NodeSCP:
     def build_finished(self, success):
         self.last_build = bool(success)
 
+    def cancel_replay(self):
+        self.replay_worker.stop()
+        if self.replay:
+            self.replay[1].remove()
+            self.replay = None
+
     def run_replay(self, socket, request_id, args):
         w = self.window
         if self.replay or w.builder.busy:
             raise ValueError('Wait for the current replay or build')
         runs = replay_runs(args)
-        ir = compile_project(w.snapshot_project(preview=True))
+        if w.project_path is None:
+            raise ValueError('Open a project first')
+        graph = w.adapter.document()
+        if self.revision(graph) != args['revision']:
+            raise ValueError('Read the current project revision first')
+        files = {}
+        if 'draft' in args:
+            ir, files = apply_batch(w, args['draft'], before=graph, replay=True)
+        else:
+            if 'graph' in args:
+                registry = w.adapter.registry
+                expand_graph(graph, registry, args['graph'], set(), 512, w.scene['variables'])
+                check_expansion(graph, registry)
+            ir = w._compile_snapshot(w.snapshot_project(preview=True, graph=graph))
         host = w.preview_executable(ir)
         if host is None:
             raise ValueError('Build this project before running a replay')
         executable = host.with_name('node_preview' + host.suffix)
         if not executable.is_file():
             raise ValueError('The headless preview executable is missing')
-        temp = QTemporaryDir()
+        # Project-local hosts may contain arbitrary C++ hooks with static state.
+        project = w.project_path.parent.resolve()
+        reusable = executable.parent == ROOT / 'build' and project != ROOT
+        cache = ROOT / '.cache'
+        temp = None
+        if files and reusable and project.drive.casefold() == cache.drive.casefold() and cache.is_dir():
+            temp = QTemporaryDir(str(cache / 'replay-XXXXXX'))
+        if temp is None or not temp.isValid():
+            temp = QTemporaryDir()
         if not temp.isValid():
             raise OSError('Cannot create replay directory')
         root = Path(temp.path())
-        save_json(root/'input.ir.json', ir)
-        # Pin the same unsaved program and private saves across both launches.
-        flags = ['--ir', str(root/'input.ir.json'), '--project-root', str(w.project_path.parent),
+        write_replay_input(root/'input.ir.json', ir)
+        asset_root = stage_draft_assets(project, root/'draft', files, read_only_host=reusable) if files else project
+        flags = ['--ir', str(root/'input.ir.json'), '--project-root', str(asset_root),
                  '--save-root', str(root/'saves')]
         jobs = {}
         for name, run in runs.items():
             command = [*flags, '--frames', str(run['frames']), '--output', str(root / f'{name}.json')]
+            if 'viewport' in run:
+                command.extend(['--viewport-size', *map(str, run['viewport'])])
             for key, flag in [('input', '--input-replay'), ('ui', '--ui-replay')]:
                 if key in run:
                     file = root / f'{name}-{key}.json'
-                    save_json(file, dict(version=1, events=run[key]))
+                    write_replay_input(file, dict(version=1, events=run[key]))
                     command.extend([flag, str(file)])
             jobs[name] = command
-        process = QProcess(self.server)
-        self.replay = (socket, process, temp)
+        self.replay = (socket, temp)
         states = {}
 
-        def finish(code, status=QProcess.CrashExit):
-            if not self.replay or self.replay[1] is not process:
-                return
+        def launch(name):
+            self.replay_worker.run(executable, project, jobs[name], finish, reusable=reusable)
+
+        def finish(failure):
             name = 'restart' if states else 'first'
             try:
-                if code != 0 or status != QProcess.NormalExit:
-                    detail = bytes(process.readAllStandardError()).decode('utf-8','replace')
-                    raise ValueError(detail[-2000:] or process.errorString())
+                if failure:
+                    raise ValueError(failure)
+                if self.revision() != args['revision']:
+                    raise ValueError('Project changed during replay. Read the current project revision first')
                 output = root / f'{name}.json'
                 if sum((root / f'{key}.json').stat().st_size for key in (*states, name)) > 32 * 1024 * 1024:
                     raise ValueError('Replay snapshot exceeds 32 MiB')
-                states[name] = json.loads(output.read_text('utf-8'))
+                states[name] = select_snapshot(json.loads(output.read_text('utf-8')), args.get('only'))
                 if name == 'first' and 'restart' in jobs and socket in self.clients:
-                    process.start(str(executable), jobs['restart'])
+                    launch('restart')
                     return
                 result = states if 'restart' in jobs else states['first']
-                self.reply(socket, request_id, result=result)
-            except (ValueError, OSError) as error:
+                payload = dict(result=result)
+            except (ValueError, OSError, RuntimeError) as error:
                 detail = f'{name}: {error}' if 'restart' in jobs else str(error)
-                self.reply(socket, request_id, error=detail)
+                payload = dict(error=detail)
             self.replay = None
             temp.remove()
-            process.deleteLater()
+            self.reply(socket, request_id, **payload)
 
-        process.finished.connect(finish)
-        process.errorOccurred.connect(lambda error: finish(-1) if error == QProcess.FailedToStart else None)
-        process.setWorkingDirectory(str(w.project_path.parent))
-        process.start(str(executable), jobs['first'])
+        try:
+            launch('first')
+        except Exception:
+            self.cancel_replay()
+            raise
 
-    def revision(self):
+    def revision(self, graph=None):
         w = self.window
-        state = json.dumps([str(w.project_path), w.scene_id, w.signature()], ensure_ascii=True)
+        state = json.dumps([str(w.project_path), w.scene_id, w.signature(graph=graph)], ensure_ascii=True)
         return sha256(state.encode()).hexdigest()
 
     def dispatch(self, method, args):
         w = self.window
+        if method in asset_library.METHODS:
+            return asset_library.dispatch(w, method, args)
+        if method == 'nodes.catalog':
+            return node_catalog(w.adapter, args)
         if method == 'describe':
             return dict(protocol='NodeSCP', version=1, methods=METHODS, operations=OPERATIONS,
+                        graph_text=GRAPH_SCHEMA, assets=asset_library.SCHEMA,
+                        views=VIEWS, scene_text=dict(shortcuts=SHORTCUTS, positional=POSITIONAL,
+                                        references=REFERENCE, limits=LIMITS,
+                                        example="mesh.sphere('ball',[0,2,0],body='dynamic')"),
                         templates=['2d','3d','sandbox','app2d','viewer','portable'],
                         widgets={category:list(widgets) for category, widgets in WIDGETS.items()},
                         primitives=dict(shapes=list(SHAPES), segments=dict(min=3, max=128, default=32)),
@@ -327,6 +522,7 @@ class NodeSCP:
                         chapter=CHAPTER_SCHEMA,
                         profiles=dict(modes=['Extrude', 'Sweep', 'Revolve'], detail=dict(min=3, max=64, default=16),
                                       max_points=128, max_batch_bytes=PROFILE_BATCH_BYTES),
+                        atmosphere=dict(presets=list(ATMOSPHERES), fog=[0, 8], cycle_seconds='0 or 1–86400'),
                         weather=dict(kinds=list(WEATHER_WIND), wind_defaults=WEATHER_WIND,
                                      controls={key:dict(min=lo, max=hi, default=value)
                                                for key, (_, lo, hi, value) in WEATHER_CONTROLS.items()},
@@ -337,7 +533,7 @@ class NodeSCP:
                                                 bounds='min inclusive, max exclusive, first match wins, float32',
                                                 dry_seconds='Overrides scene drying time in seconds.',
                                                 surface='Multiplies scene surface strength. Defaults to 1.')),
-                        sprites=dict(formats=['png', 'jpg', 'jpeg'], filters=['nearest', 'linear']),
+                        sprites=dict(formats=['png', 'jpg', 'jpeg'], filters=['nearest', 'linear', 'trilinear']),
                         sections=['summary','graph','scene','textures'], guide=str(ROOT / 'docs/nodescp.md'),
                         revision='Read project.read before editing or saving.')
         if method == 'status':
@@ -351,12 +547,37 @@ class NodeSCP:
             skip, limit = args.get('offset', 0), args.get('limit', 25)
             if type(skip) is not int or skip < 0 or type(limit) is not int or not 1 <= limit <= 100:
                 raise ValueError('Expected offset >= 0 and limit 1–100')
-            specs = [s for s in w.adapter.available_specs() if query in s.name.casefold() or query == str(s.id)]
-            return dict(total=len(specs), nodes=[dict(id=s.id, name=s.name, kind=s.kind,
+            term = re.sub(r'^(three|rapier|blender)\.', '', query)
+            short = re.sub(r'^(world|rigidbody|collider|kinematiccharactercontroller)\.', '', term)
+            lookup = graph_key(short)
+            guides = [dict(name=name, example=example, units=units)
+                      for name, (example, units) in REFERENCE.items()
+                      if lookup and lookup in graph_key(name)]
+            guides.sort(key=lambda entry: graph_key(entry['name']) != lookup)
+            limits = {name: note for name, note in LIMITS.items()
+                      if graph_key(name) in (graph_key(term), lookup)}
+            commands = search_commands(lookup, guides)
+            alias = ALIAS_IDS.get(lookup)
+            if alias is None and guides and graph_key(guides[0]['name']) == lookup:
+                alias = ALIAS_IDS.get(graph_key(guides[0]['example'].split('(')[0]))
+            specs = [s for s in w.adapter.available_specs() if query in s.name.casefold()
+                     or query in (str(s.id), f'n{s.id}', graph_key(s.name)) or alias == s.id]
+            if alias is not None:
+                specs.sort(key=lambda spec: spec.id != alias)
+            return dict(total=len(specs), references=guides, limits=limits,
+                        command_count=len(commands), commands=commands[skip:skip+limit],
+                        nodes=[dict(id=s.id, name=s.name, kind=s.kind, call=f'n{s.id}',
                         inputs=[asdict(p) for p in s.inputs], outputs=[asdict(p) for p in s.outputs])
                         for s in specs[skip:skip + limit]])
         if not w.project_path:
             raise ValueError('Open a project first')
+        if method == 'scene.inspect':
+            if type(args.get('select', False)) is not bool:
+                raise ValueError('Expected a boolean select option')
+            result = inspect_entity(w.project_path.parent, w.scene, args['id'])
+            if args.get('select'):
+                w._select_hierarchy(args['id'])
+            return dict(revision=self.revision(), **result)
         if method == 'animation.read':
             return dict(revision=self.revision(), **inspect_animation(w.project_path.parent, w.scene, args))
         if method == 'mesh.read':
@@ -370,7 +591,8 @@ class NodeSCP:
             return dict(revision=self.revision(), id=args['id'], mesh=mesh, mode=mode,
                         profile=profile, path=path, detail=detail)
         if method == 'project.read':
-            result = dict(revision=self.revision(), name=w.project.get('name', w.project_path.stem), path=str(w.project_path), scene_id=w.scene_id,
+            graph = w.adapter.document()
+            result = dict(revision=self.revision(graph), name=w.project.get('name', w.project_path.stem), path=str(w.project_path), scene_id=w.scene_id,
                           scenes=[s['id'] for s in scene_entries(w.project)], dirty=w.dirty,
                           selected_nodes=[n.get_property('stable_id') for n in w.adapter.graph.selected_nodes()],
                           selected_entities=list(w.selected_entity_ids()))
@@ -384,12 +606,11 @@ class NodeSCP:
                     if path.suffix.lower() in ('.png', '.jpg', '.jpeg') and path.is_file()
                     and path.resolve().is_relative_to(root / 'assets'))
             elif section == 'graph':
-                graph = w.adapter.document()
                 if 'function' in args:
                     graph = next(f['graph'] for f in graph.get('functions', []) if f['id'] == args['function'])
                 result['graph'] = graph
             elif section == 'summary':
-                result.update(nodes=len(w.adapter.graph.all_nodes()), entities=len(w.scene['entities']),
+                result.update(nodes=len(graph['nodes']), entities=len(w.scene['entities']),
                               functions=[dict(id=f['id'], name=f['name']) for f in w.adapter.functions],
                               layouts=[dict(id=a['id'], name=a['name']) for a in w.scene.get('ui_assets', [])],
                               assets=w.project.get('assets', []))
@@ -416,8 +637,16 @@ class NodeSCP:
             raise ValueError('Finish the current editor dialog or transition first')
         if w.builder.busy:
             raise ValueError('A build is in progress')
-        if 'revision' in args and args['revision'] != self.revision():
+        # Capture once per synchronous edit. Always read again on the next
+        # request so intervening user edits still invalidate the revision.
+        before = w.adapter.document() if method in ('edit.preview', 'edit.apply') else None
+        if 'revision' in args and args['revision'] != self.revision(before):
             raise ValueError('Project changed. Read the latest revision and retry.')
+        if method in creator_recipe.METHODS:
+            result = creator_recipe.run(w, args['source'], args.get('ids', {}),
+                                        approved=args['fingerprint'] if method == 'recipe.apply' else None,
+                                        apply=method == 'recipe.apply')
+            return dict(revision=self.revision(), **result)
         if method=='scene.pick':
             x,y=args['x'],args['y']
             if not all(type(v) in (int,float) and 0 <= v <= 1 for v in (x,y)):
@@ -476,7 +705,7 @@ class NodeSCP:
         if method in ('edit.preview', 'edit.apply'):
             preview = method == 'edit.preview'
             result = apply_batch(w, args['operations'], args.get('function'), args.get('label', 'NodeSCP edit'),
-                                 preview=preview)
+                                 preview=preview, before=before)
             if preview:
                 return dict(revision=args['revision'], **result)
             w.schedule_live_graph()

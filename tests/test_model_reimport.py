@@ -230,6 +230,29 @@ def test_reimport_rejects_existing_file_changed_during_validation(tmp_path, monk
     assert not list(root.glob('.model-backups-*'))
 
 
+def test_reimport_detects_reused_texture_modified_during_model_publication(tmp_path, monkeypatch):
+    root = tmp_path/'game'
+    root.mkdir()
+    source = create(tmp_path/'source') / 'assets/board.gltf'
+    relative = import_model(source, root)
+    model = root/relative
+    original = model.read_bytes()
+    reused = model.parent/'images/mip.png'
+    save_json(source, dict(json.loads(source.read_bytes()), extras={'revision': 2}))
+    replace = projects._replace_document
+
+    def concurrent(staged, target, backup):
+        replace(staged, target, backup)
+        reused.write_bytes(b'new external texture')
+
+    monkeypatch.setattr(projects, '_replace_document', concurrent)
+    with pytest.raises(ValueError, match='changed on disk'):
+        reimport_model(source, root, relative, asset_report(root, {}, {}))
+    assert reused.read_bytes() == b'new external texture'
+    assert model.read_bytes() == original
+    assert not list(root.glob('.model-backups-*'))
+
+
 @pytest.mark.skipif(os.name != 'nt', reason='Windows replacement without hard links')
 def test_reimport_captures_actual_displaced_file_without_hardlinks(tmp_path, monkeypatch):
     root = tmp_path / 'game'

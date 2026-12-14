@@ -37,6 +37,62 @@ def graph_with_widget():
     return b
 
 
+def test_tween_widget_moves_click_target_and_reports_bad_duration(tmp_path):
+    b = graph_with_widget()
+    b.add('phase', 'Tween Phase', Time=1.75, Delay=.25, Duration=1., Playback='ping-pong')
+    b.add('slide', 'Tween Widget', Element='add', **{'Start Offset': [400, 0]})
+    b.connect('create', 'Out', 'slide', 'In').connect('phase', 'Value', 'slide', 'Progress')
+    b.add('click', 'On Button Click', **{'Element Filter': 'add'})
+    b.add('hit', 'Set Variable', Name='delivered', Value=1.)
+    b.connect('click', 'Out', 'hit', 'In')
+    for shift, expected in [(0, 0), (200, 1)]:
+        replay = [dict(event, x=event['x'] + shift) if 'x' in event else event for event in CLICK]
+        result = run_ui(tmp_path, b, replay)
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)['variables']['delivered'] == expected
+    next(n for n in b.graph['nodes'] if n['id'] == 'phase')['values']['Duration'] = 0.
+    failed = run_ui(tmp_path, b, [])
+    assert failed.returncode == 1
+    assert json.loads(failed.stderr)['node'] == 'phase'
+
+
+def test_template_properties_and_typed_bindings(app, tmp_path, monkeypatch):
+    from editor.core.ui import compile_bindings
+    from editor.ui.game_ui import ElementDialog, TemplateDialog, UiLibraryDialog
+
+    scene = default_scene()
+    scene['variables'] = {'progress': .5, 'shown': dict(type='bool', value=True), 'hidden': 0.}
+    scene['variable_scopes'] = {'hidden': 'global'}
+    parent = UiLibraryDialog(scene, tmp_path)
+    dialog = TemplateDialog(new_asset(rml=MARKUP), parent)
+    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0).child(2))
+
+    def edit(properties):
+        field = properties.bindings['value']
+        assert field.count() == 2 and field.itemData(1) == 'progress'
+        field.setCurrentIndex(1)
+        properties.bindings['visible'].setCurrentIndex(1)
+        properties.style.setText('width: 120px;')
+        properties.accept()
+        return properties.result()
+
+    monkeypatch.setattr(ElementDialog, 'exec', edit)
+    dialog.edit_properties()
+    assert dialog.tree.currentItem().text(1) == 'progress'
+    dialog.markup.undo()
+    assert dialog.markup.toPlainText() == MARKUP
+    dialog.markup.redo()
+    dialog.accept()
+    assert 'width: 120px;' in dialog.asset['rml']
+    scene['ui_assets'] = [dialog.asset]
+    compiled = compile_bindings(scene)['ui_assets'][0]
+    assert sorted(compiled['bindings']) == [['progress', 'value', 'progress'], ['progress', 'visible', 'shown']]
+    scene['variables']['progress'] = dict(type='string', value='no')
+    with pytest.raises(ValueError, match='ne-bind-value'):
+        compile_bindings(scene)
+    parent.close()
+
+
 @pytest.mark.parametrize('operation', ['recreate','hide','disable'])
 def test_invalidated_control_cancels_remaining_listeners(tmp_path,operation):
     b=graph_with_widget()

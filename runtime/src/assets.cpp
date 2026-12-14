@@ -11,6 +11,9 @@
 #include <mutex>
 #include <span>
 #include <thread>
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
 #if defined(__x86_64__) && (defined(__clang__) || defined(__GNUC__))
 #include <tmmintrin.h>
 #endif
@@ -266,6 +269,48 @@ MaterialData material_data(const fastgltf::Asset& asset,const fastgltf::Material
     return result;
 }
 }
+#ifdef __ANDROID__
+// Use the platform WebP decoder only for Android export textures. The direct
+// buffer points at the final SDL surface, so there is no per-frame JNI work.
+static ImageData decode_android_webp(std::span<const std::byte> bytes) {
+    auto* env=static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    check(env && env->PushLocalFrame(6)==JNI_OK,"Cannot allocate Android sprite references");
+    struct LocalFrame {
+        JNIEnv* env;
+        ~LocalFrame() {
+            if(env->ExceptionCheck()) env->ExceptionClear();
+            env->PopLocalFrame(nullptr);
+        }
+    } frame{env};
+    auto activity=static_cast<jobject>(SDL_GetAndroidActivity());
+    check(activity,"Missing Android activity for WebP");
+    auto cls=env->GetObjectClass(activity);
+    check(cls,"Cannot access Android texture loader");
+    auto dimensions=env->GetStaticMethodID(cls,"webpDimensions","([B)J");
+    check(dimensions,"Android game is missing webpDimensions");
+    auto decode=env->GetStaticMethodID(cls,"decodeWebp","([BIILjava/nio/ByteBuffer;)Z");
+    check(decode,"Android game is missing decodeWebp");
+    auto encoded=env->NewByteArray(static_cast<jsize>(bytes.size()));
+    check(encoded,"Cannot allocate encoded WebP texture");
+    env->SetByteArrayRegion(encoded,0,static_cast<jsize>(bytes.size()),reinterpret_cast<const jbyte*>(bytes.data()));
+    check(!env->ExceptionCheck(),"Cannot read WebP texture");
+    const auto size=static_cast<uint64_t>(env->CallStaticLongMethod(cls,dimensions,encoded));
+    const uint32_t width=size>>32, height=static_cast<uint32_t>(size);
+    check(!env->ExceptionCheck() && width && height && width<=8192 && height<=8192 &&
+          uint64_t(width)*height*4<=image_limit,"Invalid or oversized Android WebP texture");
+    std::shared_ptr<SDL_Surface> surface(SDL_CreateSurface(width,height,SDL_PIXELFORMAT_RGBA32),SDL_DestroySurface);
+    check(surface && surface->pitch==static_cast<int>(width*4),"Cannot allocate RGBA sprite");
+    auto rgba=env->NewDirectByteBuffer(surface->pixels,static_cast<jlong>(surface->pitch)*height);
+    check(rgba,"Cannot map WebP pixel buffer");
+    const bool ok=env->CallStaticBooleanMethod(cls,decode,encoded,static_cast<jint>(width),static_cast<jint>(height),rgba);
+    check(!env->ExceptionCheck() && ok,"Cannot decode Android WebP texture");
+    ImageData image;
+    image.width=width;
+    image.height=height;
+    image.surface=std::move(surface);
+    return image;
+}
+#endif
 static ImageData scene_image(const std::filesystem::path& file,SceneImages& images) {
     if(auto existing=images.find(file);existing!=images.end()) return existing->second;
     const auto length=std::filesystem::file_size(file);
@@ -273,6 +318,10 @@ static ImageData scene_image(const std::filesystem::path& file,SceneImages& imag
     std::vector<std::byte> bytes(length);
     std::ifstream input(file,std::ios::binary);
     check(bool(input.read(reinterpret_cast<char*>(bytes.data()),length)),"Cannot read texture");
+#ifdef __ANDROID__
+    if(file.extension()==".webp")
+        return images.emplace(file,decode_android_webp(bytes)).first->second;
+#endif
     return images.emplace(file,decode_pixels(bytes,check_image_dimensions(bytes))).first->second;
 }
 MeshData LoadSprite(const std::filesystem::path& root,const Json& asset,SceneImages& images) {
@@ -296,7 +345,9 @@ MeshData LoadSprite(const std::filesystem::path& root,const Json& asset,SceneIma
     MaterialData material; material.unlit=true; material.alpha_mode=2;
     auto& sampler=material.sampler;
     sampler.min_filter=sampler.mag_filter=asset.at("filter")=="nearest" ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR;
-    sampler.mipmap_mode=SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    material.mipmaps=asset.at("filter")=="trilinear";
+    sampler.mipmap_mode=material.mipmaps ? SDL_GPU_SAMPLERMIPMAPMODE_LINEAR : SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    sampler.max_lod=material.mipmaps ? 32.f : 0.f;
     sampler.address_mode_u=sampler.address_mode_v=sampler.address_mode_w=SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
     mesh.materials.push_back(material);
     mesh.parts.push_back({0,6,0,glm::vec3((left+right)/2,(bottom+top)/2,0)});

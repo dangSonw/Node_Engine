@@ -6,12 +6,12 @@ import json
 import os
 from pathlib import Path
 import re
-from .document import load_graph, save_json, empty_graph, default_scene
+from .document import load_graph, empty_graph, default_scene
 from .scene import validate_scene
 from .project_format import load_manifest, validate_manifest, nen_manifest
 
 
-def save_project_documents(path,project,documents,*,expected=None):
+def save_project_documents(path,project,documents,*,expected=None,verify_assets=None):
     """Stage every changed document, publish the manifest last, roll back write failures."""
     path=Path(path).resolve(); root=path.parent
     entries={entry['id']:entry for entry in scene_entries(project)}
@@ -29,7 +29,7 @@ def save_project_documents(path,project,documents,*,expected=None):
             if target==path or target in changes: raise ValueError('Project document paths must be distinct')
             changes[target]=document[field]
     changes[path]=project
-    _save_json_documents(changes, expected)
+    _save_json_documents(changes, expected, verify_assets=verify_assets)
 
 
 @cache
@@ -55,7 +55,7 @@ def _replace_document(staged, target, backup):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-def _save_json_documents(changes, expected):
+def _save_json_documents(changes, expected, *, verify_assets=None):
     """Commit an ordered set of project documents, including standalone prefab assets."""
     import tempfile
     from .assets import _publish_new, _undo_replacement
@@ -108,7 +108,7 @@ def _save_json_documents(changes, expected):
             check_current(target, originals[target])
             backup = backups[target]
             if backup is None:
-                if os.name == 'nt':
+                if os.name == 'nt' or (expected is not None and target in expected):
                     _publish_new(temporary, target)
                 else:
                     os.replace(temporary, target)
@@ -132,6 +132,8 @@ def _save_json_documents(changes, expected):
         # untouched document. Validate the full snapshot before retiring assets.
         for target, wanted in ((expected or {}) | payloads).items():
             check_current(target, wanted)
+        if verify_assets is not None:
+            verify_assets()
     except BaseException as error:
         failures=[]
         for target in reversed(committed):
@@ -241,42 +243,63 @@ def project_snapshot(path,project=None,scene_id=None,graph=None,scene=None,previ
     return dict(version=2,entry_scene=selected if preview else project['entry_scene'],scenes=documents)
 
 
-def compile_project(snapshot):
-    from .compiler import compile_graph,GraphError,Problem
-    if 'scenes' not in snapshot: return compile_graph(snapshot['graph'],snapshot['scene'])
-    from .registry import Registry
-    registry=Registry()
-    programs={}
-    for scene_id,documents in snapshot['scenes'].items():
-        try: programs[scene_id]=compile_graph(documents['graph'],documents['scene'],registry=registry)
-        except GraphError as error:
-            raise GraphError([Problem(scene_id+'/'+p.node,p.message) for p in error.problems]) from error
-        except (ValueError,KeyError) as error: raise ValueError(f'Scene {scene_id}: {error}') from error
+def _global_variable_types(scenes):
+    """Read declarations before lowering so a scene may use a later scene's globals."""
     from .typed_schema import build_schema, validate_variable
+    from .type_edits import definitions
     declarations = {}
-    for scene_id, program in programs.items():
-        schema = build_schema(program['type_definitions']['structs'], program['type_definitions']['enums'])
-        scene = program['scene']
-        for name, scope in scene.get('variable_scopes', {}).items():
-            if scope != 'global':
-                continue
-            kind, value = validate_variable(scene['variables'][name], schema)
-            declaration = (kind, value)
-            if name in declarations and declarations[name] != declaration:
-                raise ValueError(f'Scene {scene_id}: conflicting global declaration: {name}')
-            declarations[name] = declaration
-    global_types = {name: declaration[0] for name, declaration in declarations.items()}
+    for scene_id, document in scenes.items():
+        scene = document['scene']
+        scopes = scene.get('variable_scopes', {}) if isinstance(scene, dict) else {}
+        if (not isinstance(scopes, dict) or 'global' not in scopes.values()
+                or not isinstance(scene.get('variables'), dict) or not isinstance(document['graph'], dict)):
+            continue  # compile_graph reports malformed scopes with the scene ID.
+        try:
+            schema = build_schema(*definitions(document['graph'], scene))
+            for name, scope in scopes.items():
+                if scope != 'global':
+                    continue
+                if name not in scene.get('variables', {}):
+                    raise ValueError('variable_scopes cannot reference unknown variables')
+                declaration = validate_variable(scene['variables'][name], schema)
+                if name in declarations and declarations[name] != declaration:
+                    raise ValueError(f'conflicting global declaration: {name}')
+                declarations[name] = declaration
+        except (KeyError, ValueError) as error:
+            raise ValueError(f'Scene {scene_id}: {error}') from error
+    return {name: declaration[0] for name, declaration in declarations.items()}
+
+
+def compile_project(snapshot):
+    from .graph_cache import GraphCache
+    with GraphCache() as cache:
+        return _compile_project(snapshot, cache)
+
+
+def _compile_project(snapshot, cache):
+    from .compiler import compile_graph,GraphError,Problem
+    from .registry import compiler_registry
+    registry = compiler_registry()
+    if 'scenes' not in snapshot:
+        return compile_graph(snapshot['graph'], snapshot['scene'], registry, cache=cache)
+    programs={}
+    global_types = _global_variable_types(snapshot['scenes'])
     for scene_id, documents in snapshot['scenes'].items():
         try:
-            programs[scene_id] = compile_graph(documents['graph'], documents['scene'], registry=registry, global_types=global_types)
+            programs[scene_id] = compile_graph(documents['graph'], documents['scene'], registry=registry,
+                                               global_types=global_types, cache=cache)
         except GraphError as error:
             raise GraphError([Problem(scene_id+'/'+p.node,p.message) for p in error.problems]) from error
+        except (ValueError, KeyError) as error:
+            raise ValueError(f'Scene {scene_id}: {error}') from error
     return dict(version=1,entry_scene=snapshot['entry_scene'],scenes=programs)
 
 
 def add_scene(path, scene_id, name=None):
     """Add new documents, then publish their manifest entry; never overwrite a document."""
-    path=Path(path).resolve(); project=load_manifest(path)
+    path = Path(path).resolve()
+    original = path.read_bytes()
+    project = validate_manifest(json.loads(original.decode('utf-8-sig')), require_nen=path.suffix.lower()=='.nen')
     entries=deepcopy(scene_entries(project))
     entry=dict(id=scene_id,name=name or scene_id,scene=f'scenes/{scene_id}.json',graph=f'graphs/{scene_id}.json')
     updated=deepcopy(project)
@@ -288,12 +311,9 @@ def add_scene(path, scene_id, name=None):
     if any(target.exists() for target in targets): raise ValueError('A scene document already exists at this path')
     graph=empty_graph(); graph['name']=entry['name']
     graph['nodes']=[dict(id='loaded',type=1019,values={},position=[0,0]),dict(id='update',type=1002,values={},position=[0,180])]
-    for target,data in zip(targets,(graph,default_scene())):
-        target.parent.mkdir(parents=True,exist_ok=True)
-        with target.open('x',encoding='utf-8') as file:
-            json.dump(data,file,ensure_ascii=False,indent=2,allow_nan=False)
-            file.write('\n')
-    save_json(path,updated)
+    expected = {path: original, **dict.fromkeys(targets)}
+    save_project_documents(path, updated, {scene_id: dict(graph=graph, scene=default_scene())},
+                           expected=expected)
     return updated
 
 
@@ -309,7 +329,7 @@ def convert_to_nen(path, project=None):
     result=nen_manifest(project)
     project_snapshot(path,result)
     target=path.with_name(path.parent.name+'.nen')
-    content=json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)+'\n'
-    with target.open('x',encoding='utf-8',newline='\n') as file:
-        file.write(content)
+    if os.path.lexists(target):
+        raise FileExistsError(target)
+    _save_json_documents({target: result}, {target: None})
     return target,result

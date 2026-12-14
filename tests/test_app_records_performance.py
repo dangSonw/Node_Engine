@@ -12,7 +12,8 @@ from editor.core.portable_layout import layout_html
 def saved_list(app, tmp_path, request):
     web = pytest.importorskip("PySide6.QtWebEngineCore")
     page = web.QWebEnginePage()
-    markup, _ = insert_widget("<rml><body></body></rml>", "Editable saved list")
+    markup, _ = insert_widget('<rml><body><input type="search" ne-filter="saved"/></body></rml>', "Editable saved list")
+    markup = markup.replace('<ul>', '<ul id="saved">')
     html = layout_html(markup, "Records", tmp_path)
 
     def wait(check):
@@ -135,3 +136,65 @@ def test_failed_restore_keeps_the_committed_list(saved_list):
     js("IDBObjectStore.prototype.put = originalPut; rows[0].text = 'Retry'")
     restore()
     wait(lambda: js("list.firstChild.firstChild.data === 'Retry '"))
+
+
+def test_filter_survives_edits_and_restores(saved_list):
+    js, wait, restore = saved_list
+    restore()
+    js("""
+        const search = document.querySelector('[ne-filter]');
+        search.value = 'Item 511';
+        search.dispatchEvent(new Event('input'));
+        const last = list.lastElementChild;
+        const field = document.querySelector('form [type=text]');
+        last.querySelector('button').click();
+        field.value = 'Renamed';
+        field.form.requestSubmit();
+    """)
+    wait(lambda: js("last.firstChild.data === 'Renamed '"))
+    assert js("last.hidden && !list.querySelector('li:not([hidden])')")
+    js("rows[0] = {id:'new', text:'New row'}")
+    restore()
+    assert js("!last.hidden && list.querySelectorAll('li:not([hidden])').length === 1")
+    js("search.value='Delete'; search.dispatchEvent(new Event('input'))")
+    assert js("!list.querySelector('li:not([hidden])')")
+
+
+def test_pending_commit_preserves_new_draft_and_focus(saved_list):
+    js, wait, restore = saved_list
+    restore()
+    js("""
+        const field = document.querySelector('form [type=text]');
+        const last = list.lastElementChild;
+        list.firstChild.querySelector('button').click();
+        field.value = 'First change';
+        field.form.requestSubmit();
+        last.querySelector('button').click();
+        field.value = 'Bến tàu';
+        field.dispatchEvent(new Event('input'));
+    """)
+    wait(lambda: js("list.firstChild.firstChild.data === 'First change '"))
+    assert js("field.value === 'Bến tàu' && document.activeElement === field")
+    js("field.form.requestSubmit()")
+    wait(lambda: js("last.firstChild.data === 'Bến tàu ' && field.value === ''"))
+    assert js("list.children.length === 512")
+
+
+def test_delete_only_clears_the_removed_draft(saved_list):
+    js, wait, restore = saved_list
+    restore()
+    js("""
+        const field = document.querySelector('form [type=text]');
+        const remove = item => {
+            item.lastElementChild.click();
+            document.querySelector('[value=Confirm]').click();
+        };
+        list.lastElementChild.firstElementChild.click();
+        field.value = 'Việc đang sửa';
+        remove(list.firstChild);
+    """)
+    wait(lambda: js("list.children.length === 511"))
+    assert js("field.value === 'Việc đang sửa'")
+    js("remove(list.lastElementChild)")
+    wait(lambda: js("list.children.length === 510"))
+    assert js("field.value === ''")

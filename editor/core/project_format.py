@@ -8,7 +8,7 @@ from editor import __version__
 
 FORMAT = 'NodeEngine.Project'
 FORMAT_VERSION = 1
-PROJECT_FILTER = 'Node_Engine projects (*.nen project.json);;Node_Engine project (*.nen);;Legacy project (project.json)'
+PROJECT_FILTER = 'NodeEngine project (*.nen);;Legacy project (project.json);;All files (*)'
 
 
 def _version(value):

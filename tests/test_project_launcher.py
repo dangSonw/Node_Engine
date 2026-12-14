@@ -1,7 +1,8 @@
 import json
 import shutil
+from pathlib import Path
 import pytest
-from PySide6.QtCore import QSettings, QTimer, Qt
+from PySide6.QtCore import QSettings, QTimer, Qt, QUrl
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox
 from editor import __version__
@@ -187,6 +188,32 @@ def test_launcher_validation_recent_cancel_and_open(app,tmp_path):
     cancelled=ProjectLauncher(settings,initial_project=path)
     cancelled.reject(); assert cancelled.project_path is None
     dialog.deleteLater(); cancelled.deleteLater()
+
+
+def test_launcher_opens_nen_from_browse_folder_and_explorer(app,tmp_path,monkeypatch):
+    path=create_project(tmp_path/'Bến sông','Game')
+    settings=QSettings(str(tmp_path/'settings.ini'),QSettings.Format.IniFormat)
+    def browse(parent,title,folder,filters):
+        assert Path(folder)==path.parent
+        assert filters.split(';;')[0].endswith('(*.nen)')
+        return str(path),''
+    monkeypatch.setattr('editor.ui.project_launcher.QFileDialog.getOpenFileName',browse)
+    for location in [f'"{path}"',QUrl.fromLocalFile(str(path)).toString(),str(path.parent)]:
+        dialog=ProjectLauncher(settings,project_roots=[tmp_path])
+        dialog.path.setText(location)
+        dialog.open_project()
+        assert dialog.project_path==path
+        dialog.deleteLater()
+    path.with_name('alternate.nen').write_bytes(path.read_bytes())
+    dialog=ProjectLauncher(settings,project_roots=[tmp_path])
+    dialog.path.setText(str(path.parent))
+    dialog.open_project()
+    assert dialog.project_path is None and '.nen' in dialog.message.text()
+    dialog.browse()
+    assert not dialog.message.text()
+    dialog.open_project()
+    assert dialog.project_path==path
+    dialog.deleteLater()
 
 
 def test_entry_point_requires_welcome_even_with_project_argument(app,tmp_path,monkeypatch):

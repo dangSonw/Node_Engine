@@ -17,6 +17,31 @@ from editor.core.project_history import (read_history, merge_history, remember, 
     describe_project, path_key, MAX_RECENT)
 
 
+def _local_path(text):
+    value = text.strip()
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        value = value[1:-1]
+    if value.lower().startswith('file:'):
+        value = QUrl(value).toLocalFile()
+    if not value:
+        raise ValueError('Choose a .nen file or legacy project.json')
+    try:
+        return Path(value).expanduser().resolve()
+    except RuntimeError as error:
+        raise ValueError(str(error)) from error
+
+
+def project_location(text):
+    """Accept Explorer's Copy as path, local file URLs and a project folder."""
+    path = _local_path(text)
+    if not path.is_dir():
+        return path
+    manifests = discover_projects([path], depth=0)
+    if len(manifests) != 1:
+        raise ValueError('Select the .nen file inside the project folder.')
+    return manifests[0]
+
+
 def history_path(settings):
     if settings.organizationName()=='NodeEngine' and settings.applicationName() in ('ObsidianStudio','Obsidian Studio'):
         return Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.GenericDataLocation))/'NodeEngine/project-history.json'
@@ -252,7 +277,7 @@ class ProjectLauncher(QDialog):
         self.recent.setMovement(QListView.Movement.Static); self.recent.setSpacing(10); self.recent.setGridSize(QSize(174,163))
         self.recent.setItemDelegate(ProjectCardDelegate(self.recent)); self.recent.setWordWrap(True)
         self.recent.currentItemChanged.connect(self.select_recent)
-        self.recent.itemActivated.connect(lambda item:self.open_project() if self.mode!='new' else None)
+        self.recent.itemActivated.connect(self.activate_project)
         self.recent.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.recent.customContextMenuRequested.connect(self.context_menu)
         main.addWidget(self.recent,1)
@@ -407,10 +432,13 @@ class ProjectLauncher(QDialog):
 
     def path_changed(self,*args):
         if self.mode=='new': return
+        self.message.clear()
         text=self.path.text().strip()
         self.open_button.setEnabled(bool(text))
         if text:
-            try: data=next((entry for entry in self.catalog if path_key(entry['path'])==path_key(text)),None) or describe_project(text)
+            try:
+                path=project_location(text)
+                data=next((entry for entry in self.catalog if path_key(entry['path'])==path_key(path)),None) or describe_project(path)
             except (OSError,ValueError): return
             self.show_project(data)
 
@@ -429,8 +457,19 @@ class ProjectLauncher(QDialog):
         self.message.style().unpolish(self.message); self.message.style().polish(self.message)
 
     def browse(self):
-        path,_=QFileDialog.getOpenFileName(self,'Open Node_Engine Project',self.path.text() or str(ROOT),PROJECT_FILTER)
+        try:
+            directory = _local_path(self.path.text())
+        except (ValueError, OSError):
+            directory = ROOT
+        if not directory.is_dir():
+            directory = directory.parent
+        path,_=QFileDialog.getOpenFileName(self,'Open Node_Engine Project',str(directory if directory.is_dir() else ROOT),PROJECT_FILTER)
         if path: self.path.setText(path)
+
+    def activate_project(self, item):
+        if self.mode != 'new':
+            self.select_recent(item)
+            self.open_project()
 
     def browse_parent(self):
         parent=QFileDialog.getExistingDirectory(self,'Project parent directory',str(Path(self.directory.text()).parent))
@@ -487,8 +526,8 @@ class ProjectLauncher(QDialog):
     def open_project(self):
         if self.mode=='new': return self.create()
         try:
-            if not self.path.text().strip(): raise ValueError('Choose a .nen file or legacy project.json')
-            path=Path(self.path.text().strip()).expanduser().resolve(); project_snapshot(path)
+            path=project_location(self.path.text())
+            project_snapshot(path)
         except (OSError,ValueError,KeyError,TypeError) as error:
             self.show_error(f'Cannot open project: {error}'); return
         self.project_path=path; self.accept()

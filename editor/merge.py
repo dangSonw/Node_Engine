@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from .core.compiler import compile_graph
+from .core.assets import _file_digest
 from .core.dialogue import validate_dialogue
 from .core.document import save_json
 from .core.project_format import load_manifest, validate_manifest
@@ -20,6 +21,7 @@ from .core.switches import node_spec
 MISSING = object()
 # These collections have stable IDs. Choices and timed cues depend on position.
 ID_LISTS = {
+    '/scenes',
     '/features/gameplay/dialogue/lines', '/event_definitions',
     '/audio_assets', '/ui_assets', '/material_assets',
     '/sprite_assets', '/sprite_state_assets', '/tilemap_assets',
@@ -205,7 +207,8 @@ def _check_assets(root, manifest, documents):
     from .core import sprites
     from .core.asset_report import asset_report
 
-    for record in asset_report(root, manifest, documents).values():
+    records = asset_report(root, manifest, documents)
+    for record in records.values():
         if record.users and record.problems:
             raise ValueError(f"{record.path}: {', '.join(record.problems)}")
     checked = set()
@@ -218,44 +221,106 @@ def _check_assets(root, manifest, documents):
                 except ValueError as error:
                     raise ValueError(f"{sprite['texture']}: {error}") from error
                 checked.add(layout)
+    return [record.path for record in records.values() if record.users]
 
 
-def merge_projects(base, ours, theirs, *, apply=False):
-    """Merge scene and graph documents under one unchanged manifest into the local revision."""
+def _asset_guard(paths, references, keep_local):
+    """Compare referenced files without copying assets between revisions."""
+    def versions(relative):
+        files = [project_child(path.parent, relative) for path in paths]
+        return tuple(_file_digest(p) if p.is_file() else None for p in files)
+
+    expected = {}
+    conflicts = {}
+    for relative in sorted(references):
+        base, ours, theirs = expected[relative] = versions(relative)
+        if ours is None:
+            raise Conflict(f'{relative} — local asset disappeared during merge')
+        if theirs != base and ours != theirs:
+            if theirs is None:
+                reason = 'incoming deletion'
+            elif ours == base:
+                reason = 'incoming edit'
+            else:
+                reason = 'different local and incoming contents'
+            conflicts[relative] = reason
+
+    choices = set(keep_local)
+    unknown = choices - conflicts.keys()
+    if unknown:
+        raise ValueError('Expected an exact conflicting path for --keep-local-asset: ' + ', '.join(sorted(unknown)))
+    pending = [f'{path} ({reason})' for path, reason in conflicts.items() if path not in choices]
+    if pending:
+        raise Conflict('referenced assets:\n  ' + '\n  '.join(pending) +
+                       '\nResolve the files in version control or use --keep-local-asset PATH for each local choice.')
+
+    def verify():
+        for relative, digests in expected.items():
+            if versions(relative) != digests:
+                raise Conflict(f'{relative} — asset changed during merge')
+
+    return verify
+
+
+def merge_projects(base, ours, theirs, *, apply=False, merge_manifest=False, keep_local=()):
+    """Resolve scene identity before combining documents, then publish the manifest last."""
     paths = [Path(path).resolve() for path in (base, ours, theirs)]
     expected = {}
-
-    def read_sides(relative=None):
-        sources = paths if relative is None else [project_child(path.parent, relative) for path in paths]
-        return _read(sources[0]), _read(sources[1], expected), _read(sources[2])
-
-    manifests = read_sides()
-    manifest = manifests[1]
+    manifests = [_read(path, expected if index == 1 else None) for index, path in enumerate(paths)]
+    entries = []
     for path, data in zip(paths, manifests):
         validate_manifest(data, require_nen=path.suffix.lower() == '.nen')
-        if not _equal(data, manifest):
+        entries.append(_index(scene_entries(data), '/scenes'))
+        if not merge_manifest and not _equal(data, manifests[1]):
             raise ValueError('Resolve manifest differences before merging all scenes')
+    local = paths[1]
+    manifest = manifests[1]
+    if merge_manifest:
+        if any(m['version'] != 2 or m.get('project_id') != manifest.get('project_id') for m in manifests):
+            raise ValueError('Manifest merge requires three version 2 revisions of the same project')
+        manifest = _merge(*manifests, '')
+    merged = _index(scene_entries(manifest), '/scenes')
 
     registry = Registry()
     documents = {}
     changes = {}
-    for entry in scene_entries(manifest):
-        doc = documents[entry['id']] = {}
+    for sid in dict.fromkeys((*merged, *entries[0])):
+        doc = {}
         for kind in ('scene', 'graph'):
-            relative = entry[kind]
-            sides = read_sides(relative)
-            try:
-                doc[kind] = _combine(*sides, scene=kind == 'scene', registry=registry)
-            except Conflict as error:
-                raise Conflict(f'{relative}{error}') from error
-            if not _equal(doc[kind], sides[1]):
-                changes[entry['id']] = doc
+            sides = []
+            for index, branch in enumerate(entries):
+                if sid not in branch:
+                    sides.append(MISSING)
+                    continue
+                source = project_child(paths[index].parent, branch[sid][kind])
+                sides.append(_read(source, expected if index == 1 else None))
+            if any(side is MISSING for side in sides):
+                value = _merge(*sides, f'/scenes/{sid}/{kind}')
+                if value is MISSING:
+                    continue
+            else:
+                try:
+                    value = _combine(*sides, scene=kind == 'scene', registry=registry)
+                except Conflict as error:
+                    raise Conflict(f'{merged[sid][kind]}{error}') from error
+            doc[kind] = value
+            target = project_child(local.parent, merged[sid][kind])
+            if sid not in entries[1] or merged[sid][kind] != entries[1][sid][kind]:
+                # Never reuse unrelated files at incoming document paths.
+                if target in expected or target.exists():
+                    raise Conflict(f'/scenes/{sid}/{kind} — destination already exists: {target}')
+                expected[target] = None
+                changes[sid] = doc
+            elif not _equal(value, sides[1]):
+                changes[sid] = doc
+        if sid in merged:
+            documents[sid] = doc
 
-    local = paths[1]
     compile_project(project_snapshot(local, manifest, documents=documents))
-    _check_assets(local.parent, manifest, documents)
-    if apply and changes:
-        save_project_documents(local, manifest, changes, expected=expected)
+    references = _check_assets(local.parent, manifest, documents)
+    guard = _asset_guard(paths, references, keep_local)
+    if apply and (changes or not _equal(manifest, manifests[1])):
+        save_project_documents(local, manifest, changes, expected=expected, verify_assets=guard)
     return documents
 
 
@@ -267,17 +332,25 @@ def main(argv=None):
     parser.add_argument('--scene-id', help='Scene in the project (default: entry scene)')
     parser.add_argument('--output', type=Path, help='Write only after a successful merge and validation')
     parser.add_argument('--all-scenes', action='store_true', help='Read three manifests and merge all scenes and graphs')
+    parser.add_argument('--merge-manifest', action='store_true', help='Also merge version 2 scene entries')
+    parser.add_argument('--keep-local-asset', action='append', default=[], metavar='PATH',
+                        help='Accept the local file for one conflicting asset path, repeat for multiple files')
     parser.add_argument('--apply', action='store_true', help='With --all-scenes, save the validated result to ours')
     args = parser.parse_args(argv)
     if args.all_scenes and (args.project or args.output or args.scene_id is not None):
         parser.error('--all-scenes takes three manifests and excludes --project, --scene-id and --output')
     if args.apply and not args.all_scenes:
         parser.error('--apply requires --all-scenes')
+    if args.merge_manifest and not args.all_scenes:
+        parser.error('--merge-manifest requires --all-scenes')
+    if args.keep_local_asset and not args.all_scenes:
+        parser.error('--keep-local-asset requires --all-scenes')
     if args.scene_id and not args.project:
         parser.error('--scene-id requires --project')
     try:
         if args.all_scenes:
-            merge_projects(args.base, args.ours, args.theirs, apply=args.apply)
+            merge_projects(args.base, args.ours, args.theirs, apply=args.apply,
+                           merge_manifest=args.merge_manifest, keep_local=args.keep_local_asset)
             print(f'Merged into {args.ours}' if args.apply else 'Merge validated')
             return 0
         result = merge_documents(_read(args.base), _read(args.ours), _read(args.theirs),

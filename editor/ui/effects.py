@@ -3,7 +3,10 @@ from uuid import uuid4
 
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-    QFormLayout, QHBoxLayout, QPushButton, QSpinBox)
+    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox)
+
+from editor.core.feature_pipeline import validate_emitter_profile
+from editor.core.sprites import scene_assets
 
 
 EMITTER_PRESETS = {
@@ -20,6 +23,82 @@ EMITTER_PRESETS = {
 }
 DEFAULT_COLOR = [1, .48, .12]
 DEFAULT_SEED = 42
+
+
+class EmitterProfileDialog(QDialog):
+    def __init__(self, parent, entry):
+        super().__init__(parent)
+        self.setWindowTitle('Particle motion and lifetime')
+        form = QFormLayout(self)
+        self.burst = QSpinBox()
+        self.burst.setRange(0, 512)
+        self.burst.setValue(entry.get('burst', 0))
+        form.addRow('Particles at activation', self.burst)
+        self.sheet = QComboBox()
+        self.sheet.addItem('Soft circle', None)
+        for sprite in scene_assets(parent.scene):
+            self.sheet.addItem(f"{sprite['name']} ({sprite['columns']} × {sprite['rows']})", sprite['id'])
+        if 'sheet' in entry:
+            self.sheet.setCurrentIndex(self.sheet.findData(entry['sheet']))
+        form.addRow('Sprite sheet', self.sheet)
+        form.addRow(QLabel('Use commas between values. Clear a field to restore its default.'))
+        self.inputs = {}
+        for key, title, hint in (
+            ('fps', 'Loop rate (frames/s)', 'Once per lifetime'),
+            ('field', 'Field (X, Y, Z, radius, strength)', 'Positive pulls, negative pushes'),
+            ('acceleration', 'Extra acceleration (X, Y, Z)', '0, 0, 0'),
+            ('floor_y', 'Floor height (world Y)', 'No floor'),
+            ('bounce', 'First bounce (0–1)', '0'),
+            ('size_curve', 'Radius multipliers (0–10)', '0.6, 1.2'),
+            ('opacity_curve', 'Opacity multipliers (0–1)', '1, 0'),
+        ):
+            field = QLineEdit()
+            field.setPlaceholderText(hint)
+            if key in entry:
+                value = entry[key]
+                field.setText(', '.join(map(str, value)) if isinstance(value, list) else str(value))
+            form.addRow(title, field)
+            self.inputs[key] = field
+        form.addRow(QLabel('Curves use 2–16 evenly spaced samples from birth to death.'))
+        self.sheet.currentIndexChanged.connect(self.inputs['fps'].setEnabled)
+        self.inputs['fps'].setEnabled(bool(self.sheet.currentData()))
+        self.error = QLabel()
+        form.addRow(self.error)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.entry = entry
+
+    def accept(self):
+        candidate = self.entry.copy()
+        if self.sheet.currentData():
+            candidate['sheet'] = self.sheet.currentData()
+        else:
+            candidate.pop('sheet', None)
+        if 'burst' in candidate or self.burst.value():
+            candidate['burst'] = self.burst.value()
+        try:
+            for key, field in self.inputs.items():
+                text = field.text().strip()
+                if not text or not field.isEnabled():
+                    candidate.pop(key, None)
+                else:
+                    if key in ('floor_y', 'bounce', 'fps'):
+                        value = float(text)
+                    else:
+                        value = [float(x) for x in text.split(',')]
+                    if value != candidate.get(key):
+                        candidate[key] = value
+            if 'floor_y' in self.entry and 'floor_y' not in candidate:
+                candidate.pop('bounce', None)
+            validate_emitter_profile(candidate)
+        except ValueError as error:
+            self.error.setText(str(error))
+            return
+        self.entry.clear()
+        self.entry.update(candidate)
+        super().accept()
 
 
 class EffectsDialog(QDialog):
@@ -51,7 +130,12 @@ class EffectsDialog(QDialog):
         self.seed.setRange(0, 1_000_000)
         self.seed.setValue(DEFAULT_SEED)
         self.seed.setToolTip('Reuse a seed to repeat the launch directions, or change it to vary the pattern.')
-        form.addRow('Random seed', self.seed)
+        self.profile = QPushButton('Motion and lifetime…')
+        self.profile.clicked.connect(self.edit_profile)
+        row = QHBoxLayout()
+        row.addWidget(self.seed)
+        row.addWidget(self.profile)
+        form.addRow('Random seed', row)
         self.fields={}
         for key,title,lo,hi,default in [('radius','Radius / half extent',.01,100,.3),('opacity','Opacity',0,1,.75),
                 ('rate','Particles per second',0,256,24),('lifetime','Lifetime (s)',.05,20,1.5),('speed','Initial speed',0,100,2),
@@ -89,6 +173,11 @@ class EffectsDialog(QDialog):
         for field in self.rgb:
             field.valueChanged.connect(self.match_preset)
 
+    def edit_profile(self):
+        dialog = EmitterProfileDialog(self, self.entries[self.current])
+        dialog.exec()
+        dialog.deleteLater()
+
     def apply_preset(self, name):
         if not self.preset.isEnabled() or name not in EMITTER_PRESETS:
             return
@@ -122,6 +211,7 @@ class EffectsDialog(QDialog):
         kind = self.kind.currentData() if active else None
         self.preset.setEnabled(kind == 'emitter')
         self.seed.setEnabled(kind == 'emitter')
+        self.profile.setEnabled(kind == 'emitter')
         for k in ('rate','speed','gravity'):self.fields[k][0].setEnabled(kind=='emitter')
         for k in ('lifetime','softness'):self.fields[k][0].setEnabled(kind in ('emitter','trail'))
         self.fields['density'][0].setEnabled(kind=='fog')

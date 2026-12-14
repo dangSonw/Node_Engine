@@ -17,6 +17,7 @@ from .scene import asset_path, validate_scene
 
 MODELS = ('.gltf', '.glb')
 MEDIA = {
+    '.nodescp': 'NodeSCP Recipe',
     **dict.fromkeys(MODELS, 'Model'),
     **dict.fromkeys(audio.EXTENSIONS + ('.m4a', '.aac', '.opus'), 'Audio'),
     **dict.fromkeys(('.mp4', '.webm', '.mov', '.avi', '.mkv', '.m4v', '.ogv'), 'Video'),

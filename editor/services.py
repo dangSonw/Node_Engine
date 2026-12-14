@@ -30,12 +30,12 @@ class BuildService(QObject):
         self.cancelled = False
         self._diagnostic_buffer = ''
 
-    def start(self, project_path, graph, scene, snapshot=None, *, android=False):
+    def start(self, project_path, graph, scene, snapshot=None, *, android=False, android_args=()):
         if self.busy:
             return
         request = Path(project_path).parent / "generated/build-request.json"
         save_json(request, snapshot if snapshot is not None else {"graph": graph, "scene": scene})
-        worker = (["editor.android_build",str(project_path),"--request",str(request)] if android else
+        worker = (["editor.android_build",str(project_path),"--request",str(request),*android_args] if android else
                   ["editor.build_worker","--request",str(request),"--project",str(project_path)])
         self.start_worker(worker)
 

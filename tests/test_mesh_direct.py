@@ -47,6 +47,69 @@ def test_primitive_vertex_seams_and_glb_roundtrip(tmp_path, shape):
         assert geometry.is_watertight
 
 
+@pytest.mark.parametrize('shape,count,triangles', [
+    ('Tetrahedron', 4, 4), ('Octahedron', 6, 8), ('Dodecahedron', 20, 36), ('Icosahedron', 12, 20)])
+def test_platonic_solids_are_closed_and_editable(tmp_path, shape, count, triangles):
+    source = primitive_asset(tmp_path, shape)
+    assert source == primitive_asset(tmp_path, shape, 9)
+    mesh = open_mesh(tmp_path, source)
+    assert len(mesh.points) == count and len(mesh.faces) == triangles
+    assert np.allclose(np.linalg.norm(mesh.points, axis=1), .5)
+    assert mesh.uv.min() >= 0 and mesh.uv.max() <= 1
+    geometry = read_geometry(tmp_path, {'mesh': source})
+    geometry.merge_vertices()
+    assert geometry.is_watertight and geometry.is_volume
+
+
+def test_texture_coordinates_preserve_split_seams_and_other_attributes(tmp_path):
+    source = primitive_asset(tmp_path, 'Sphere', 12)
+    mesh = open_mesh(tmp_path, source)
+    u, v = mesh.uv.T
+    mesh.set_uv_matrix(mesh.transformed_uv([2, -1], 90, [.25, .75], [0, 0]))
+    assert np.allclose(mesh.uv, np.column_stack((v + .25, 2 * u + .75)))
+    edited = open_mesh(tmp_path, mesh.save(tmp_path))
+    assert np.array_equal(edited.uv, mesh.uv)
+    for field in ('normals', 'vertices', 'indices'):
+        assert np.array_equal(getattr(edited, field), getattr(mesh, field))
+    assert np.array_equal(open_mesh(tmp_path, source).uv, mesh.original_uv)
+    edited.points[0] += [.01, .01, .01]
+    assert np.array_equal(open_mesh(tmp_path, edited.save(tmp_path)).uv, mesh.uv)
+
+
+def test_uv_dialog_undo_and_geometry_move(app, tmp_path):
+    from editor.ui.mesh_direct import DirectMeshDialog
+    mesh = open_mesh(tmp_path, primitive_asset(tmp_path, 'Box'))
+    dialog = DirectMeshDialog(tmp_path, mesh)
+    try:
+        save = dialog.buttons.button(QDialogButtonBox.Save)
+        assert not save.isEnabled() and mesh.uv is None
+        dialog.uv_fields[0].setValue(0)
+        dialog.apply_uv.click()
+        assert dialog.error.text() and not dialog.history.canUndo()
+        dialog.uv_fields[0].setValue(2)
+        dialog.apply_uv.click()
+        assert save.isEnabled()
+        uv = mesh.uv.copy()
+        assert np.allclose(uv.min(axis=0), [-.5, 0]) and np.allclose(uv.max(axis=0), [1.5, 1])
+        a, b, c = uv[mesh.indices].transpose(1, 0, 2)
+        assert np.allclose(abs(np.linalg.det(np.stack([b-a, c-a], axis=1))), 2)
+        dialog.move_by([.05, 0, 0])
+        dialog.history.undo()
+        assert np.array_equal(mesh.points, mesh.original) and save.isEnabled()
+        dialog.history.undo()
+        assert mesh.uv is None and not save.isEnabled()
+        dialog.history.redo()
+        assert np.array_equal(mesh.uv, uv) and save.isEnabled()
+        dialog.history.redo()
+        save.click()
+        reopened = open_mesh(tmp_path, dialog.relative)
+        assert np.array_equal(reopened.uv, uv)
+        assert np.array_equal(reopened.vertices, mesh.points[mesh.groups])
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 def test_edited_sphere_shares_normals_at_pole_and_adjacent_uv_seam(tmp_path):
     mesh = open_mesh(tmp_path, primitive_asset(tmp_path, 'Sphere', 32))
     pole = mesh.points[:, 1].argmax()

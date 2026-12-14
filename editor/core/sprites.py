@@ -1,4 +1,4 @@
-"""Scene-owned PNG/JPEG sprite atlases. Frames run left to right, top to bottom."""
+"""Scene-owned sprites. WebP imports become editable PNG atlases on all hosts."""
 from copy import deepcopy
 from pathlib import PurePosixPath
 import re
@@ -41,7 +41,9 @@ def validate_assets(values):
         pivot = value['pivot']
         if not isinstance(pivot, list) or len(pivot) != 2 or any(not finite_number(v) or not 0 <= v <= 1 for v in pivot):
             raise ValueError('Sprite pivot requires two numbers between 0 and 1')
-        if value['filter'] not in ('nearest', 'linear'): raise ValueError('Invalid sprite filter')
+        if value['filter'] not in ('nearest', 'linear', 'trilinear'): raise ValueError('Invalid sprite filter')
+        if value['filter'] == 'trilinear' and value['columns'] * value['rows'] != 1:
+            raise ValueError('Trilinear filtering requires a single sprite to avoid bleeding between atlas frames')
         result[sid] = value
     return result
 
@@ -67,10 +69,27 @@ def binding(sid):
     return dict(asset=sid, frame=0, flip_x=False, flip_y=False) if sid else None
 
 
+def validate_effects(effects):
+    limits = dict(cool=(0, 1), glow=(0, 8), point_gain=(0, 8), phase=(-1e9, 1e9), edge=(-1, 1))
+    if not isinstance(effects, dict) or set(effects) != set(limits) | {'ink', 'displacement', 'frequency'}:
+        raise ValueError('Invalid sprite effects')
+    if type(effects['ink']) is not bool:
+        raise ValueError('Sprite ink must be boolean')
+    for key, (low, high) in limits.items():
+        if not finite_number(effects[key]) or not low <= effects[key] <= high:
+            raise ValueError(f'Invalid sprite effect {key}')
+    for key, limit in [('displacement', 1), ('frequency', 4096)]:
+        pair = effects[key]
+        if not isinstance(pair, list) or len(pair) != 2 or any(not finite_number(x) or abs(x) > limit for x in pair):
+            raise ValueError(f'Invalid sprite effect {key}')
+
+
 def validate_binding(value, assets):
     if value is None: return
-    if not isinstance(value, dict) or set(value) != {'asset', 'frame', 'flip_x', 'flip_y'}:
+    if not isinstance(value, dict) or set(value) - {'effects'} != {'asset', 'frame', 'flip_x', 'flip_y'}:
         raise ValueError('Sprite binding requires asset, frame, flip_x and flip_y')
+    if 'effects' in value:
+        validate_effects(value['effects'])
     if not isinstance(value['asset'], str) or value['asset'] not in assets:
         raise ValueError('Sprite binding references an unknown asset')
     asset = assets[value['asset']]
@@ -93,21 +112,32 @@ def put_asset(scene, asset):
     return validate_scene(result)
 
 
-def inspect_texture(path, asset=None):
+def _read_image(path, asset=None, *, allow_webp=False):
     from pathlib import Path
     from PySide6.QtGui import QImageReader
     path = Path(path)
-    if path.suffix.lower() not in ('.png', '.jpg', '.jpeg') or not 0 < path.stat().st_size <= 64*1024*1024:
-        raise ValueError('Sprite requires a PNG/JPEG file of at most 64 MiB')
+    webp = allow_webp and path.suffix.lower() == '.webp'
+    if not (webp or path.suffix.lower() in ('.png', '.jpg', '.jpeg')) or not 0 < path.stat().st_size <= 64*1024*1024:
+        raise ValueError('Sprite requires a supported image file of at most 64 MiB')
     reader = QImageReader(str(path)); reader.setDecideFormatFromContent(True)
     size = reader.size()
-    if bytes(reader.format()).lower() not in (b'png', b'jpeg', b'jpg') or not (0 < size.width() <= 8192 and
+    formats = (b'webp',) if webp else (b'png', b'jpeg', b'jpg')
+    if bytes(reader.format()).lower() not in formats or not (0 < size.width() <= 8192 and
             0 < size.height() <= 8192 and size.width()*size.height()*4 <= 64*1024*1024):
         raise ValueError('Sprite image is invalid or exceeds 8192 per axis / 64 MiB decoded')
     if asset and (size.width() % asset['columns'] or size.height() % asset['rows']):
         raise ValueError('Sprite grid must divide texture dimensions exactly')
-    if reader.read().isNull(): raise ValueError('Cannot decode sprite texture: ' + reader.errorString())
-    return size.width(), size.height()
+    if webp and reader.imageCount() > 1:
+        raise ValueError('Import a static WebP or use a sprite sheet for animation')
+    image = reader.read()
+    if image.isNull() or image.size() != size:
+        raise ValueError('Cannot decode sprite texture: ' + reader.errorString())
+    return image
+
+
+def inspect_texture(path, asset=None):
+    image = _read_image(path, asset)
+    return image.width(), image.height()
 
 
 def texture_file(root, asset):
@@ -124,16 +154,34 @@ def import_texture(scene, project_root, source):
     from pathlib import Path
     import shutil
     root, source = Path(project_root).resolve(), Path(source).resolve()
-    inspect_texture(source)
+    image = _read_image(source, allow_webp=True)
+    webp = source.suffix.lower() == '.webp'
     asset = new_asset('', source.stem)
-    relative = Path('assets/sprites') / (asset['id'] + source.suffix.lower())
+    relative = Path('assets/sprites') / (asset['id'] + ('.png' if webp else source.suffix.lower()))
     target = root / relative
     if not target.resolve().is_relative_to(root): raise ValueError('Sprite destination escapes project directory')
     asset['texture'] = relative.as_posix()
     result = put_asset(scene, asset)
     target.parent.mkdir(parents=True, exist_ok=True)
     # Unique IDs keep existing project files intact.
-    with source.open('rb') as src, target.open('xb') as dst: shutil.copyfileobj(src, dst)
+    with target.open('xb') as dst:
+        try:
+            if webp:
+                from PySide6.QtCore import QBuffer, QIODevice
+                buffer = QBuffer()
+                if not buffer.open(QIODevice.WriteOnly) or not image.save(buffer, 'PNG'):
+                    raise ValueError('Could not convert WebP to an editable sprite')
+                if buffer.size() > 64*1024*1024:
+                    raise ValueError('Converted PNG exceeds the 64 MiB sprite limit')
+                dst.write(buffer.data())
+            else:
+                with source.open('rb') as src:
+                    shutil.copyfileobj(src, dst)
+            dst.flush()
+        except (OSError, ValueError):
+            dst.close()
+            target.unlink(missing_ok=True)
+            raise
     return result, asset['id']
 
 

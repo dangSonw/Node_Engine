@@ -115,6 +115,11 @@ class SoundLibraryDialog(QDialog):
         self.result_scene=deepcopy(scene); self.root=root
         layout=QVBoxLayout(self); self.list=QListWidget(); layout.addWidget(self.list)
         row=QHBoxLayout()
+        preview = QPushButton('Preview…')
+        preview.setEnabled(False)
+        preview.clicked.connect(self.preview)
+        self.list.currentRowChanged.connect(lambda i: preview.setEnabled(i >= 0))
+        row.addWidget(preview)
         for label,fn in [('Import Sound…',self.choose),('Rename…',self.rename),('Remove',self.remove),
                          ('Contact sounds…',self.edit_contacts)]:
             button=QPushButton(label); button.clicked.connect(fn); row.addWidget(button)
@@ -132,6 +137,12 @@ class SoundLibraryDialog(QDialog):
             item=QListWidgetItem(a['name']); item.setData(Qt.UserRole,a['id']); item.setToolTip(a['file']); self.list.addItem(item)
             if a['id']==selected: self.list.setCurrentItem(item)
         if self.list.currentRow()<0 and self.list.count(): self.list.setCurrentRow(0)
+
+    def preview(self):
+        from .media_preview import preview_media
+        item = self.list.currentItem()
+        if item:
+            preview_media(self, self.root, item.toolTip(), self.result_scene)
 
     def choose(self):
         path,_=QFileDialog.getOpenFileName(self,'Import Sound',str(self.root),'Sounds (*.wav *.ogg *.mp3 *.flac)')

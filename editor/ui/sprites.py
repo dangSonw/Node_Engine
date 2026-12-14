@@ -5,10 +5,66 @@ from pathlib import Path
 from uuid import uuid4
 from PySide6.QtCore import QBuffer, QIODevice, Qt
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
     QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QVBoxLayout)
 from editor.core import sprites
 from .pixel_art import PixelArtDialog
+
+
+class SpriteEffectsDialog(QDialog):
+    def __init__(self, binding, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('Sprite effects')
+        self.binding = deepcopy(binding)
+        current = binding.get('effects', {})
+        form = QFormLayout(self)
+        self.ink = QCheckBox('Ink shading')
+        self.ink.setChecked(current.get('ink', False))
+        form.addRow(self.ink)
+        self.fields = {}
+        for key, label, low, high, initial in [
+                ('cool', 'Cool mix', 0, 1, 0.), ('glow', 'Warm glow', 0, 8, 0.),
+                ('point_gain', 'Point gain', 0, 8, 1.),
+                ('displacement', 'UV displacement', -1, 1, [0., 0.]),
+                ('frequency', 'Frequency (radians)', -4096, 4096, [0., 0.]),
+                ('phase', 'Phase (radians)', -1e9, 1e9, 0.), ('edge', 'Edge weight', -1, 1, 0.)]:
+            row = QHBoxLayout()
+            values = current.get(key, initial)
+            fields = []
+            for index, value in enumerate(values if isinstance(values, list) else [values]):
+                field = QDoubleSpinBox()
+                field.setDecimals(6)
+                field.setRange(low, high)
+                field.setSingleStep(.001 if key == 'displacement' else .05)
+                field.setValue(value)
+                axis = (' X', ' Y')[index] if isinstance(values, list) else ''
+                field.setAccessibleName(label + axis)
+                row.addWidget(field)
+                fields.append(field)
+            self.fields[key] = fields
+            form.addRow(label, row)
+        hint = QLabel('Edge weight ranges from −1 (left) to +1 (right). Zero applies the wave everywhere. '
+                      'Set Sprite Wave and Set Sprite Lighting can animate these values during play.')
+        hint.setWordWrap(True)
+        form.addRow(hint)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel | QDialogButtonBox.Reset)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        buttons.button(QDialogButtonBox.Reset).clicked.connect(self.reset_effects)
+        form.addRow(buttons)
+
+    def reset_effects(self):
+        self.binding.pop('effects', None)
+        super().accept()
+
+    def accept(self):
+        effects = {'ink': self.ink.isChecked()}
+        for key, fields in self.fields.items():
+            values = [field.value() for field in fields]
+            effects[key] = values if len(values) == 2 else values[0]
+        sprites.validate_effects(effects)
+        self.binding['effects'] = effects
+        super().accept()
 
 
 class SpriteAssetDialog(QDialog):
@@ -27,7 +83,8 @@ class SpriteAssetDialog(QDialog):
         for label, field in zip(('Pivot X', 'Pivot Y'), self.pivot):
             field.setAccessibleName('Sprite ' + label); row.addWidget(QLabel(label)); row.addWidget(field)
         form.addRow('Pivot (0–1, from bottom left)', row)
-        self.filter = QComboBox(); self.filter.addItems(['nearest', 'linear']); self.filter.setCurrentText(asset['filter'])
+        self.filter = QComboBox(); self.filter.addItems(['nearest', 'linear', 'trilinear']); self.filter.setCurrentText(asset['filter'])
+        self.filter.setToolTip('Trilinear uses mipmaps for single-frame images viewed at a distance.')
         form.addRow('Filter', self.filter)
         note = QLabel('Frames start at 0, from left to right and top to bottom. The grid must divide the image exactly.')
         note.setWordWrap(True); form.addRow(note)
@@ -85,7 +142,7 @@ class SpriteLibraryDialog(QDialog):
         if self.list.currentRow() < 0 and self.list.count(): self.list.setCurrentRow(0)
 
     def create(self):
-        path, _ = QFileDialog.getOpenFileName(self, 'Import Sprite Image', str(self.project_root), 'Images (*.png *.jpg *.jpeg)')
+        path, _ = QFileDialog.getOpenFileName(self, 'Import Sprite Image', str(self.project_root), 'Images (*.png *.jpg *.jpeg *.webp)')
         if path: self.import_image(path)
 
     def import_image(self, path):

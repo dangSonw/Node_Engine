@@ -4,6 +4,8 @@ from copy import deepcopy
 import json
 
 from editor.core.app_widgets import insert_widget, WIDGETS
+from editor.core import game_hud
+from editor.core.functions import function_scope
 from editor.core.feature_pipeline import WEATHER_CONTROLS
 from editor.core.prefabs import record_instance_write
 from editor.core.profile_mesh import profile_file, profile_settings
@@ -14,44 +16,67 @@ from editor.ui.events import EventsCommand
 from editor.ui.graph import class_name
 from editor.ui.functions import FunctionsCommand
 from .chapter import add_event, check_timeline_clips, set_cutscene, set_dialogue
+from .graph_text import GraphText, check_expansion
+from .function_text import define_function
 from .scene_assets import SceneAssets
+from . import asset_library, body_commands, scene_commands
+from . import motion_sound, shape_edits
+from .scene_text import parse_edit
+from editor.core.graph_prune import prune_graph
+from editor.core.node_catalog import modes
+from editor.core.compact_nodes import _default_label
 
 
 # Optional fields are suffixed with '?' in the protocol description.
 TRANSFORM = 'name? position? rotation? scale? parent?'
 PROFILE_BATCH_BYTES = 64 * 1024 * 1024
 OPERATIONS = {
+    **motion_sound.OPERATIONS,
+    **shape_edits.OPERATIONS,
+    **game_hud.OPERATIONS, **scene_commands.OPERATIONS,
+    **asset_library.OPERATIONS, **body_commands.OPERATIONS,
+    'graph': 'code',
+    'function.add': 'code',
+    'graph.prune': 'named? merge? inline?',
+    'node.mode': 'id type values?',
     'node.add': 'id type values? position?', 'node.set': 'id values',
     'node.remove': 'id', 'wire.connect': 'from to', 'wire.disconnect': 'from to',
     'entity.put': 'id properties', 'variable.set': 'name value',
-    'primitive.add': f'id shape segments? material? solid? {TRANSFORM}',
+    'primitive.add': f'id shape segments? material? solid? body? {TRANSFORM}',
     'profile.add': f'id mode profile path? detail? material? {TRANSFORM}',
     'profile.set': 'id mode? profile? path? detail?',
     'mesh.move': 'id source kind number offset',
     'animation.set': 'id source clip tracks create?',
     'event.add': 'id name parameters?', 'cutscene.set': 'cues', 'dialogue.set': 'dialogue',
-    'weather.set': 'weather',
+    'weather.set': 'weather', 'atmosphere.set': 'atmosphere',
     'sprite.add': (f'id texture asset? {TRANSFORM} width? height? columns? rows? pivot? filter? '
                    'frame? flip_x? flip_y? sorting_layer? sorting_order?'),
     'ui.put': 'id name rml', 'widget.add': 'template widget asset?',
 }
 
 
-def update_graph(graph, registry, op, args):
+def update_graph(graph, registry, op, args, *, nodes=None, edges=None):
     if op.startswith('wire.'):
         edge = {side: args[side] for side in ('from', 'to')}
         if not all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(p, str) for p in pair)
                    for pair in edge.values()):
             raise ValueError('Wire endpoints must be [node ID, port name]')
+        key = (tuple(edge['from']), tuple(edge['to']))
         if op == 'wire.disconnect':
             graph['links'].remove(edge)
+            if edges is not None:
+                edges.discard(key)
+        elif edges is not None:
+            if key not in edges:
+                graph['links'].append(edge)
+                edges.add(key)
         elif edge not in graph['links']:
             graph['links'].append(edge)
         return
     nid = args['id']
     if not isinstance(nid, str):
         raise ValueError('Node ID must be a string')
-    node = next((n for n in graph['nodes'] if n['id'] == nid), None)
+    node = nodes.get(nid) if nodes is not None else next((n for n in graph['nodes'] if n['id'] == nid), None)
     if op == 'node.add':
         if node is not None:
             raise ValueError(f'Duplicate node ID {nid}')
@@ -63,8 +88,23 @@ def update_graph(graph, registry, op, args):
             raise ValueError('Expected two finite coordinates')
         node = dict(id=nid, type=spec.id, values={}, position=pos)
         graph['nodes'].append(node)
+        if nodes is not None:
+            nodes[nid] = node
     elif node is None:
         raise ValueError(f'Unknown node {nid}')
+    if op == 'node.mode':
+        previous = registry[node['type']]
+        kind = args['type']
+        choices = modes(registry, previous, registry.nodes.values())
+        spec = next((s for s in choices if kind in (s.id, s.name)), None)
+        if not spec or node.get('code'):
+            raise ValueError(f'{nid}: choose a mode from the same family on a node without embedded code')
+        old_inputs = {(p.name, p.type) for p in previous.data_inputs}
+        node['values'] = {p.name: node['values'][p.name] for p in spec.data_inputs
+                          if (p.name, p.type) in old_inputs and p.name in node['values']}
+        if _default_label(node, registry) and previous.id != spec.id:
+            node.pop('label', None)
+        node['type'] = spec.id
     if op == 'node.remove':
         graph['nodes'].remove(node)
         graph['links'] = [e for e in graph['links'] if nid not in (e['from'][0], e['to'][0])]
@@ -124,6 +164,28 @@ class ProfileEdits:
 
 
 def update_scene(scene, op, args, scene_assets, profiles):
+    if op in ('primitive.add', 'profile.add', 'mesh.instances', 'geometry.set', 'parallax.set'):
+        material = args.get('material')
+        if isinstance(material, str) and material.startswith('#'):
+            args = dict(args, material=scene_commands.color_material(scene, material))
+    if op in shape_edits.OPERATIONS:
+        return shape_edits.apply_operation(scene, args, scene_assets)
+    if op in game_hud.OPERATIONS:
+        # Refer to a library import from this same batch with @assetId.
+        for field in ('icon', 'activeIcon', 'emptyIcon'):
+            path = args.get(field)
+            if isinstance(path, str) and path.startswith('@'):
+                record = scene.get('library_assets', {}).get(path[1:])
+                if not record or record['kind'] != '2D':
+                    raise ValueError(f'Unknown image asset: {path}')
+                args = dict(args, **{field:record['path']})
+        return game_hud.apply_operation(scene, args)
+    if op in asset_library.OPERATIONS:
+        return asset_library.apply_operation(scene, args, scene_assets)
+    if op in scene_commands.OPERATIONS:
+        return scene_commands.apply_operation(scene, args, scene_assets)
+    if op in body_commands.OPERATIONS:
+        return body_commands.apply_operation(scene, args)
     if op == 'mesh.move':
         return scene_assets.move_mesh(scene, args)
     if op == 'animation.set':
@@ -134,15 +196,17 @@ def update_scene(scene, op, args, scene_assets, profiles):
         set_cutscene(scene, args['cues'])
     elif op == 'dialogue.set':
         set_dialogue(scene, args['dialogue'])
-    elif op == 'weather.set':
-        weather = args['weather']
-        if weather is None:
-            scene.get('features', {}).get('3d', {}).pop('weather', None)
+    elif op in ('weather.set', 'atmosphere.set'):
+        feature = op.split('.')[0]
+        settings = args[feature]
+        if settings is None:
+            scene.get('features', {}).get('3d', {}).pop(feature, None)
         else:
-            allowed = {'kind', 'intensity_variable', 'lightning', 'zones', *WEATHER_CONTROLS}
-            if not isinstance(weather, dict) or weather.keys() - allowed:
-                raise ValueError('Expected weather settings from describe or null to disable weather')
-            scene.setdefault('features', {}).setdefault('3d', {})['weather'] = weather
+            allowed = ({'preset', 'fog', 'cycle_seconds'} if feature == 'atmosphere'
+                       else {'kind', 'intensity_variable', 'lightning', 'zones', *WEATHER_CONTROLS})
+            if not isinstance(settings, dict) or settings.keys() - allowed:
+                raise ValueError(f'Expected {feature} settings from describe or null to disable {feature}')
+            scene.setdefault('features', {}).setdefault('3d', {})[feature] = settings
     elif op in ('entity.put', 'primitive.add', 'sprite.add', 'profile.add', 'profile.set'):
         eid = args['id']
         entity = next((e for e in scene['entities'] if e['id'] == eid), None)
@@ -191,26 +255,34 @@ def wire_set(graph):
 
 def commit_graph(adapter, before, after):
     graph = adapter.graph
-    objects = {n.get_property('stable_id'): n for n in graph.all_nodes()}
+    objects = {n.model.custom_properties['stable_id']: n for n in graph.all_nodes()}
     old = {n['id']: n for n in before['nodes']}
     new = {n['id']: n for n in after['nodes']}
     old_edges, new_edges = wire_set(before), wire_set(after)
-    for (src, out), (dst, inp) in sorted(old_edges - new_edges):
+    replaced = {key for key in old.keys() & new.keys() if old[key]['type'] != new[key]['type']}
+    preserved = {edge for edge in old_edges & new_edges
+                 if edge[0][0] not in replaced and edge[1][0] not in replaced}
+    for (src, out), (dst, inp) in sorted(old_edges - preserved):
         objects[src].outputs()[out].disconnect_from(objects[dst].inputs()[inp])
-    for nid in old.keys() - new.keys():
+    for nid in (old.keys() - new.keys()) | replaced:
         graph.delete_node(objects.pop(nid))
     for nid, data in new.items():
-        if nid in old and old[nid]['type'] != data['type']:
-            raise ValueError('Use a fresh ID for a different node type')
-        if nid not in old:
+        if old.get(nid) == data:
+            continue
+        if nid not in objects:
             spec = adapter.registry[data['type']]
-            obj = graph.create_node('obsidian.' + class_name(spec), pos=data['position'], selected=False)
+            obj = graph.create_node('obsidian.' + class_name(spec), name=data.get('label'),
+                                    pos=data['position'], selected=False)
             obj.set_property('stable_id', nid, push_undo=False)
             objects[nid] = obj
         for name, value in data['values'].items():
-            if objects[nid].get_property('value_' + name) != value:
-                objects[nid].set_property('value_' + name, value)
-    for (src, out), (dst, inp) in sorted(new_edges - old_edges):
+            obj = objects[nid]
+            if nid not in old or nid in replaced:
+                # A new node's own undo command already owns its initial pin values.
+                obj.model.custom_properties['value_' + name] = deepcopy(value)
+            elif obj.get_property('value_' + name) != value:
+                obj.set_property('value_' + name, value)
+    for (src, out), (dst, inp) in sorted(new_edges - preserved):
         source, target = objects[src].outputs()[out], objects[dst].inputs()[inp]
         source.connect_to(target)
         if target not in source.connected_ports():
@@ -232,6 +304,7 @@ def batch_changes(old_graph, graph, old_scene, scene, files):
         return {item['id']: item for item in items}
 
     compare('nodes', by_id(old_graph['nodes']), by_id(graph['nodes']))
+    compare('functions', by_id(old_graph.get('functions', [])), by_id(graph.get('functions', [])))
     compare('events', by_id(old_graph.get('event_definitions', [])), by_id(graph.get('event_definitions', [])))
     old_edges, new_edges = wire_set(old_graph), wire_set(graph)
     if old_edges != new_edges:
@@ -239,23 +312,42 @@ def batch_changes(old_graph, graph, old_scene, scene, files):
             return [{'from': list(source), 'to': list(target)} for source, target in sorted(edges)]
         changes['wires'] = dict(added=endpoints(new_edges - old_edges), removed=endpoints(old_edges - new_edges))
     compare('variables', old_scene['variables'], scene['variables'])
-    for group, name in (('3d', 'weather'), ('3d', 'cutscene'), ('gameplay', 'dialogue')):
+    for group, name in (('3d', 'weather'), ('3d', 'atmosphere'), ('3d', 'cutscene'), ('gameplay', 'dialogue'),
+                        ('gameplay', 'contact_sounds')):
         old = old_scene.get('features', {}).get(group, {}).get(name)
         new = scene.get('features', {}).get(group, {}).get(name)
         if old != new:
             changes[name] = dict(before=old, after=new)
-    for section in ('entities', 'ui_assets', 'sprite_assets'):
+    for section in ('entities', 'ui_assets', 'sprite_assets', 'audio_assets', 'material_assets'):
         compare(section, by_id(old_scene.get(section, [])), by_id(scene.get(section, [])))
+    compare('library_assets', old_scene.get('library_assets', {}), scene.get('library_assets', {}))
+    def other_features(source):
+        return {k: v for k, v in source.get('features', {}).get('3d', {}).items()
+                if k not in ('weather', 'atmosphere', 'cutscene')}
+    compare('features_3d', other_features(old_scene), other_features(scene))
     if files:
         changes['files'] = dict(added=sorted(files))
     return changes
 
 
-def apply_batch(window, operations, function=None, label='NodeSCP edit', *, preview=False):
+def apply_batch(window, operations, function=None, label='NodeSCP edit', *, preview=False, before=None,
+                replay=False):
+    if isinstance(operations, str):
+        operations = parse_edit(operations, OPERATIONS)
     if not isinstance(operations, list) or not 1 <= len(operations) <= 512 or not entity_text(label, 128):
         raise ValueError('Supply 1–512 operations and a short undo label')
-    before = window.adapter.document()
-    document, scene = deepcopy(before), deepcopy(window.scene)
+    if before is None:
+        before = window.adapter.document()
+    # Main-graph edits append/remove links, replace whole pin values and
+    # append event definitions. Nested literal values are never edited in place.
+    if function is None:
+        document = dict(before, links=list(before['links']), nodes=[
+            dict(node, values=node['values'].copy()) for node in before['nodes']])
+        if 'event_definitions' in before:
+            document['event_definitions'] = list(before['event_definitions'])
+    else:
+        document = deepcopy(before)
+    scene = deepcopy(window.scene)
     old_graph, graph = before, document
     registry = window.adapter.registry
     if function is not None:
@@ -267,20 +359,26 @@ def apply_batch(window, operations, function=None, label='NodeSCP edit', *, prev
         graph = document['functions'][index]['graph']
         registry = scoped_registry(registry, document['functions'], function, document.get('event_definitions', []))
     assets = SceneAssets(window.project_path.parent)
-    elements = prepare_operations(operations, graph, registry, scene, assets, function)
-    compile_project(window.snapshot_project(scene=scene, graph=document))
+    protected = {nid for sid, nid in window.graph_debugger.entries() if sid == window.scene_id}
+    elements = prepare_operations(operations, graph, registry, scene, assets, function, protected)
+    program = compile_project(window.snapshot_project(scene=scene, graph=document, preview=replay))
     check_timeline_clips(scene, window.scene, operations, document.get('event_definitions', []), assets)
+    motion_sound.check_assets(scene, operations, assets)
     files = assets.pending_files(scene)
+    if replay:
+        return program, files
     if preview:
         changes = batch_changes(old_graph, graph, window.scene, scene, files)
         return dict(valid=True, changes=changes, elements=elements)
-    if document == before and scene == window.scene:
+    changed = document != before or scene != window.scene
+    if not changed and not files:
         return elements
     with ExitStack() as rollback:
         assets.install(files, rollback)
-        commit_batch(window, function, label, before, document, scene)
+        if changed:
+            commit_batch(window, function, label, before, document, scene)
         rollback.pop_all()
-    if assets.meshes or assets.animations.copies:
+    if assets.meshes or assets.animations.copies or assets.library_files:
         try:
             window.refresh_assets()
         except OSError as error:
@@ -288,19 +386,66 @@ def apply_batch(window, operations, function=None, label='NodeSCP edit', *, prev
     return elements
 
 
-def prepare_operations(operations, graph, registry, scene, assets, function):
+def expand_graph(graph, registry, code, removed, limit, variables=None):
+    text = GraphText(graph, registry, removed, limit, variables)
+    steps = text.expand(code)
+    nodes = {n['id']: n for n in graph['nodes']}
+    edges = wire_set(graph)
+    for step in steps:
+        update_graph(graph, registry, step['op'], step, nodes=nodes, edges=edges)
+    return dict(nodes=text.created, operations=len(steps))
+
+
+def prepare_operations(operations, graph, registry, scene, assets, function, protected=()):
     elements = {}
     profiles = ProfileEdits(assets)
     had_features = 'features' in scene
     original_groups = set(scene.get('features', {}))
     removed = set()
+    remaining = 512 - len(operations)
     for i, args in enumerate(operations):
         try:
             op = args['op']
             fields = OPERATIONS[op].split()
             if {k for k in fields if not k.endswith('?')} - args.keys() or args.keys() - {'op', *(k.rstrip('?') for k in fields)}:
                 raise ValueError(f'Expected {OPERATIONS[op]}')
-            if op == 'event.add':
+            if op == 'graph':
+                expansion = expand_graph(graph, registry, args['code'], removed, remaining + 1, scene['variables'])
+                remaining -= expansion['operations'] - 1
+                elements[str(i)] = expansion
+            elif op == 'function.add':
+                if function is not None:
+                    raise ValueError('Declare functions from the main graph')
+                try:
+                    registry, definition, code = define_function(args['code'], graph, registry)
+                except (RecursionError, OverflowError) as exc:
+                    raise ValueError('Function expression too complex') from exc
+                body = definition['graph']
+                local = function_scope(registry, definition)
+                expansion = expand_graph(body, local, code, set(), remaining, scene['variables'])
+                remaining -= expansion['operations']
+                body['nodes'][1]['position'] = [max(n['position'][0] for n in body['nodes']) + 320, 0]
+                check_expansion(body, local)
+                elements[str(i)] = dict(id=definition['id'], name=definition['name'], **expansion)
+            elif op in motion_sound.OPERATIONS:
+                result = motion_sound.apply_operation(scene, args)
+                if 'code' in result:
+                    if function is not None:
+                        raise ValueError('Use a main graph for motion and audio recipes')
+                    expansion = expand_graph(graph, registry, result['code'], removed, remaining + 1, scene['variables'])
+                    remaining -= expansion['operations'] - 1
+                    result.update(expansion)
+                elements[str(i)] = result
+            elif op == 'graph.prune':
+                if any(type(v) is not bool for k, v in args.items() if k != 'op'):
+                    raise ValueError('Use booleans for named, merge and inline')
+                report = prune_graph(graph, registry, protected, named=args.get('named', False),
+                                     merge=args.get('merge', True), inline=args.get('inline', False))
+                removed.update(report['unused'])
+                removed.update(report['merged'])
+                removed.update(report.get('inlined', ()))
+                elements[str(i)] = report
+            elif op == 'event.add':
                 if function is not None:
                     raise ValueError('Define project events in the main graph')
                 registry = add_event(graph, registry, args)
@@ -316,6 +461,8 @@ def prepare_operations(operations, graph, registry, scene, assets, function):
                     elements[str(i)] = result
         except (ValueError, TypeError, KeyError, StopIteration, AttributeError, OSError) as error:
             raise ValueError(f'Operation {i + 1}: {error or "unknown item"}') from error
+    if any(op['op'] == 'graph' or op['op'] in motion_sound.OPERATIONS for op in operations):
+        check_expansion(graph, registry)
     # A set followed by disable must preserve absent sections and the original revision.
     for group in ('3d', 'gameplay'):
         if group not in original_groups and scene.get('features', {}).get(group) == {}:
@@ -331,7 +478,9 @@ def commit_batch(window, function, label, before, document, scene):
     adapter.loading = True
     stack.beginMacro(label)
     try:
-        if function is None:
+        if function is None and document != before:
+            if document.get('functions', []) != before.get('functions', []):
+                stack.push(FunctionsCommand(window, document['functions'], label))
             if document.get('event_definitions') != before.get('event_definitions'):
                 stack.push(EventsCommand(window, document['event_definitions'], label))
             commit_graph(adapter, before, document)

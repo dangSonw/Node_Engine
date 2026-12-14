@@ -41,7 +41,8 @@
     const key=section.getAttribute('ne-records'), msg=section.querySelector('[role=status]');
     const form=section.querySelector('form'),field=form.querySelector('[type=text]'),list=section.querySelector('ul');
     const dialog=section.querySelector('dialog');
-    let editing=null,pending=null,rows=[];
+    let editing=null,pending=null,rows=[],draftVersion=0;
+    field.addEventListener('input',()=>draftVersion++);
     const items=new Map();
     list.replaceChildren();
     list.addEventListener('click',event=>{
@@ -51,11 +52,15 @@
       const row=rows.find(record=>record.id===id);
       if(!row)return;
       if(button.dataset.recordAction==='edit'){
+        draftVersion++;
         editing=id;
         field.value=row.text;
         field.focus();
       }else if(button.dataset.recordAction==='delete'){
-        confirm('Delete this item?',()=>transact({update:current=>current.filter(record=>record.id!==id)}));
+        confirm('Delete this item?',()=>transact({
+          update:current=>current.filter(record=>record.id!==id),
+          clearDraft:editing===id
+        }));
       }
     });
     function createItem(row){
@@ -126,8 +131,9 @@
       }
       reconcileRange(next,start,oldEnd,end,anchor);
     }
-    function transact({update,replacement}={}){
+    function transact({update,replacement,clearDraft=true}={}){
       const saving=update || replacement;
+      const submittedVersion=draftVersion;
       const txn=db.transaction('lists',saving?'readwrite':'readonly');
       const store=txn.objectStore('lists');
       let next=replacement,error;
@@ -135,7 +141,11 @@
         draw(next);
         rows=next;
         msg.textContent=rows.length+' / '+maxCount;
-        if(saving){editing=null;form.reset();}
+        // IndexedDB commits asynchronously. A later edit owns the field now.
+        if(saving && clearDraft && submittedVersion===draftVersion){
+          editing=null;
+          form.reset();
+        }
       };
       txn.onabort=()=>msg.textContent=error||'Could not save the list.';
       function abort(reason){

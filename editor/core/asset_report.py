@@ -36,6 +36,9 @@ def model_triangles(doc):
 
 
 def scene_references(scene):
+    for key, record in scene.get('library_assets', {}).items():
+        if isinstance(record, dict):
+            yield record.get('path'), f'Library / {key}'
     for entity in scene.get('entities',[]):
         yield entity.get('mesh'),entity.get('name',entity['id'])
     for prefab in scene.get('prefab_assets',[]):
@@ -62,34 +65,82 @@ def scene_references(scene):
         for path in source.get('runtime_textures',[]): yield path,'Runtime texture'
 
 
-def wired_spawn_meshes(graph):
-    """Resolve String and Concat Strings nodes with literal inputs only."""
+def spawn_mesh_inputs(graph):
+    """Trace finite String, Concat and Select paths, keeping each literal's source pin."""
     nodes = {node['id']: node for node in graph.get('nodes', [])}
-    strings = {key for key, node in nodes.items() if node.get('type') in (3003, 3052)}
-    if not strings:
-        return
-    consumers = {}
+    ports = {3003: ('Value',), 3052: ('A', 'B'), 2103: ('True', 'False')}
+    sources, targets, parents = {}, {}, {}
     shared = set()
     for link in graph.get('links', []):
         source, output = link['from']
-        target, port = link['to']
-        strings.discard(target)  # A connected input can change at runtime.
-        if output == 'Value' and port == 'Mesh' and nodes.get(target, {}).get('type') == 8010:
-            consumers.setdefault(source, []).append(target)
+        dest, port = link['to']
+        kind = nodes.get(dest, {}).get('type')
+        if kind == 8010 and port == 'Mesh':
+            targets.setdefault((source, output), []).append(dest)
+        elif port in ports.get(kind, ()) and not nodes[dest].get('code'):
+            sources[dest, port] = (source, output)
+            parents.setdefault(dest, set()).add(source)
         else:
             shared.add(source)
-    for key, targets in consumers.items():
-        if key not in strings:
-            continue
-        source = nodes[key]
-        values = source.get('values', {})
-        if source['type'] == 3003:
-            path = values.get('Value')
+    # A name, log line or other non-mesh consumer protects all upstream literals.
+    live = set()
+    pending = [src for src, _ in targets]
+    while pending:
+        src = pending.pop()
+        if src not in live:
+            live.add(src)
+            pending.extend(parents.get(src, ()))
+    pending = list(shared | (parents.keys() - live))
+    protected = set()
+    while pending:
+        src = pending.pop()
+        if src not in protected:
+            protected.add(src)
+            pending.extend(parents.get(src, ()))
+
+    cache = {}
+    def resolve(nid, output, depth):
+        if output != 'Value' or depth > 64:
+            return None
+        if nid in cache:
+            return cache[nid]
+        cache[nid] = None  # A cycle, malformed input or runtime value needs review.
+        node = nodes.get(nid, {})
+        kind = node.get('type')
+        if kind not in ports or node.get('code'):
+            return None
+        chunks = []
+        for port in ports[kind]:
+            if (nid, port) in sources:
+                variants = resolve(*sources[nid, port], depth + 1)
+                if variants is None:
+                    return None
+            else:
+                value = node.get('values', {}).get(port, 'Hello' if kind == 3003 else '')
+                if not isinstance(value, str):
+                    return None
+                variants = [((nid, port, value),)]
+            chunks.append(variants)
+        if kind == 3052:
+            left, right = chunks
+            if len(left) * len(right) > 64 or max(map(len, left)) + max(map(len, right)) > 128:
+                return None
+            result = [a + b for a in left for b in right]
         else:
-            a, b = values.get('A', ''), values.get('B', '')
-            path = a + b if isinstance(a, str) and isinstance(b, str) else None
-        if isinstance(path, str) and path:
-            yield source, path, targets, key in shared
+            result = [path for variants in chunks for path in variants]
+            if len(result) > 64:
+                return None
+        cache[nid] = result
+        return result
+
+    for (src, output), users in targets.items():
+        variants = resolve(src, output, 0)
+        if variants is None:
+            yield src, None, users, ()
+        else:
+            for parts in variants:
+                yield src, ''.join(piece for _, _, piece in parts), users, [
+                    (node, port, piece, node in protected) for node, port, piece in parts]
 
 
 def asset_report(root,manifest,documents):
@@ -113,8 +164,9 @@ def asset_report(root,manifest,documents):
                 path=node.get('values',{}).get('Mesh','')
                 if node.get('type')==8010 and isinstance(path,str) and path:
                     record(path).users.add(f"{sid} / Spawn Entity / {node['id']}")
-            for _, path, targets, _ in wired_spawn_meshes(graph):
-                record(path).users.update(f'{sid} / Spawn Entity / {target}' for target in targets)
+            for _, path, targets, _ in spawn_mesh_inputs(graph):
+                if path:
+                    record(path).users.update(f'{sid} / Spawn Entity / {target}' for target in targets)
     pending=list(records)
     for relative in pending:
         entry=records[relative]

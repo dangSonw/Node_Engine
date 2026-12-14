@@ -42,6 +42,7 @@ def test_visual_tracks_seek_independently_and_ignore_gameplay():
         dict(kind='event', time=0, event=100000),
         dict(kind='sound', time=0, sound='bell', voice='cue', loop=False),
         dict(kind='marker', time=0, name='draft'),
+        dict(kind='checkpoint', time=0, slot='draft'),
     ]
     graph = empty_graph()
     graph['nodes'] = [dict(id='unrelated', type=999999)]

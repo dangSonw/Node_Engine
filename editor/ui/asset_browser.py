@@ -143,6 +143,9 @@ class AssetInspector(QDialog):
         self.move_model.setToolTip('Move or rename this file and update saved references across the project.')
         self.move_model.clicked.connect(self.choose_move)
         self.move_model.hide()
+        self.reverse_move = QPushButton('Reverse Last Move…')
+        self.reverse_move.clicked.connect(self.reverse_last_move)
+        self.reverse_move.hide()
         self.instances=QComboBox()
         self.instances.setAccessibleName('Instances in current scene')
         self.instances.activated.connect(self.goto_instance)
@@ -152,6 +155,7 @@ class AssetInspector(QDialog):
         info.addWidget(self.relink)
         info.addWidget(self.reimport)
         info.addWidget(self.move_model)
+        info.addWidget(self.reverse_move)
         self.edit_drawing = QPushButton('Edit Vector Art…')
         self.edit_drawing.clicked.connect(lambda: self.vector_editor(vector_source(self.root, self.selected)))
         self.edit_drawing.hide()
@@ -210,7 +214,7 @@ class AssetInspector(QDialog):
             self.details.setText(f'{action} failed: {error}')
             return
         if destination:
-            self.finish_move(destination, result)
+            self.finish_move(destination, *result)
             return
         if not updating:
             self.records, digests = result
@@ -252,8 +256,19 @@ class AssetInspector(QDialog):
     def digest_key(self, path):
         return 'model-digests/' + sha256(str(self.root / path).encode()).hexdigest()
 
-    def choose_move(self):
-        from editor.core.model_move import move_model
+    def previous_move(self):
+        window = self.parent()
+        move = getattr(window, 'last_model_move', None)
+        if move and move.project == window.project_path and move.destination == self.selected:
+            return move
+
+    def reverse_last_move(self):
+        move = self.previous_move()
+        if move:
+            self.choose_move(reverse=move)
+
+    def choose_move(self, *, reverse=None):
+        from editor.core.model_move import move_model_with_history
         if self.timer.isActive() or not self.table.currentItem():
             return
         window = self.parent()
@@ -263,22 +278,27 @@ class AssetInspector(QDialog):
         if window.signature() != window.saved_signature:
             self.details.setText('Save the project before moving a model.')
             return
-        extension = Path(self.selected).suffix.lower()
-        path, _ = QFileDialog.getSaveFileName(
-            self, 'Move model within assets', str(self.root / self.selected), f'Model (*{extension})',
-            options=QFileDialog.Option.DontConfirmOverwrite)
-        if not path:
-            return
-        try:
-            destination = Path(path).relative_to(self.root / 'assets')
-        except ValueError:
-            self.details.setText('Choose a destination inside this project’s assets folder.')
-            return
-        destination = 'assets/' + destination.as_posix()
-        if Path(self.selected) == Path(destination):
-            return
-        resume = Path(path).exists()
-        title = 'Resume an interrupted move?' if resume else 'Move model?'
+        if reverse:
+            destination = reverse.original
+            resume = False
+            title = 'Reverse last model move?'
+        else:
+            extension = Path(self.selected).suffix.lower()
+            path, _ = QFileDialog.getSaveFileName(
+                self, 'Move model within assets', str(self.root / self.selected), f'Model (*{extension})',
+                options=QFileDialog.Option.DontConfirmOverwrite)
+            if not path:
+                return
+            try:
+                destination = Path(path).relative_to(self.root / 'assets')
+            except ValueError:
+                self.details.setText('Choose a destination inside this project’s assets folder.')
+                return
+            destination = 'assets/' + destination.as_posix()
+            if Path(self.selected) == Path(destination):
+                return
+            resume = Path(path).exists()
+            title = 'Resume an interrupted move?' if resume else 'Move model?'
         detail = ('The destination already exists. Resume only for an interrupted move with identical files.\n\n'
                   if resume else '')
         detail += (f'{self.selected}\n→ {destination}\n\n'
@@ -288,18 +308,21 @@ class AssetInspector(QDialog):
         if QMessageBox.question(self, title, detail, QMessageBox.Yes | QMessageBox.Cancel,
                                 QMessageBox.Cancel) != QMessageBox.Yes:
             return
-        if window.signature() != window.saved_signature or window.builder.busy:
+        if (window.signature() != window.saved_signature or window.builder.busy
+                or (window.runtime.active and not window.editing_scene)
+                or (reverse and self.previous_move() is not reverse)):
             self.details.setText('The project changed. Save and refresh the asset list before moving.')
             return
         self.move_target = destination
         self.details.setText('Moving model and updating project references…')
         self.setEnabled(False)
-        self.start_job(move_model, window.project_path, self.selected, destination,
+        self.start_job(move_model_with_history, window.project_path, self.selected, destination,
                        expected=window.project_disk_bytes, digest=self.settings.value(self.digest_key(self.selected)),
-                       resume=resume)
+                       resume=resume, reverse=reverse)
 
-    def finish_move(self, destination, retained):
+    def finish_move(self, destination, retained, history):
         window = self.parent()
+        window.last_model_move = history
         original = self.selected
         incoming = self.settings.value(self.source_key())
         self.selected = destination
@@ -307,6 +330,8 @@ class AssetInspector(QDialog):
             self.settings.setValue(self.source_key(), incoming)
         self.settings.setValue(self.digest_key(destination), self.settings.value(self.digest_key(original)))
         window.console.appendPlainText(f'Moved {original} to {destination}.')
+        if history:
+            window.console.appendPlainText('Select the moved model in Asset Inspector to reverse this move.')
         if retained:
             window.console.appendPlainText('Original files changed or in use. Kept ' + ', '.join(retained))
         self.accept()
@@ -370,6 +395,7 @@ class AssetInspector(QDialog):
         self.reimport.hide()
         self.relink.hide()
         self.move_model.hide()
+        self.reverse_move.hide()
         self.edit_drawing.hide()
         self.preview.hide()
         if item is None: return
@@ -401,6 +427,10 @@ class AssetInspector(QDialog):
         self.relink.setVisible(missing)
         self.reimport.setVisible(model and path.startswith('assets/'))
         self.move_model.setVisible(model and path.startswith('assets/') and not record.problems)
+        previous = self.previous_move()
+        if previous and not record.problems:
+            self.reverse_move.setToolTip('Restore the model and saved references to ' + previous.original)
+            self.reverse_move.show()
         self.edit_drawing.setVisible(bool(vector_source(self.root, path)))
 
     def goto_instance(self,index):

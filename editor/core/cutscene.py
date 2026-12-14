@@ -14,6 +14,7 @@ FIELDS = {
     'stop_sound': {'voice'},
     'marker': {'name'},
     'event': {'event'},
+    'checkpoint': {'slot'},
 }
 
 
@@ -21,6 +22,7 @@ def validate_cues(cues):
     """Check structure on load, allowing stale scene references to be repaired."""
     if not isinstance(cues, list) or len(cues) > MAX_CUES:
         raise ValueError(f'Cutscene requires a list of at most {MAX_CUES} cues')
+    checkpoints = set()
     for row, cue in enumerate(cues, 1):
         label = f'Cutscene row {row}'
         kind = cue.get('kind') if isinstance(cue, dict) else None
@@ -32,8 +34,12 @@ def validate_cues(cues):
             raise ValueError(f'{label}: loop must be boolean')
         if kind == 'event' and type(cue['event']) is not int:
             raise ValueError(f'{label}: select a project event')
+        if kind == 'checkpoint':
+            if cue['time'] in checkpoints:
+                raise ValueError(f'{label}: only one checkpoint can run at a given time')
+            checkpoints.add(cue['time'])
         for field in FIELDS[kind] - {'loop', 'event'}:
-            limit = 128 if field == 'voice' else 512
+            limit = {'slot': 64, 'voice': 128}.get(field, 512)
             if not entity_text(cue[field], limit):
                 raise ValueError(f'{label}: {field} requires text of up to {limit} UTF-8 bytes')
 
@@ -128,6 +134,8 @@ def _action(cue, registry):
         return registry.by_name('Stop Sound').id, dict(Voice=cue['voice'])
     if kind == 'event':
         return node_id(cue['event'], 'broadcast'), {}
+    if kind == 'checkpoint':
+        return registry.by_name('Save Game').id, dict(Slot=cue['slot'])
     return registry.by_name('Print Log').id, dict(Message=cue['name'])
 
 
@@ -152,10 +160,14 @@ def with_cutscene(graph, scene, registry):
     # Start delays together on scene entry to avoid accumulating frame rounding.
     # Fixed-width IDs keep handlers ordered even when a frame spans several cues.
     ordered = sorted(cues, key=lambda cue: cue['time'])
+    # Scene Loaded precedes the startup Load Game boundary. Yield once on
+    # checkpoint tracks so a successful restore replaces the fresh cue queue
+    # before even a time-zero reward or Save Game can fire.
+    resumable = any(cue['kind'] == 'checkpoint' for cue in cues)
     for index, (seconds, group) in enumerate(groupby(ordered, key=lambda cue: cue['time'])):
         prefix = f'cutscene_{index:03d}'
         previous = add(prefix, registry.by_name('On Scene Loaded').id, {})
-        if seconds:
+        if seconds or resumable:
             previous = add(prefix + '_wait', registry.by_name('Delay').id, dict(Seconds=seconds), previous)
         for step, cue in enumerate(group):
             type_id, values = _action(cue, registry)

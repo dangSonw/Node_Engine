@@ -115,10 +115,19 @@ bool PatchPreviewProgram(Ctx& c,const Json& next,Rml::RenderInterface* renderer,
         if(incoming.at("scene").contains("ui_assets")) active["scene"]["ui_assets"]=assets;
         else active["scene"].erase("ui_assets");
     }
+    const auto& prior_scene=CurrentSceneProgram(c).at("scene");
+    const auto& next_scene=incoming.at("scene");
+    const bool visuals=active.at("scene")!=next_scene;
+    if(visuals) {
+        // Layout replacement has its own commit. Avoid a partial mixed update.
+        if(layouts) return false;
+        active["scene"]=next_scene;
+    }
     if(replacement!=next) return false;
     ValidateFrameEvents(incoming);
     auto functions=active.value("functions",Json::object());
     if(layouts) ReplacePreviewLayouts(c,assets,c.scenes->project->root,renderer,window);
+    if(visuals && !PatchPreviewVisuals(c,prior_scene,next_scene)) return false;
     c.functions.swap(functions);
     c.scenes->project=std::move(candidate);
     return true;

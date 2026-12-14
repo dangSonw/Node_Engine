@@ -9,6 +9,22 @@ def default_parameters():
     return dict(color=[1., 1., 1.], opacity=1., alpha_mode='opaque', alpha_cutoff=.5, unlit=False)
 
 
+def default_pbr():
+    return dict(metallic=0., roughness=.5, emission=[0., 0., 0.])
+
+
+def validate_pbr(value):
+    if not isinstance(value, dict) or value.keys() != default_pbr().keys():
+        raise ValueError('Material PBR requires metallic, roughness and emission')
+    for key in ('metallic', 'roughness'):
+        if not finite_number(value[key]) or not 0 <= value[key] <= 1:
+            raise ValueError(f'Material {key} must be between 0 and 1')
+    emission = value['emission']
+    if (not isinstance(emission, list) or len(emission) != 3
+            or any(not finite_number(x) or not 0 <= x <= 1024 for x in emission)):
+        raise ValueError('Material emission requires three linear RGB numbers between 0 and 1024')
+
+
 def validate_parameters(value, *, partial=False):
     keys = default_parameters().keys()
     if not isinstance(value, dict) or value.keys() - keys or (not partial and value.keys() != keys):
@@ -31,7 +47,7 @@ def validate_assets(assets):
         raise ValueError('At most 1024 material assets are allowed')
     result = {}
     for asset in assets:
-        if not isinstance(asset, dict) or set(asset) != {'version', 'type', 'id', 'name', *default_parameters()}:
+        if not isinstance(asset, dict) or set(asset) - {'pbr'} != {'version', 'type', 'id', 'name', *default_parameters()}:
             raise ValueError('Invalid material asset fields')
         if type(asset['version']) is not int or asset['version'] != 1 or asset['type'] != 'material':
             raise ValueError('Unsupported material asset version/type')
@@ -40,6 +56,8 @@ def validate_assets(assets):
             raise ValueError('Material IDs must be unique, 1–48 letters, digits, underscores or hyphens')
         if not entity_text(asset['name'], 512): raise ValueError('Invalid material name')
         validate_parameters({k: asset[k] for k in default_parameters()})
+        if 'pbr' in asset:
+            validate_pbr(asset['pbr'])
         result[mid] = asset
     return result
 
@@ -85,17 +103,22 @@ def new_asset(name='Material'):
     return dict(version=1, type='material', id=uuid.uuid4().hex, name=name, **default_parameters())
 
 
-def put_asset(scene, asset):
-    from .scene import validate_scene
+def store_asset(scene, asset):
+    """Update a private candidate scene, including captured prefab dependencies."""
     validate_assets([asset])
-    result = deepcopy(scene)
-    assets = {a['id']: a for a in scene_assets(result)}
+    assets = {a['id']: a for a in scene_assets(scene)}
     assets[asset['id']] = deepcopy(asset)
-    result['material_assets'] = list(assets.values())
+    scene['material_assets'] = list(assets.values())
     # Captured prefab dependencies are snapshots of the same shared asset ID.
-    for prefab in result.get('prefab_assets', []):
+    for prefab in scene.get('prefab_assets', []):
         for index, existing in enumerate(prefab.get('material_assets', [])):
             if existing['id'] == asset['id']: prefab['material_assets'][index] = deepcopy(asset)
+
+
+def put_asset(scene, asset):
+    from .scene import validate_scene
+    result = deepcopy(scene)
+    store_asset(result, asset)
     return validate_scene(result)
 
 

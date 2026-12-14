@@ -1,9 +1,10 @@
-# Third-party components in NodeEngine 1.8.2
+# Third-party components in NodeEngine 2.0.0
 
 The project-level MIT license covers original NodeEngine code, documentation and its node-link app mark. Third-party code, fonts, binaries and artwork retain their own copyright notices and terms. Keep the applicable notices with redistributed builds.
 
 | Component | Where to find the terms and sources |
 |---|---|
+| Esprima for Python 4.0.1 | The editor uses this BSD-2-Clause parser for JavaScript formula imports. Source and copyright notices are included in `python/Lib/site-packages/esprima/`. [Esprima for Python](https://github.com/Kronuz/esprima-python) |
 | SDL3, SDL_image, SDL_mixer | zlib licenses in the native dependency bundle and installed `build/licenses`. SDL3 has local Windows focus and GPU timing patches under `cmake/`. [SDL](https://github.com/libsdl-org/SDL), [SDL_image](https://github.com/libsdl-org/SDL_image), [SDL_mixer](https://github.com/libsdl-org/SDL_mixer) |
 | RmlUi, FreeType and Roboto Mono | RmlUi MIT with a local checkpoint adapter, FreeType under the FreeType License, font copyright and license from the RmlUi sample. The build carries all three notices in `build/licenses/`. [RmlUi](https://github.com/mikke89/RmlUi) |
 | Flecs, Jolt, ozz-animation, GLM, fastgltf, nlohmann/json, PicoSHA2 | See the source package notices under `deps/`, `runtime/third_party/`, `packaging/windows/licenses/` and the native dependency archive. [Versions and provenance](docs/dependencies.md) |

@@ -1,6 +1,6 @@
 # Tham chiếu toàn bộ node
 
-1198 loại node builtin lấy từ nodes/registry.yaml. IO mặc định là của registry; function, event, struct/component của project có signature riêng được Help đọc trực tiếp khi mở project.
+1213 loại node builtin lấy từ nodes/registry.yaml. IO mặc định là của registry; function, event, struct/component của project có signature riêng được Help đọc trực tiếp khi mở project.
 
 Tra cứu trong editor: Help > Node Help… hoặc chọn node và F1. Ảnh node đơn được render theo signature hiện tại; các ví dụ có dây nối là trích đoạn từ hai game native đã kiểm chứng. Chỉ các game template có ảnh gameplay được kiểm chứng trong lần bàn giao này.
 
@@ -3993,6 +3993,39 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 ### Cách dùng
 
 1. Tìm **Compare References** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: typed-data.md](typed-data.md)
+
+<a id="node-3060"></a>
+
+### Format Number Label
+
+ID `3060` · `pure` · Workflow `shared`
+
+Nhân Value với Scale, làm tròn 0–6 chữ số thập phân rồi ghép Prefix và Suffix. Ví dụ Scale=100 và Suffix=% sẽ hiển thị 0.72 thành 72%.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Value | `float` | `0.0` |
+| IN | Scale | `float` | `1.0` |
+| IN | Decimals | `int` | `0` |
+| IN | Prefix | `string` | `""` |
+| IN | Suffix | `string` | `""` |
+| OUT | Value | `string` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Format Number Label** trong Node Library hoặc nhấn Tab trong graph để thêm node.
 2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
 3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
 4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
@@ -26513,6 +26546,176 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 [Tài liệu hệ thống: typed-data.md](typed-data.md)
 
+<a id="node-4140"></a>
+
+### Sample Wave
+
+ID `4140` · `pure` · Workflow `shared`
+
+Time tính bằng giây, Speed theo radian/giây, Phase theo radian. Waveform nhận sine, cosine, triangle, saw hoặc square. Kết quả = Offset + Amplitude × sóng.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Time | `float` | `0.0` |
+| IN | Speed | `float` | `1.0` |
+| IN | Phase | `float` | `0.0` |
+| IN | Amplitude | `float` | `1.0` |
+| IN | Offset | `float` | `0.0` |
+| IN | Waveform | `string` | `"sine"` |
+| OUT | Value | `float` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Sample Wave** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: typed-data.md](typed-data.md)
+
+<a id="node-4141"></a>
+
+### Oscillate Vector3
+
+ID `4141` · `pure` · Workflow `shared`
+
+Nối vị trí gốc vào Base và đồng hồ vào Time. Chỉnh Speed, Phase và Amplitude trên từng trục XYZ. Waveform nhận sine, cosine, triangle, saw hoặc square.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Base | `vec3` | `[0, 0, 0]` |
+| IN | Time | `float` | `0.0` |
+| IN | Speed | `vec3` | `[1, 1, 1]` |
+| IN | Phase | `vec3` | `[0, 0, 0]` |
+| IN | Amplitude | `vec3` | `[0, 1, 0]` |
+| IN | Waveform | `string` | `"sine"` |
+| OUT | Value | `vec3` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Oscillate Vector3** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: typed-data.md](typed-data.md)
+
+<a id="node-4142"></a>
+
+### Damped Float
+
+ID `4142` · `pure` · Workflow `shared`
+
+Nối Get Delta Time vào Delta Time. Rate càng lớn càng nhanh tiến tới Target. Enabled=false chuyển ngay tới Target. Lưu Value vào biến Current cho khung hình sau.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Current | `float` | `0.0` |
+| IN | Target | `float` | `1.0` |
+| IN | Rate | `float` | `5.5` |
+| IN | Delta Time | `float` | `0.016666666666666666` |
+| IN | Enabled | `bool` | `true` |
+| OUT | Value | `float` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Damped Float** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: typed-data.md](typed-data.md)
+
+<a id="node-4143"></a>
+
+### Ease Range
+
+ID `4143` · `pure` · Workflow `shared`
+
+Ánh xạ và chặn đầu vào. Curve nhận linear, smoothstep, smootherstep, in-quad, out-quad, in-out-cubic, out-back hoặc cubic-bezier. Với cubic-bezier, đặt Controls=[x1,y1,x2,y2], x1 và x2 trong [0,1].
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Value | `float` | `0.5` |
+| IN | Input Start | `float` | `0.0` |
+| IN | Input End | `float` | `1.0` |
+| IN | Output Start | `float` | `0.0` |
+| IN | Output End | `float` | `1.0` |
+| IN | Curve | `string` | `"smoothstep"` |
+| IN | Controls | `vec4` | `[0.25, 0.1, 0.25, 1]` |
+| OUT | Value | `float` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Ease Range** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: typed-data.md](typed-data.md)
+
+<a id="node-4144"></a>
+
+### Tween Phase
+
+ID `4144` · `pure` · Workflow `shared`
+
+Nối Get Game Time vào Time. Delay và Duration tính bằng giây. Chọn once, loop hoặc ping-pong. Curve dùng các đường của Ease Range. Dùng chung Value cho UI và cảnh 2D/3D.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | Time | `float` | `0.0` |
+| IN | Delay | `float` | `0.0` |
+| IN | Duration | `float` | `1.0` |
+| IN | Playback | `string` | `"once"` |
+| IN | Curve | `string` | `"linear"` |
+| IN | Controls | `vec4` | `[0.25, 0.1, 0.25, 1]` |
+| OUT | Value | `float` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Tween Phase** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: typed-data.md](typed-data.md)
+
 ## 05. Time & Random
 
 <a id="node-5001"></a>
@@ -26598,6 +26801,63 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 ### Cách dùng
 
 1. Tìm **Get Frame Count** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+3. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
+4. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: time.md](time.md)
+
+<a id="node-5004"></a>
+
+### Set Frame Rate Limit
+
+ID `5004` · `action` · Workflow `shared`
+
+Gán/cập nhật Frame Rate Limit theo FPS. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | FPS | `int` | `30` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Set Frame Rate Limit** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: time.md](time.md)
+
+<a id="node-5005"></a>
+
+### Get Viewport Size
+
+ID `5005` · `pure` · Workflow `shared`
+
+Đọc Viewport Size theo trạng thái hiện tại. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| OUT | Value | `vec2` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Get Viewport Size** trong Node Library hoặc nhấn Tab trong graph để thêm node.
 2. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
 3. Nối OUT dữ liệu tới node dùng kết quả. Node pure không cần dây exec.
 4. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
@@ -33645,6 +33905,74 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 
 [Tài liệu hệ thống: sprites.md](sprites.md)
 
+<a id="node-14113"></a>
+
+### Set Sprite Lighting
+
+ID `14113` · `action` · Workflow `2d`
+
+Gán/cập nhật Sprite Lighting theo Entity, Cool Mix, Warm Glow, Point Gain, Ink. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Cool Mix | `float` | `0` |
+| IN | Warm Glow | `float` | `0` |
+| IN | Point Gain | `float` | `1` |
+| IN | Ink | `bool` | `false` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Set Sprite Lighting** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: sprites.md](sprites.md)
+
+<a id="node-14114"></a>
+
+### Set Sprite Wave
+
+ID `14114` · `action` · Workflow `2d`
+
+Gán/cập nhật Sprite Wave theo Entity, Displacement, Frequency, Phase, Edge. Kết quả và kiểu dữ liệu được ghi ở bảng IO; thiết lập tài nguyên theo tài liệu hệ thống liên quan trước khi chạy.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Entity | `entity` | `"player"` |
+| IN | Displacement | `vec2` | `[0, 0]` |
+| IN | Frequency | `vec2` | `[0, 0]` |
+| IN | Phase | `float` | `0` |
+| IN | Edge | `float` | `0` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Set Sprite Wave** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: sprites.md](sprites.md)
+
 ## 15. Camera & Cinematics
 
 <a id="node-15001"></a>
@@ -35200,6 +35528,81 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 ### Cách dùng
 
 1. Tìm **Set Widget Size** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: ui.md](ui.md)
+
+<a id="node-18017"></a>
+
+### Set Widget State
+
+ID `18017` · `action` · Workflow `shared`
+
+Dùng Condition để chọn True hoặc False cho phần tử HUD. Property=text đổi nhãn. Dùng display, opacity, color hoặc thuộc tính RML khác để chỉnh kiểu.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Widget | `string` | `"hud"` |
+| IN | Element | `string` | `"score"` |
+| IN | Property | `string` | `"text"` |
+| IN | Condition | `bool` | `true` |
+| IN | True | `string` | `"On"` |
+| IN | False | `string` | `"Off"` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Set Widget State** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: ui.md](ui.md)
+
+<a id="node-18018"></a>
+
+### Tween Widget
+
+ID `18018` · `action` · Workflow `shared`
+
+Nối Tween Phase vào Progress và On Update vào In. Dịch phần tử theo pixel, xoay theo độ, co giãn XY và đổi độ mờ. Ghi thuộc tính transform và opacity của phần tử.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Widget | `string` | `"hud"` |
+| IN | Element | `string` | `"panel"` |
+| IN | Progress | `float` | `0.0` |
+| IN | Start Offset | `vec2` | `[0, 24]` |
+| IN | End Offset | `vec2` | `[0, 0]` |
+| IN | Start Scale | `vec2` | `[1, 1]` |
+| IN | End Scale | `vec2` | `[1, 1]` |
+| IN | Start Angle | `float` | `0.0` |
+| IN | End Angle | `float` | `0.0` |
+| IN | Start Opacity | `float` | `0.0` |
+| IN | End Opacity | `float` | `1.0` |
+| OUT | Out | `exec` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Tween Widget** trong Node Library hoặc nhấn Tab trong graph để thêm node.
 2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
 3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
 4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
@@ -36882,6 +37285,107 @@ Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiể
 ### Cách dùng
 
 1. Tìm **Return to Checkpoint** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: persistence.md](persistence.md)
+
+<a id="node-23021"></a>
+
+### Save Progress
+
+ID `23021` · `action_result` · Workflow `shared`
+
+Lưu toàn bộ nhóm biến Names theo phiên bản Schema dương. Tăng Schema khi đổi tên, kiểu hoặc danh sách biến.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Slot | `string` | `"slot-1"` |
+| IN | Schema | `int` | `1` |
+| IN | Names | `array<string>` | `["score"]` |
+| OUT | Out | `exec` | — |
+| OUT | Value | `bool` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Save Progress** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: persistence.md](persistence.md)
+
+<a id="node-23022"></a>
+
+### Load Progress
+
+ID `23022` · `action_result` · Workflow `shared`
+
+Nạp tiến độ qua bản cập nhật. Với bản cũ, Previous Names ánh xạ tên mới sang tên cũ. Dùng chuỗi rỗng cho biến mới cần giữ giá trị ban đầu.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Slot | `string` | `"slot-1"` |
+| IN | Schema | `int` | `1` |
+| IN | Names | `array<string>` | `["score"]` |
+| IN | Previous Names | `map<string>` | `{}` |
+| OUT | Out | `exec` | — |
+| OUT | Value | `bool` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Load Progress** trong Node Library hoặc nhấn Tab trong graph để thêm node.
+2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
+3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
+4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.
+5. Dùng kết quả dữ liệu trong nhánh exec phát ra từ chính node; không lấy payload sang một sự kiện khác.
+6. Nhấn F5, thử tình huống, kiểm tra Console/Diagnostics; Shift+F5 dừng. Ctrl+S lưu thay đổi graph.
+
+### Đọc thêm
+
+[Tài liệu hệ thống: persistence.md](persistence.md)
+
+<a id="node-23023"></a>
+
+### Get Progress Version
+
+ID `23023` · `action_result` · Workflow `shared`
+
+Đọc phiên bản Schema của tiến độ trong Slot. Trả 0 cho bản lưu cũ và -1 khi có lỗi.
+
+### IO
+
+| Chiều | Cổng | Kiểu | Mặc định |
+| --- | --- | --- | --- |
+| IN | In | `exec` | — |
+| IN | Slot | `string` | `"slot-1"` |
+| OUT | Out | `exec` | — |
+| OUT | Value | `int` | — |
+
+Cổng `exec` điều khiển thứ tự. Cổng dữ liệu phải khớp kiểu; `vec2` không tự chuyển sang `vec3`.
+
+### Cách dùng
+
+1. Tìm **Get Progress Version** trong Node Library hoặc nhấn Tab trong graph để thêm node.
 2. Chọn node, nhập hằng số ở Inspector theo bảng IN. Chuỗi nhập trực tiếp; vector/mảng nhập theo JSON, ví dụ `[1, 0, 0]`. Khai báo biến qua Scene > Scene Variables… trước khi dùng Get/Set Variable.
 3. Có thể kéo dây từ OUT dữ liệu vào IN có cùng kiểu; giá trị từ dây thay thế hằng số của cổng.
 4. Nối OUT exec của sự kiện/node trước vào IN exec; nối tiếp các OUT exec phù hợp tới bước sau.

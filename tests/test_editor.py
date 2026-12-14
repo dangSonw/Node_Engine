@@ -427,6 +427,69 @@ def test_inspector_clears_when_node_leaves_graph(app,tmp_path,remove):
         window.saved_signature=window.signature(); window.document_changed(); window.close()
 
 
+def test_native_preview_visual_patch(app, tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+    from PySide6.QtGui import QImage
+    from editor.core import materials, sprites
+    from editor.core.projects import compile_project, project_snapshot
+
+    executable = Path(os.environ.get('NE_TEST_PREVIEW', ROOT / 'build/node_view.exe'))
+    if not executable.is_file():
+        pytest.skip('Requires the Windows GPU preview')
+    monkeypatch.setenv('SDL_WINDOW_ACTIVATE_WHEN_SHOWN', '0')
+    path = create_project(tmp_path / 'Visuals', 'Visuals')
+    snapshot = project_snapshot(path)
+    scene = snapshot['scenes']['main']['scene']
+    texture = QImage(8, 8, QImage.Format.Format_RGBA8888)
+    texture.fill(Qt.GlobalColor.white)
+    assert texture.save(str(path.parent / 'assets/textures/sprite.png'))
+    sprite = sprites.new_asset('assets/textures/sprite.png')
+    material = materials.new_asset()
+    scene.update(sprite_assets=[sprite], material_assets=[material])
+    player = scene['entities'][0]
+    player.update(sprite=sprites.binding(sprite['id']), material=dict(asset=material['id'], overrides={}))
+    ir_path = tmp_path / 'preview.ir.json'
+    save_json(ir_path, compile_project(snapshot))
+    client = RuntimeClient()
+    events = []
+    client.message.connect(events.append)
+
+    def receive(event):
+        wait_for(lambda: any(e['event'] in (event, 'node_error') for e in events), 15)
+        reply = next(e for e in events if e['event'] in (event, 'node_error'))
+        assert reply['event'] == event, reply
+        events.clear()
+        return reply
+
+    try:
+        client.start(executable, ir_path, path.parent)
+        receive('scene_loaded')
+        client.send('render_preferences', editor_fps=15)
+        client.send('set_property', entity='player', property='position', value=[1, 2, 3])
+        receive('property_changed')
+        player['sprite']['effects'] = dict(cool=.5, glow=.2, point_gain=1., ink=True, displacement=[0, 0],
+                                           frequency=[0, 0], phase=0., edge=0.)
+        player['material']['overrides']['opacity'] = .6
+        scene['features'] = {'3d': dict(lights=[dict(kind='point', intensity=2.)])}
+        client.send('patch_ir', ir=compile_project(snapshot))
+        assert receive('preview_patched')['applied']
+        player['material']['overrides']['opacity'] = .1
+        player['name'] = 'Structural edit'
+        client.send('patch_ir', ir=compile_project(snapshot))
+        assert not receive('preview_patched')['applied']
+        client.send('snapshot')
+        live = receive('snapshot')['state']['scene']
+        entity = live['entities'][0]
+        assert entity['position'] == [1, 2, 3]
+        assert entity['sprite']['effects'] == player['sprite']['effects']
+        assert entity['material']['overrides']['opacity'] == .6
+        assert live['features']['3d']['lights'][0]['intensity'] == 2.
+    finally:
+        client.shutdown()
+        wait_for(lambda: not client.active, 15)
+
+
 def test_ipc_fragmented_and_coalesced_frames(app):
     client = RuntimeClient()
     assert client.server.listen('node-engine-test-' + str(id(client)))

@@ -3,8 +3,8 @@
 Custom events let independent gameplay paths exchange typed data. Define one
 signature per scene; the editor creates five nodes from it. They share the
 existing native runtime and Flecs observers in preview and exported games.
-The current builtin registry has 873 definitions; each scene event adds five
-scene-owned definitions, rather than five new builtin systems.
+Each event adds five scene-owned definitions alongside the
+[built-in nodes](node-reference.md).
 
 ## Authoring
 

@@ -8,7 +8,7 @@ Gõ tên, stable type ID hoặc kiểu cổng vào ô tìm kiếm. Chọn nhóm 
 
 - [Flappy Bird: dựng game và từng node](games/flappy-bird.md)
 - [Isometric Snake 3D: dựng game và từng node](games/isometric-snake.md)
-- [Tham chiếu 1.175 node builtin](node-reference.md)
+- [Tham chiếu toàn bộ node tích hợp](node-reference.md)
 
 Hướng dẫn game có toàn bộ entity, tài nguyên, biến, RML, signature function, từng node và mọi dây nối. Hai game dùng chung compiler/runtime native với project của bạn.
 

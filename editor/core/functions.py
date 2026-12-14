@@ -1,5 +1,5 @@
 """Project-owned typed function signatures. IDs, never names, identify call sites."""
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import replace
 import re
 import uuid
@@ -50,7 +50,6 @@ def signatures(definitions, schema=None):
 
 def scoped_registry(base, definitions, current=None, event_definitions=None):
     """Copy just the registry index; builtin metadata remains the single YAML source."""
-    from copy import copy
     from .events import with_events
     registry = copy(base)
     registry.nodes = {k:v for k,v in base.nodes.items() if k < MIN_FUNCTION_ID}
@@ -63,12 +62,18 @@ def scoped_registry(base, definitions, current=None, event_definitions=None):
         registry.nodes[fid] = NodeSpec(fid, f['name'], 6, 'pure_call' if f['pure'] else 'function_call',
             args if f['pure'] else (Port('In','exec'),) + args,
             results if f['pure'] else (Port('Out','exec'),) + results, function_id=fid)
-    if current is not None:
-        f = functions[current]
-        args = tuple(Port(p['name'], p['type']) for p in f['inputs'])
-        results = tuple(Port(p['name'], p['type'], default_value(p['type'],schema)) for p in f['outputs'])
-        registry.nodes[ENTRY] = replace(registry[ENTRY], outputs=args if f['pure'] else (Port('Out','exec'),)+args)
-        registry.nodes[RETURN] = replace(registry[RETURN], inputs=results if f['pure'] else (Port('In','exec'),)+results)
+    return function_scope(registry, functions[current]) if current is not None else registry
+
+
+def function_scope(base, function):
+    """Reuse the validated call table. Only the two boundary nodes are local."""
+    registry = copy(base)
+    registry.nodes = base.nodes.copy()
+    schema = getattr(base, 'type_schema', None)
+    args = tuple(Port(p['name'], p['type']) for p in function['inputs'])
+    results = tuple(Port(p['name'], p['type'], default_value(p['type'], schema)) for p in function['outputs'])
+    registry.nodes[ENTRY] = replace(base[ENTRY], outputs=args if function['pure'] else (Port('Out','exec'),)+args)
+    registry.nodes[RETURN] = replace(base[RETURN], inputs=results if function['pure'] else (Port('In','exec'),)+results)
     return registry
 
 

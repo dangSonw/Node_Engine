@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from editor.core import creator_package, materials, sprites
@@ -275,14 +275,21 @@ class CreatorLibraryDialog(QDialog):
         actions = QHBoxLayout()
         self.status = QLabel('Reading project library…')
         self.copy = QPushButton('Copy ID')
+        self.preview = QPushButton('Preview…')
+        self.preview.setAutoDefault(False)
+        self.preview.clicked.connect(self.preview_media)
+        actions.addWidget(self.preview)
         self.reveal = QPushButton('Show in Assets')
         self.export_button = QPushButton('Export package…')
-        self.export_button.setToolTip('Select media, sprites or clips. Clips include their model and dependencies.')
+        self.export_button.setToolTip('Select media, recipes, sprites or clips. Include all files referenced by a recipe.')
+        self.recipe_button = QPushButton('Preview recipe…')
+        self.recipe_button.setVisible(False)
+        self.recipe_button.clicked.connect(self.preview_recipe)
         self.import_button = QPushButton('Import package…')
         self.import_button.setToolTip('Preview files and asset IDs before adding them to the current scene.')
         close = QPushButton('Close')
         actions.addWidget(self.status, 1)
-        for button in (self.import_button, self.export_button, self.reveal, self.copy, close):
+        for button in (self.recipe_button, self.import_button, self.export_button, self.reveal, self.copy, close):
             button.setAutoDefault(False)
             actions.addWidget(button)
         layout.addLayout(actions)
@@ -406,7 +413,7 @@ class CreatorLibraryDialog(QDialog):
     def export_selected(self):
         items = self.selected_entries()
         filename, _ = QFileDialog.getSaveFileName(
-            self, 'Export selected media', str(self.root.parent / (self.root.name + '.nepack')),
+            self, 'Export selected content', str(self.root.parent / (self.root.name + '.nepack')),
             'NodeEngine media package (*.nepack)')
         if filename:
             self.status.setText('Packing selected media…')
@@ -459,8 +466,36 @@ class CreatorLibraryDialog(QDialog):
         self.status.setText('Refreshing project library…')
         self.read_library()
 
+    def preview_recipe(self):
+        from editor.plugins import creator_recipe
+        entry = self.current()
+        if not entry or entry.kind != 'NodeSCP Recipe':
+            return
+        try:
+            text = creator_recipe.read_recipe(self.root, entry.path)
+            ids = {}
+            for key in sorted(set(creator_recipe.SLOTS.findall(text))):
+                value, ok = QInputDialog.getText(self, 'Recipe identifier', key, text=key)
+                if not ok:
+                    return
+                ids[key] = value
+            preview = creator_recipe.run(self.parent(), entry.path, ids)
+            summary = '\n'.join(f"{key}  +{len(change['added'])}" for key, change in preview['changes'].items())
+            dialog = QMessageBox(QMessageBox.Question, 'Apply recipe', summary,
+                                 QMessageBox.Apply | QMessageBox.Cancel, self)
+            dialog.setDefaultButton(QMessageBox.Cancel)
+            dialog.setDetailedText(preview['code'])
+            if dialog.exec() == QMessageBox.Apply:
+                creator_recipe.run(self.parent(), entry.path, ids, approved=preview['fingerprint'], apply=True)
+                self.read_library()
+        except (ValueError, OSError, RuntimeError, TypeError, KeyError) as error:
+            self.details.setPlainText(str(error))
+            self.status.setText('Recipe stopped')
+
     def inspect(self):
         entry = self.current()
+        self.recipe_button.setVisible(bool(entry and entry.kind == 'NodeSCP Recipe'))
+        self.preview.setVisible(bool(entry and entry.kind in ('Audio', 'Video') and entry.path))
         self.copy.setEnabled(entry is not None)
         self.reveal.setEnabled(bool(entry and entry.path in self.asset_rows))
         if entry:
@@ -471,6 +506,12 @@ class CreatorLibraryDialog(QDialog):
             elif (entry.kind == 'Animation' and entry.name == entry.value) or entry.source == 'Portable app':
                 label = 'Copy name'
             self.copy.setText(label)
+
+    def preview_media(self):
+        from .media_preview import preview_media
+        entry = self.current()
+        if entry and entry.kind in ('Audio', 'Video'):
+            preview_media(self, self.root, entry.path, self.parent().scene)
 
     def copy_value(self):
         entry = self.current()

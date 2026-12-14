@@ -13,6 +13,28 @@ from editor.ui.project_launcher import ProjectLauncher
 from tests.test_core import node, link
 
 
+def test_variable_modes_roundtrip_every_available_signature(app):
+    from editor.ui.search import mode_dialog
+    adapter = GraphAdapter()
+    for _, name, ids, _ in adapter.library_entries():
+        if name not in ('Get Variable…', 'Set Variable…'):
+            continue
+        specs = [adapter.registry[i] for i in ids]
+        dialog = mode_dialog(specs, None, current=ids[-1])
+        assert dialog.result_value == ids[-1]
+        actual = set()
+        for scope in range(dialog.scope.count()):
+            dialog.scope.setCurrentIndex(scope)
+            for container in range(dialog.container.count()):
+                dialog.container.setCurrentIndex(container)
+                for index in range(dialog.value_type.count()):
+                    dialog.value_type.setCurrentIndex(index)
+                    actual.add(dialog.result_value)
+        assert actual == set(ids)
+        dialog.deleteLater()
+    adapter.deleteLater()
+
+
 @pytest.mark.parametrize('workflow,row', [('3d',0), ('2d',1)])
 def test_preset_suggestions_ports_and_saved_hybrid_graph(app,tmp_path,workflow,row):
     settings=QSettings(str(tmp_path/'settings.ini'),QSettings.Format.IniFormat)
@@ -63,6 +85,32 @@ def test_vector_dimensions_and_unavailable_nodes_reject_without_replacing_graph(
             adapter.add(99999999)
         assert adapter.document()==before
     adapter.deleteLater()
+
+
+@pytest.mark.parametrize('order', [(4080, 9002), (9002, 4080)])
+def test_port_constraints_follow_new_types_after_duplicate_and_reload(app, order):
+    adapter = GraphAdapter()
+    try:
+        adapter.add(order[0])
+        adapter.duplicate()
+        adapter.add(order[1])
+        adapter.load(adapter.document())
+        nodes = {n.get_property('type_id'): n for n in adapter.graph.all_nodes()}
+        source = nodes[4080].outputs()['Value']
+        target = nodes[9002].inputs()['Value']
+        viewer = adapter.graph.viewer()
+        for start, end in ((source, target), (target, source)):
+            assert viewer._validate_reject_connection(start.view, end.view)
+            start.connect_to(end)
+            assert not end.connected_ports()
+
+        value = adapter.add(3001).outputs()['Value']
+        x = nodes[4080].inputs()['X']
+        assert not viewer._validate_reject_connection(x.view, value.view)
+        x.connect_to(value)
+        assert x.connected_ports() == [value]
+    finally:
+        adapter.deleteLater()
 
 
 def test_function_suggestions_inherit_preset_and_preserve_pure_context(app,tmp_path):

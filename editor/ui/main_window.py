@@ -28,7 +28,7 @@ from editor.core.runtime_build import current as runtime_current, fingerprint as
 from editor.services import BuildService, RuntimeClient
 from .graph import GraphAdapter
 from .asset_browser import AssetList, AssetInspector, SceneHierarchy
-from .search import SearchDialog
+from .search import SearchDialog, mode_dialog
 from .theme import stylesheet
 from .scene_commands import SceneCommand
 from .variables import VariablesDialog
@@ -36,11 +36,13 @@ from .input import InputDialog
 from editor.core.input import empty_input
 from editor.core import camera as camera_api
 from .camera import CameraDialog
-from .physics import RigidBodyDialog
+from .viewport import PreviewSurface, default_scene_view
+from editor.core.physics import scene_joints
+from .physics import JointDialog, RigidBodyDialog
 from editor.core import materials as material_api
 from .materials import MaterialLibraryDialog, MaterialParametersDialog
 from editor.core import sprites as sprite_api
-from .sprites import SpriteLibraryDialog
+from .sprites import SpriteEffectsDialog, SpriteLibraryDialog
 from editor.core import audio as audio_api
 from .audio import SoundLibraryDialog
 from editor.core import ui as ui_api
@@ -97,6 +99,8 @@ class MainWindow(QMainWindow):
         self.pending_play = False
         self.auto_scene_view = False
         self.editing_scene = False
+        self.scene_view_mode = 'orbit'
+        self.play_aspect = 'Fit'
         self.play_on_connect = False
         self.play_after_scene_exit = False
         self.sync_scene_on_connect = False
@@ -104,6 +108,9 @@ class MainWindow(QMainWindow):
         self.pending_build = False
         self.pending_project = None
         self.reload_request = None
+        self.visual_patch_id = None
+        self._compiled_snapshot_key = None
+        self._compiled_snapshot_ir = None
         self.inspected_node = None
         self.closing = False
         self.container = None
@@ -221,7 +228,6 @@ class MainWindow(QMainWindow):
         self.viewport_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.viewport_hint.setWordWrap(True)
         self.viewport_layout.addWidget(self.viewport_hint, 1)
-        from .viewport import PreviewSurface
         self.surface=PreviewSurface(self.viewport)
         self.surface.hide()
         self.viewport_layout.addWidget(self.surface,1)
@@ -354,6 +360,7 @@ class MainWindow(QMainWindow):
         graph_menu.addAction(self.action("Spawn Primitive…", lambda: self.configure_shape(spawn=True)))
         graph_menu.addAction(self.action("Validate", self.validate_graph))
         graph_menu.addAction(self.action('New Function…', self.new_function))
+        graph_menu.addAction(self.action('Import Script Library…', self.import_script_library))
         graph_menu.addAction(self.action('Edit Function…', self.choose_function))
         graph_menu.addAction(self.action('Edit Function Signature…', self.choose_function_signature))
         graph_menu.addAction(self.action('Extract Function…',lambda:extract_selection(self,self.adapter.document(),self.scene)))
@@ -452,9 +459,15 @@ class MainWindow(QMainWindow):
         game_camera.setChecked(True)
         game_camera.setToolTip('Use the scene camera in preview. Uncheck to orbit freely.')
         view.addAction(game_camera)
+        self.preview_options.addAction(game_camera)
+        layers = self.action('2D Layer View', self.show_layer_view)
+        layers.setToolTip('Frame the sprite planes at an angle using the editor camera.')
+        view.addAction(layers)
+        self.preview_options.addAction(layers)
         self.flat_scene = view.addAction('2D scene view (XY)')
         self.flat_scene.setCheckable(True)
         self.flat_scene.toggled.connect(self.apply_mouse_preferences)
+        self.flat_scene.triggered.connect(self.switch_flat_view)
         self.preview_options.addAction(self.flat_scene)
         for dock in self.docks.values():
             view.addAction(dock.toggleViewAction())
@@ -472,6 +485,7 @@ class MainWindow(QMainWindow):
         self.preview_options.addAction(self.action('Apply inspected transforms to scene',self.apply_inspected_transforms))
         self.preview_options.addAction(self.action('Pin note on picked entity…',self.pin_scene_note))
         graph_menu.addAction(self.action('Toggle Node Breakpoint', self.graph_debugger.toggle, 'Ctrl+F9'))
+        graph_menu.addAction(self.action('Clean Up Graph…', self.clean_up_graph))
         graph_menu.addAction(self.action('Graph Debugger', self.graph_debugger.open))
         self.preview_options.addAction(self.action('Focus Game View',self.focus_game_view))
         self.preview_options.addAction(self.action('Capture Frame Passes', self.capture_frame_passes, 'F9'))
@@ -480,6 +494,7 @@ class MainWindow(QMainWindow):
         mute.setCheckable(True); self.preview_options.addAction(mute)
         from PySide6.QtGui import QActionGroup
         self.scale_actions = {}
+        self.aspect_actions = {}
         for title,entries,callback in [
                 ('Aspect ratio',[('Fit',None),('16∶9',16/9),('4∶3',4/3),('9∶16',9/16),('1∶1',1)],self.surface.set_aspect),
                 ('3D render scale',[('100%',1.),('75%',.75),('50%',.5),('25%',.25)],self.set_preview_scale)]:
@@ -490,6 +505,8 @@ class MainWindow(QMainWindow):
                 action.setChecked(index==0)
                 if title == '3D render scale':
                     self.scale_actions[value] = action
+                else:
+                    self.aspect_actions[label.replace('∶', ':')] = action
                 action.triggered.connect(lambda checked=False,fn=callback,v=value:fn(v))
         self.action("Stop", self.stop, "Shift+F5", True)
         edit.addAction(self.action("Commands…", self.commands, "Ctrl+P"))
@@ -511,9 +528,11 @@ class MainWindow(QMainWindow):
             dialog.exec()
             dialog.deleteLater()
 
-    def signature(self):
+    def signature(self, *, graph=None):
         inactive={key:value for key,value in self.project_documents.items() if key!=self.scene_id}
-        return json.dumps([self.project, self.adapter.document(), self.scene, inactive], sort_keys=True, ensure_ascii=False)
+        if graph is None:
+            graph = self.adapter.document()
+        return json.dumps([self.project, graph, self.scene, inactive], sort_keys=True, ensure_ascii=False)
 
     def document_changed(self):
         if self.live_app is not None:
@@ -601,12 +620,18 @@ class MainWindow(QMainWindow):
             self.landscape.show_bounds=False
             portable = bool(project.get('portable_app'))
             self.renderer_label.setText('Portable App · WebView' if portable else 'Native game · SDL3 GPU')
-            self.flat_scene.setChecked(project.get('editor', {}).get('node_workflow') == '2d')
+            self.scene_view_mode = default_scene_view(project, scene)
+            self.flat_scene.setChecked(self.scene_view_mode == 'flat')
+            self.actions['2D Layer View'].setVisible(self.scene_view_mode == 'layers')
+            self.actions['Game Camera'].setChecked(self.scene_view_mode != 'layers')
             workflow = project.get('editor', {}).get('node_workflow', 'all')
             self.node_workflow.blockSignals(True)
             self.node_workflow.setCurrentIndex(self.node_workflow.findData(workflow))
             self.node_workflow.blockSignals(False)
             self.adapter.node_workflow = workflow
+            aspect = str(project.get('editor', {}).get('preview_aspect', 'Fit'))
+            self.play_aspect = aspect if aspect in self.aspect_actions else 'Fit'
+            self.aspect_actions['Fit' if self.scene_view_mode == 'layers' else self.play_aspect].trigger()
             self.refresh_library()
             self.scene_id = selected_entry(project,scene_id)['id']
             self.inspector_tools.reset_lock()
@@ -690,6 +715,18 @@ class MainWindow(QMainWindow):
         return project_snapshot(self.project_path,self.project,self.scene_id,self.adapter.document() if graph is None else graph,
                                 self.scene if scene is None else scene,preview=preview,documents=pending)
 
+    def _compile_snapshot(self, snapshot):
+        # Inactive scenes can change on disk. Hash the fresh snapshot, including
+        # its entry scene and node definitions, instead of trusting the dirty flag.
+        digest = hashlib.sha256((ROOT / 'nodes/registry.yaml').read_bytes())
+        digest.update(json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')).encode('utf8'))
+        key = digest.digest()
+        if key != self._compiled_snapshot_key:
+            program = compile_project(snapshot)
+            self._compiled_snapshot_ir = program
+            self._compiled_snapshot_key = key
+        return self._compiled_snapshot_ir
+
     def switch_scene(self, scene_id):
         if self.builder.busy or not self.confirm_unsaved(): return False
         if self.runtime.active:
@@ -726,20 +763,18 @@ class MainWindow(QMainWindow):
 
     def refresh_library(self):
         self.library_tree.clear()
-        available = list(self.adapter.suggested_specs())
+        categories = {}
+        for category, name, choice, details in self.adapter.library_entries():
+            categories.setdefault(category, []).append((name, choice, details))
         for category, label in self.adapter.registry.categories.items():
+            if category not in categories:
+                continue
             root = QTreeWidgetItem([f'{category:02d}  {label}'])
             self.library_tree.addTopLevelItem(root)
-            nodes = [n for n in available if n.category==category]
-            for spec in nodes:
-                item = QTreeWidgetItem([spec.name])
-                item.setData(0,Qt.ItemDataRole.UserRole,spec.id)
-                item.setToolTip(0,f'{spec.name}\nWorkflow: {spec.workflow.upper()}\nStable type ID: {spec.id}\n' + '\n'.join(f'{p.name}: {p.type}' for p in spec.inputs))
-                root.addChild(item)
-            if not nodes:
-                hidden = any(n.category == category for n in self.adapter.available_specs())
-                item = QTreeWidgetItem(['Hidden by suggestion filter' if hidden else 'Create a function in Graph menu' if category==6 else 'Unavailable — module pending'])
-                item.setDisabled(True)
+            for name, choice, details in categories[category]:
+                item = QTreeWidgetItem([name])
+                item.setData(0,Qt.ItemDataRole.UserRole,choice)
+                item.setToolTip(0,details)
                 root.addChild(item)
         self.library_tree.expandToDepth(0)
         self.filter_library(self.library_search.text())
@@ -751,6 +786,10 @@ class MainWindow(QMainWindow):
             self.project.setdefault('editor', {})['node_workflow'] = workflow
             self.document_changed()
         self.refresh_library()
+
+    def import_script_library(self):
+        from .script_library import choose_library
+        choose_library(self)
 
     def new_function(self):
         signature = FunctionSignatureDialog(self.adapter.functions,self)
@@ -918,9 +957,9 @@ class MainWindow(QMainWindow):
     def patch_live_graph(self):
         if self.runtime.ready and not self.editing_scene and not self.reload_request:
             try:
-                ir=compile_project(self.snapshot_project(preview=True))
+                ir=self._compile_snapshot(self.snapshot_project(preview=True))
                 self.runtime.send('patch_ir',ir=ir)
-            except (ValueError,RuntimeError) as error:
+            except (ValueError,RuntimeError,OSError) as error:
                 self.console.appendPlainText(f'Live graph: {error}')
 
     def definitions_changed(self):
@@ -964,12 +1003,14 @@ class MainWindow(QMainWindow):
         self.output_tabs.setCurrentWidget(self.problems)
 
     def filter_library(self, query):
+        words = query.casefold().split()
         for i in range(self.library_tree.topLevelItemCount()):
             root = self.library_tree.topLevelItem(i)
             visible = False
             for j in range(root.childCount()):
                 child = root.child(j)
-                matches = all(word in child.text(0).lower() for word in query.lower().split())
+                haystack = (child.text(0) + ' ' + child.toolTip(0)).casefold() if words else ''
+                matches = all(word in haystack for word in words)
                 child.setHidden(not matches)
                 visible |= matches
             root.setHidden(not visible)
@@ -979,14 +1020,17 @@ class MainWindow(QMainWindow):
     def add_library_node(self, item, _column):
         type_id = item.data(0, Qt.ItemDataRole.UserRole)
         if type_id:
-            self.adapter.add(type_id)
+            self.adapter.add_entry(type_id, self.library_search.text())
 
     def quick_add(self):
-        dialog = SearchDialog([(n.name, n.id) for n in self.adapter.suggested_specs()], "Add Node", self,
+        items = [(name, choice) for _, name, choice, _ in self.adapter.library_entries()]
+        dialog = SearchDialog(items, "Add Node", self,
+                              search_terms=lambda ids: ' '.join(self.adapter.registry[i].name for i in ids) if isinstance(ids, list) else '',
                               hint='Node Library > Node suggestions controls 2D / 3D suggestions. Port connections require matching types.')
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            node = self.adapter.add(dialog.result_value)
-            self.adapter.graph.center_on([node])
+            node = self.adapter.add_entry(dialog.result_value, dialog.search.text())
+            if node:
+                self.adapter.graph.center_on([node])
 
     def commands(self):
         entries=[('Command · '+name,('command',name)) for name,action in self.actions.items()
@@ -1043,6 +1087,13 @@ class MainWindow(QMainWindow):
         nid.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         nid.setWordWrap(True)
         self.inspector_form.addRow("ID", nid)
+        from editor.core.node_catalog import modes
+        choices = modes(self.adapter.registry, spec, self.adapter.available_specs())
+        if len(choices) > 1 and not node.get_property('embedded_code'):
+            mode = QPushButton(spec.name + '…')
+            mode.setAccessibleName('Change node operation and type')
+            mode.clicked.connect(lambda: self.choose_node_mode(node, choices))
+            self.inspector_form.addRow('Mode', mode)
         code_button = QPushButton("View / Edit Node Code…")
         code_button.setAccessibleName(f"View or edit code for {spec.name}")
         code_button.clicked.connect(lambda _checked=False, target=node: self.edit_node_code(target))
@@ -1110,6 +1161,23 @@ class MainWindow(QMainWindow):
             field.editingFinished.connect(commit)
             self.inspector_form.addRow(p.name, field)
 
+    def choose_node_mode(self, node, choices):
+        from editor.plugins.authoring import apply_batch
+        current = node.get_property('type_id')
+        dialog = mode_dialog(choices, self, current=current)
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        if not accepted or dialog.result_value == current:
+            return
+        nid = node.get_property('stable_id')
+        try:
+            apply_batch(self, [dict(op='node.mode', id=nid, type=dialog.result_value)], label='Change node mode')
+        except (ValueError, GraphError) as error:
+            self.statusBar().showMessage(str(error), 8000)
+            return
+        self.inspector_tools.reset_lock()
+        self.adapter.focus(nid)
+
     def edit_node_code(self, node=None, *, diagnostic=None):
         """Open the separate code view for the selected node."""
         node = self.inspected_node if node is None or isinstance(node, bool) else node
@@ -1118,7 +1186,7 @@ class MainWindow(QMainWindow):
             return False
         spec = self.adapter.registry[node.get_property("type_id")]
         try:
-            program = compile_project(self.snapshot_project())
+            program = self._compile_snapshot(self.snapshot_project())
             if 'scenes' in program:
                 program = program['scenes'][self.scene_id]
             generated = generated_node_code(program, node.get_property('stable_id'), spec)
@@ -1320,6 +1388,13 @@ class MainWindow(QMainWindow):
             for key, label in [('flip_x', 'Flip X'), ('flip_y', 'Flip Y')]:
                 flag = QCheckBox(label); flag.setChecked(sprite_binding[key]); flag.setAccessibleName(f'{eid} sprite {key}')
                 flag.clicked.connect(lambda value, k=key: update_sprite(k, value)); self.inspector_form.addRow(flag)
+            effects = QPushButton('Sprite effects…')
+            def edit_effects():
+                dialog = SpriteEffectsDialog(scene_api.entity(self.scene, eid)['sprite'], self)
+                if dialog.exec() == QDialog.DialogCode.Accepted:
+                    self.set_entity_sprite(eid, dialog.binding)
+            effects.clicked.connect(edit_effects)
+            self.inspector_form.addRow(effects)
 
         binding = entity.get('material')
         material = QComboBox()
@@ -1351,6 +1426,15 @@ class MainWindow(QMainWindow):
         edit_body.setAccessibleName(f'{eid} rigid body settings')
         edit_body.clicked.connect(lambda: self.edit_rigid_body(eid))
         self.inspector_form.addRow(edit_body)
+        if body and not body['sensor'] and 'character' not in body:
+            for joint in scene_joints(self.scene):
+                if eid in (joint['first'], joint['second']):
+                    edit = QPushButton(f"Edit {joint['kind']} · {joint['id']}…")
+                    edit.clicked.connect(lambda _, item=joint: self.edit_joint(eid, item))
+                    self.inspector_form.addRow(edit)
+            add_joint = QPushButton('Add Physics Joint…')
+            add_joint.clicked.connect(lambda: self.edit_joint(eid))
+            self.inspector_form.addRow(add_joint)
         if body:
             remove_body = QPushButton('Remove Rigid Body')
             remove_body.clicked.connect(lambda: QTimer.singleShot(0, lambda: self.push_scene('Remove rigid body',
@@ -1473,13 +1557,41 @@ class MainWindow(QMainWindow):
                     for prop in ('position','rotation','scale'):
                         if entity[prop] != old[eid][prop]:
                             self.runtime.send('set_property',entity=eid,property=prop,value=entity[prop])
+            elif (self.runtime_scene in (None,self.scene_id) and not self.reload_request
+                  and self._visual_edit(before,scene)):
+                self.visual_patch_id = self.runtime.send('patch_ir', ir=self._scene_preview_ir())
             else:
-                running = self.runtime.state == 'running'
-                ir=self.edit_scene_ir() if self.editing_scene else compile_project(self.snapshot_project(preview=True,scene=scene))
-                self.reload_preview(ir,running)
+                self.reload_preview(self._scene_preview_ir(), self.runtime.state == 'running')
                 self.console.appendPlainText('Scene structure changed; requesting a preview reset.')
-        except (ValueError, RuntimeError) as error:
+        except (ValueError, RuntimeError, OSError) as error:
             self.console.appendPlainText(f'Scene edited; preview refresh failed: {error}')
+
+    @staticmethod
+    def _visual_edit(before, after):
+        def same_except(a, b, allowed):
+            return all(a.get(k) == b.get(k) for k in (a.keys() | b.keys()) - allowed)
+
+        if not same_except(before, after, {'entities', 'material_assets', 'features'}):
+            return False
+        old, new = before.get('features', {}), after.get('features', {})
+        if not same_except(old, new, {'3d'}):
+            return False
+        if not same_except(old.get('3d', {}), new.get('3d', {}),
+                           {'lights', 'light_budget', 'shadows', 'shader_graph'}):
+            return False
+        if len(before['entities']) != len(after['entities']):
+            return False
+        for a, b in zip(before['entities'], after['entities']):
+            if not same_except(a, b, {'material', 'sprite'}):
+                return False
+            if not same_except(a.get('sprite') or {}, b.get('sprite') or {}, {'effects'}):
+                return False
+        return True
+
+    def _scene_preview_ir(self):
+        if self.editing_scene:
+            return self.edit_scene_ir()
+        return self._compile_snapshot(self.snapshot_project(preview=True))
 
     def create_entity(self, _checked=False):
         if self.project_path:
@@ -1775,6 +1887,12 @@ class MainWindow(QMainWindow):
             self.push_scene('Edit material instance', scene_api.set_entity_property(self.scene, eid, 'material', after), eid)
         dialog.deleteLater()
 
+    def edit_joint(self, eid, joint=None):
+        dialog = JointDialog(self.scene, eid, joint, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.push_scene('Edit physics joint', dialog.result_scene, eid)
+        dialog.deleteLater()
+
     def edit_rigid_body(self, eid):
         dialog = RigidBodyDialog(scene_api.entity(self.scene, eid).get('rigid_body'), self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -1803,11 +1921,56 @@ class MainWindow(QMainWindow):
         dialog.deleteLater()
 
     def view_game_camera(self, checked):
+        if self.scene_view_mode == 'layers':
+            self.actions['Game Camera'].setChecked(checked)
+            if checked:
+                self.flat_scene.setChecked(False)
+            self.aspect_actions[self.play_aspect if checked else 'Fit'].trigger()
         if self.runtime.ready:
             self.runtime.send('view_camera', game=checked)
 
+    def show_layer_view(self):
+        if not self.runtime.ready or not (self.editing_scene or self.inspect_play):
+            return
+        self.flat_scene.setChecked(False)
+        self.view_game_camera(False)
+        # Frame the real scene first, so the orbit pivot follows the layers.
+        self.runtime.send('frame_scene')
+        pose = dict(yaw=56., pitch=14.)
+        distance = self.project.get('editor', {}).get('layer_view_distance')
+        if type(distance) in (int, float) and 0 < distance <= 1e9:
+            # The SDL child replaces the hint just after the initial handshake.
+            area = self.viewport_hint if self.viewport_hint.isVisible() else self.surface
+            pose['distance'] = distance * max(1., 1.5 * area.height() / max(1, area.width()))
+        self.runtime.send('camera', **pose)
+
+    def switch_flat_view(self, checked):
+        if self.scene_view_mode != 'layers' or not self.runtime.ready or not (self.editing_scene or self.inspect_play):
+            return
+        if checked:
+            self.view_game_camera(False)
+            self.runtime.send('frame_scene')
+        else:
+            self.show_layer_view()
+
+    def restore_scene_camera(self):
+        if self.scene_view_mode == 'layers':
+            self.show_layer_view()
+        else:
+            self.view_game_camera(self.scene_view_mode == 'active' and self.actions['Game Camera'].isChecked())
+
+    def restore_play_camera(self):
+        layered = self.scene_view_mode == 'layers'
+        self.view_game_camera(layered or self.actions['Game Camera'].isChecked())
+        if layered and not self.scene.get('active_camera'):
+            # A camera-less game uses the standalone renderer's default orbit.
+            self.runtime.send('camera', yaw=35., pitch=20.)
+            self.runtime.send('frame_scene')
+
     def frame_selected_entity(self):
         if self.runtime.ready and self.selected_entity_id():
+            if self.scene_view_mode == 'layers':
+                self.view_game_camera(False)
             self.runtime.send('focus_entity',entity=self.selected_entity_id())
 
     def capture_frame_passes(self):
@@ -2095,9 +2258,12 @@ class MainWindow(QMainWindow):
         except Exception as error:
             self.console.appendPlainText(f'Prefab registration failed: {error}')
 
-    def validate_graph(self):
+    def _validated_program(self, *, preview=False):
         try:
-            compile_project(self.snapshot_project()) if self.project_path else compile_graph(self.adapter.document(),self.scene or None)
+            if self.project_path:
+                program = self._compile_snapshot(self.snapshot_project(preview=preview))
+            else:
+                program = compile_graph(self.adapter.document(), self.scene or None)
             errors = []
         except GraphError as error:
             errors = error.problems
@@ -2111,13 +2277,20 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{len(errors)} graph problems" if errors else "Graph valid", 4000)
         if errors:
             self.output_tabs.setCurrentWidget(self.problems)
-        return not errors
+            return None
+        return program
+
+    def validate_graph(self):
+        return self._validated_program() is not None
 
     def export_cpp(self):
-        if not self.project_path or not self.validate_graph():
+        if not self.project_path:
+            return
+        program = self._validated_program()
+        if program is None:
             return
         try:
-            path = export(compile_project(self.snapshot_project()), self.project_path.parent / "generated")
+            path = export(program, self.project_path.parent / "generated")
             self.console.appendPlainText(f"Generated {path}")
         except Exception as error:
             self.console.appendPlainText(str(error))
@@ -2206,8 +2379,16 @@ class MainWindow(QMainWindow):
     def build_game(self, *, android=False):
         if not self.project_path or not self.validate_graph() or self.builder.busy:
             return
+        if android is True:
+            from .android_game import AndroidGameDialog
+            dialog = AndroidGameDialog(self)
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            android = tuple(dialog.arguments())
+            dialog.deleteLater()
+            if not accepted:
+                return
         if self.runtime.active:
-            self.pending_build = True
+            self.pending_build = {'android': android}
             self.runtime.shutdown()
             return
         self.build_output.clear()
@@ -2217,7 +2398,8 @@ class MainWindow(QMainWindow):
             snapshot = self.snapshot_project()
             snapshot['game_window'] = game_window(self.project)
             if android:
-                self.builder.start(self.project_path,self.adapter.document(),deepcopy(self.scene),snapshot=snapshot,android=True)
+                self.builder.start(self.project_path, self.adapter.document(), deepcopy(self.scene),
+                                   snapshot=snapshot, android=True, android_args=android)
             else:
                 self.builder.start(self.project_path,self.adapter.document(),deepcopy(self.scene),snapshot=snapshot)
         except (OSError,ValueError) as error:
@@ -2280,6 +2462,11 @@ class MainWindow(QMainWindow):
             if self.inspect_play:
                 self.runtime.send('pause')
             self.runtime.send('edit_view',enabled=self.inspect_play,hud=self.inspect_play)
+            if self.scene_view_mode == 'layers':
+                if self.inspect_play:
+                    self.show_layer_view()
+                else:
+                    self.restore_play_camera()
             if not self.inspect_play and self.hud_editor:
                 self.hud_editor.hide()
             self.transform_tools.sync()
@@ -2312,10 +2499,12 @@ class MainWindow(QMainWindow):
         if self.project.get('portable_app'):
             self.open_live_app()
             return
-        if not self.project_path or not self.validate_graph():
+        if not self.project_path:
+            return
+        ir = self._validated_program(preview=True)
+        if ir is None:
             return
         try:
-            ir = compile_project(self.snapshot_project(preview=True))
             exe = self.preview_executable(ir)
             if self.editing_scene and self.runtime.active:
                 if not self.runtime.ready:
@@ -2324,7 +2513,7 @@ class MainWindow(QMainWindow):
                 if exe is not None and Path(self.runtime.process.program())==exe:
                     self.editing_scene=False
                     self.runtime.send('edit_view',enabled=False)
-                    self.view_game_camera(self.actions['Game Camera'].isChecked())
+                    self.restore_play_camera()
                     self.reload_preview(ir,True)
                     return
                 self.play_after_scene_exit=True
@@ -2360,7 +2549,7 @@ class MainWindow(QMainWindow):
         self.runtime.send('mute',enabled=self.preview_muted)
         self.runtime.send('render_scale',scale=self.preview_scale)
         if self.editing_scene:
-            self.view_game_camera(False)
+            self.restore_scene_camera()
             if self.sync_scene_on_connect:
                 self.sync_scene_on_connect=False
                 self.reload_preview(self.edit_scene_ir(),False)
@@ -2368,10 +2557,11 @@ class MainWindow(QMainWindow):
                 self.play_on_connect=False
                 QTimer.singleShot(0,self,self.play)
             return
-        self.view_game_camera(self.actions['Game Camera'].isChecked())
+        self.restore_play_camera()
         self.runtime.send("play")
 
     def reload_preview(self, ir, resume):
+        self.visual_patch_id = None
         if 'rt::RegisterNodeCode(' in generate_node_code(ir) and self.preview_executable(ir) is None:
             self.pending_play = resume
             self.console.appendPlainText('Embedded code or native sources changed; rebuilding Preview…')
@@ -2384,16 +2574,32 @@ class MainWindow(QMainWindow):
             self.runtime.send("pause")
 
     def stop(self):
+        self.visual_patch_id = None
         if self.runtime.ready:
+            if self.inspect_play:
+                self.inspect_running_scene(False)
             self.runtime.send("stop")
             if self.auto_scene_view:
                 self.editing_scene=True
                 self.runtime.send('edit_view',enabled=True)
-                self.view_game_camera(False)
+                self.restore_scene_camera()
                 self.reload_preview(self.edit_scene_ir(),False)
 
     def runtime_message(self, message):
         event = message.get("event")
+        if self.visual_patch_id is not None and message.get('id') == self.visual_patch_id and event in ('preview_patched', 'node_error'):
+            self.visual_patch_id = None
+            if event == 'preview_patched':
+                if message.get('applied'):
+                    self.statusBar().showMessage('Scene appearance updated · state retained', 4000)
+                elif self.runtime.ready:
+                    # A live binding may have changed or disappeared during play.
+                    # Reload the latest document, not an obsolete in-flight edit.
+                    try:
+                        self.reload_preview(self._scene_preview_ir(), self.runtime.state == 'running')
+                    except (ValueError, RuntimeError, OSError) as error:
+                        self.console.appendPlainText(f'Preview refresh failed: {error}')
+                return
         if event=='preview_patched':
             self.statusBar().showMessage('Graph updated · state retained' if message.get('applied') else
                                          'Graph structure changed · restart Preview to apply',6000)
@@ -2470,6 +2676,7 @@ class MainWindow(QMainWindow):
         self.refresh_actions()
 
     def runtime_stopped(self, code):
+        self.visual_patch_id = None
         self.landscape.mode=None
         self.landscape.isolate.setChecked(False)
         if self.hud_editor:
@@ -2510,8 +2717,9 @@ class MainWindow(QMainWindow):
                 self.pending_code_diagnostic = None
                 self.focus_problem(node, diagnostic=diagnostic)
         if self.pending_build:
+            pending = self.pending_build
             self.pending_build = False
-            self.build_game()
+            self.build_game(**pending)
         if self.closing:
             self.close()
         elif resume_play and not self.builder.busy:
@@ -2528,6 +2736,22 @@ class MainWindow(QMainWindow):
         from PySide6.QtCore import QProcess
         QProcess.startDetached(subprocess_args[0], subprocess_args[1:], str(exe.parent))
 
+    def clean_up_graph(self):
+        from editor.plugins.authoring import apply_batch
+        try:
+            operation = 'graph.prune(inline=true)'
+            result = apply_batch(self, operation, preview=True)['elements']['0']
+            if not any(result.values()):
+                self.statusBar().showMessage('No unused nodes, duplicates or inlineable constants found.', 5000)
+                return
+            message = (f"Remove {len(result['unused'])} unused data nodes, merge "
+                       f"{len(result['merged'])} duplicate expressions and move "
+                       f"{len(result['inlined'])} constants into input fields? You can undo this edit.")
+            if QMessageBox.question(self, 'Clean Up Graph', message) == QMessageBox.Yes:
+                apply_batch(self, operation, label='Clean Up Graph')
+        except (ValueError, OSError, GraphError) as error:
+            self.statusBar().showMessage(str(error), 8000)
+
     def refresh_actions(self, *_):
         if not self.actions:
             return
@@ -2535,6 +2759,8 @@ class MainWindow(QMainWindow):
                      'Scene Effects…', 'Weather…', 'Planar and Screen-space Reflections…', 'Sky and Reflection Probe…'):
             self.actions[name].setEnabled(self.project_path is not None and not self.builder.busy)
         self.actions['Trace Surface Ray…'].setEnabled(self.runtime.ready and self.editing_scene)
+        self.actions['Clean Up Graph…'].setEnabled(bool(self.project_path) and not self.builder.busy
+                                                    and not self.runtime.active)
         self.actions['Project Markdown…'].setEnabled(self.project_path is not None)
         self.actions['Standalone Game Window…'].setEnabled(self.project_path is not None and not self.builder.busy)
         self.actions["Build Game"].setEnabled(not self.builder.busy)
@@ -2543,6 +2769,7 @@ class MainWindow(QMainWindow):
         self.actions["Play"].setEnabled(not self.builder.busy)
         self.actions["Pause"].setEnabled(self.runtime.ready and self.runtime.state == "running")
         self.actions['Inspect running scene'].setEnabled(self.runtime.ready and not self.editing_scene and self.runtime_scene in (None,self.scene_id))
+        self.actions['2D Layer View'].setEnabled(self.runtime.ready and (self.editing_scene or self.inspect_play))
         self.actions['Apply inspected transforms to scene'].setEnabled(self.inspect_play and bool(self.play_transforms))
         self.actions["Step One Frame"].setEnabled(self.runtime.ready and self.runtime.state=='paused')
         self.actions['Capture Frame Passes'].setEnabled(self.runtime.ready and self.frame_capture_dir is None)
@@ -2592,6 +2819,7 @@ class MainWindow(QMainWindow):
         self.actions['Sprites…'].setEnabled(self.project_path is not None)
         self.actions['Sounds…'].setEnabled(self.project_path is not None)
         self.actions['New Function…'].setEnabled(self.project_path is not None)
+        self.actions['Import Script Library…'].setEnabled(self.project_path is not None and not self.builder.busy)
         self.actions['Define Event…'].setEnabled(self.project_path is not None)
         self.actions['Define Component…'].setEnabled(self.project_path is not None)
         eid = self.selected_entity_id()

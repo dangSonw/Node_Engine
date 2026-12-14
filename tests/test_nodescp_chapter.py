@@ -1,6 +1,8 @@
 """Edit a scene-entry timeline and branching dialogue through NodeSCP."""
 from copy import deepcopy
+import json
 import os
+import subprocess
 
 import pytest
 from PySide6.QtCore import QSettings
@@ -108,6 +110,7 @@ def test_chapter_cli_preview_undo_save_and_clear(app, chapter_editor):
         dict(time=.04, kind='stop_sound', voice='intro'),
         dict(time=.02, kind='event', event=initial['events'][0]['id']),
         dict(time=.02, kind='marker', name='Tàu đến'),
+        dict(time=.04, kind='checkpoint', slot='Bến tàu'),
     ]
     assert {cue['kind'] for cue in cues} == schema['chapter']['cutscene']['fields'].keys()
     story = starter(window.scene)
@@ -163,6 +166,8 @@ def test_chapter_invalid_operations_are_atomic(chapter_editor):
         (dict(op='cutscene.set', cues=[dict(time=0, kind='camera', camera='missing')]), 'camera'),
         (dict(op='cutscene.set', cues=[dict(time=0, kind='stop_sound', voice='v')]), 'before stopping'),
         (dict(op='cutscene.set', cues=[dict(time=True, kind='marker', name='x')]), 'nonnegative'),
+        (dict(op='cutscene.set', cues=[dict(time=1, kind='checkpoint', slot='à'*33)]), '64 UTF-8'),
+        (dict(op='cutscene.set', cues=[dict(time=1, kind='checkpoint', slot='save')]*2), 'only one checkpoint'),
         (dict(op='cutscene.set', cues=[dict(time=0, kind='animation', entity='player',
                                            clip='Missing', loop=False)]), 'unknown clip'),
     ]:
@@ -176,6 +181,78 @@ def test_chapter_invalid_operations_are_atomic(chapter_editor):
     clear = [dict(op='cutscene.set', cues=[dict(time=0, kind='marker', name='hello')]),
              dict(op='cutscene.set', cues=[])]
     assert service.dispatch('edit.apply', dict(revision=rev, operations=clear))['revision'] == rev
+
+
+@pytest.mark.parametrize('checkpoint_frame', [1, 3])
+def test_timeline_checkpoint_and_resume(app, chapter_editor, monkeypatch, checkpoint_frame, tmp_path):
+    host = ROOT / 'build' / ('node_preview.exe' if os.name == 'nt' else 'node_preview')
+    if not host.is_file():
+        pytest.skip('Requires a built node_preview')
+    window, service = chapter_editor
+    monkeypatch.setattr(window, 'preview_executable', lambda ir: host)
+    event = service.dispatch('chapter.read', {})['events'][0]['id']
+    seconds = 0 if checkpoint_frame == 1 else .05
+    cues = [
+        dict(time=0, kind='camera', camera='player'),
+        dict(time=0, kind='animation', entity='player', clip='Wave', loop=True),
+        dict(time=0, kind='sound', sound='bell', voice='intro', loop=True),
+        dict(time=0, kind='marker', name='start'),
+        dict(time=seconds, kind='checkpoint', slot='Bến tàu'),
+        dict(time=seconds, kind='event', event=event),
+        dict(time=.1, kind='stop_sound', voice='intro'),
+        dict(time=.1, kind='marker', name='arrival'),
+        dict(time=.1, kind='marker', name='end'),
+    ]
+    code = """
+opened=ongamestart()>>opensavestorage('harbor')>>saveslotexists('Bến tàu')
+resume=opened>>branch(opened.value)
+resume.true>>loadgame('Bến tàu')
+onloadfailed()>>pauseworld()
+ongreet()>>set('coins',get('coins')+1)>>printlog('reward')
+"""
+    edits = [dict(op='variable.set', name='coins', value=0.),
+             dict(op='cutscene.set', cues=cues), dict(op='graph', code=code)]
+    revision = service.dispatch('edit.apply', dict(revision=service.revision(), operations=edits))['revision']
+
+    def replay(frames, **args):
+        reply = request(app, service.endpoint, 'preview.replay', revision=revision, frames=frames, **args)
+        assert 'result' in reply, reply
+        return reply['result']
+
+    uninterrupted = replay(8)
+    pair = replay(checkpoint_frame, restart=dict(frames=8-checkpoint_frame))
+    before, after = pair['first'], pair['restart']
+    assert before['persistence']['success'] and after['persistence']['success']
+    assert before['logs'] == ['start', 'reward']
+    assert after['logs'] == ['arrival', 'end']
+    assert before['logs'] + after['logs'] == uninterrupted['logs']
+    assert before['variables']['coins'] == after['variables']['coins'] == 1
+    assert before['audio']['voices']['intro']['playing']
+    assert not after['audio']['voices']['intro']['playing']
+    for field in ('frame', 'time', 'scene', 'animation', 'audio'):
+        assert after[field] == uninterrupted[field]
+
+    # The example's failure handler must keep a stale save intact, even with
+    # a checkpoint at t=0. Exercise two independent host processes here.
+    project = window.project_path.parent
+    ir = tmp_path / 'timeline.json'
+    save_json(ir, compile_project(window.snapshot_project()))
+    store = tmp_path / 'saves'
+    def run(frames):
+        process = subprocess.run([host, '--project-root', project, '--ir', ir, '--frames', str(frames),
+                                  '--save-root', store], capture_output=True, timeout=20)
+        assert process.returncode == 0, process.stderr
+        return json.loads(process.stdout)
+
+    assert run(checkpoint_frame)['persistence']['success']
+    slot = next(store.rglob('slot-*.json'))
+    raw = slot.read_bytes()
+    assert run(8 - checkpoint_frame) == after
+    (project / 'assets/new.bin').write_bytes(b'new scene resource')
+    failed = run(8)
+    assert 'identity' in failed['persistence']['error']
+    assert failed['variables']['coins'] == 0 and failed['logs'] == []
+    assert slot.read_bytes() == raw
 
 
 def test_timeline_uses_final_staged_clip_bindings(chapter_editor):

@@ -12,7 +12,8 @@ from time import perf_counter
 from .core.registry import ROOT
 from .core.toolchain import find_tool
 from .core.projects import compile_project
-from .core.codegen import export, generate_adapters
+from .core.codegen import generate_adapters, quoted
+from .core.native_units import export_desktop
 from .core.document import write_text_if_changed
 from .core.runtime_build import fingerprint, record
 from .core.assets import model_dependencies
@@ -209,8 +210,7 @@ def build(project, request):
     from .core.project_format import load_manifest
     settings = game_window(data if 'game_window' in data else load_manifest(project))
     generated = project.parent / "generated"
-    source = export(ir, generated)
-    from .core.codegen import quoted
+    source, units = export_desktop(ir, generated)
     config_source = generated/'game-window.generated.cpp'
     encoded = quoted(json.dumps(settings,ensure_ascii=False,separators=(',',':')))
     write_text_if_changed(config_source, '#include "values.hpp"\nrt::Json GameWindowSettings() { return rt::Json::parse('+encoded+'); }\n')
@@ -234,9 +234,10 @@ def build(project, request):
         [cmake, "-S", ROOT, "-B", destination, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}",
          f"-DCMAKE_CXX_COMPILER={compiler}", *c_options,
          f"-DNODE_ENGINE_GENERATED={source}", f"-DNODE_ENGINE_GAME_CONFIG={config_source}", "-DCMAKE_BUILD_TYPE=Release",
+         f"-DNODE_ENGINE_GRAPH_UNITS={units}",
          "-DNODE_ENGINE_SDL=ON"],
-        [cmake, "--build", destination, "--target", "node_game", "node_game_view", "node_view", "node_preview",
-         "--parallel", str(min(4,os.cpu_count() or 2))],
+        [ninja, "-C", destination, "-j", os.environ.get('CMAKE_BUILD_PARALLEL_LEVEL') or '2',
+         "node_game", "node_game_view", "node_view", "node_preview"],
     ]
     # Ninja regenerates automatically for CMake source edits. Reconfigure when
     # a selected tool, source path or game icon argument changes.

@@ -3,15 +3,25 @@
 namespace rt {
 namespace {
 void require(bool okay,const std::string& message) { if(!okay) throw std::runtime_error(message); }
-std::string scope_of(const Ctx& c,const std::string& name) {
+const std::string& scope_of(const Ctx& c,const std::string& name) {
+    static const std::string scene="scene";
     const auto found=c.variable_scopes.find(name);
-    return found==c.variable_scopes.end() ? "scene" : found->second;
+    return found==c.variable_scopes.end() ? scene : found->second;
 }
 bool compatible(const Value& a,const Value& b) {
-    return ValueType(a)==ValueType(b);
+    if(a.index()!=b.index()) return false;
+    // Built-ins have one alternative per type. Named types share an alternative.
+    if(const auto* item=std::get_if<StructValue>(&a)) return item->type==std::get<StructValue>(b).type;
+    if(const auto* item=std::get_if<EnumValue>(&a)) return item->type==std::get<EnumValue>(b).type;
+    if(const auto* item=std::get_if<UserCollectionValue>(&a)) return item->type==std::get<UserCollectionValue>(b).type;
+    return true;
 }
 void type_check(const std::string& name,const Value& expected,const Value& value) {
-    require(compatible(expected,value),"Variable type mismatch: "+name);
+    if(!compatible(expected,value)) throw std::runtime_error("Variable type mismatch: "+name);
+}
+void check_entity_scope(const Ctx& c,const std::string& scope,const EntityRef& owner) {
+    if(scope!="entity") throw std::runtime_error("Unknown variable scope: "+scope);
+    if(!EntityExists(c,owner)) throw std::runtime_error("Entity variable owner does not exist: "+owner.id);
 }
 Value unpack(const Json& value) {
     if(value.is_number()) return FromJson<double>(value);
@@ -29,7 +39,7 @@ VariableStore read_store(const Ctx& c,const Json& data) {
 }
 const Value& lookup(const VariableStore& store,const std::string& name) {
     const auto found=store.find(name);
-    require(found!=store.end(),"Variable not initialized: "+name);
+    if(found==store.end()) throw std::runtime_error("Variable not initialized: "+name);
     return found->second;
 }
 Json packed(const VariableStore& store) {
@@ -42,8 +52,7 @@ const Value& GetScopedVariableValue(const Ctx& c,const std::string& scope,const 
     VariableName(name);
     if(scope=="global") return lookup(c.global_variables,name);
     if(scope=="scene") return lookup(c.variables,name);
-    require(scope=="entity","Unknown variable scope: "+scope);
-    require(EntityExists(c,owner),"Entity variable owner does not exist: "+owner.id);
+    check_entity_scope(c,scope,owner);
     if(const auto entity=c.entity_variables.find(owner.id);entity!=c.entity_variables.end())
         if(const auto found=entity->second.find(name);found!=entity->second.end()) return found->second;
     return lookup(c.entity_variable_defaults,name);
@@ -55,14 +64,18 @@ void SetScopedVariableValue(Ctx& c,const std::string& scope,const std::string& n
     if(scope=="global") store=&c.global_variables;
     else if(scope=="scene") store=&c.variables;
     else {
-        require(scope=="entity","Unknown variable scope: "+scope);
-        require(EntityExists(c,owner),"Entity variable owner does not exist: "+owner.id);
+        check_entity_scope(c,scope,owner);
         if(const auto found=c.entity_variable_defaults.find(name);found!=c.entity_variable_defaults.end()) type_check(name,found->second,value);
         store=&c.entity_variables[owner.id];
     }
-    if(const auto found=store->find(name);found!=store->end()) type_check(name,found->second,value);
-    require(store->contains(name) || store->size()<65536,"Variable storage exceeds 65536 values");
-    store->insert_or_assign(name,std::move(value));
+    const auto pos=store->lower_bound(name);
+    if(pos!=store->end() && pos->first==name) {
+        type_check(name,pos->second,value);
+        pos->second=std::move(value);
+        return;
+    }
+    if(store->size()>=65536) throw std::runtime_error("Variable storage exceeds 65536 values");
+    store->emplace_hint(pos,name,std::move(value));
 }
 const Value& GetVariableValue(const Ctx& c,const std::string& name) {
     return GetScopedVariableValue(c,scope_of(c,name),name,{c.self});
@@ -83,7 +96,7 @@ void LoadVariableState(Ctx& c,const Json& scene) {
         c.variable_scopes.emplace(name,text);
     }
     for(const auto& [name,value]:values) {
-        const auto scope=scope_of(c,name);
+        const auto& scope=scope_of(c,name);
         if(scope=="global") c.global_variables[name]=value;
         else if(scope=="entity") c.entity_variable_defaults[name]=value;
         else c.variables[name]=value;

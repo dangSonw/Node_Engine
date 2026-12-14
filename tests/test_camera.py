@@ -5,6 +5,7 @@ import math
 import pytest
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton
+from editor.core.app_starters import create_starter_project
 from editor.core.builder import GraphBuilder
 from editor.core.camera import default_camera, create_camera, set_active_camera
 from editor.core.document import default_scene, create_project, load_project
@@ -13,6 +14,7 @@ from editor.core.prefabs import add_scene_prefab, instantiate_scene_prefab
 from editor.core.prefab_edits import reconcile_prefab_assets, reset_prefab_instance
 from editor.ui.camera import CameraDialog
 from editor.ui.main_window import MainWindow
+from editor.ui.viewport import default_scene_view
 from tests.test_entities import pair
 from tests.test_native import native
 
@@ -23,6 +25,57 @@ def camera_scene():
                                  rotation=[0, 0, 0], scale=[1, 1, 1], camera=default_camera()))
     scene['active_camera'] = 'camera'
     return scene
+
+
+def test_layer_view_defaults_keep_mixed_and_3d_projects_in_orbit():
+    sprite = {'sprite': {'asset': 'cloud'}}
+    mesh = {'mesh': 'assets/models/cube.gltf'}
+    assert default_scene_view({}, {'entities': [sprite]}) == 'layers'
+    assert default_scene_view({}, {'entities': [sprite, mesh]}) == 'orbit'
+    assert default_scene_view({'editor': {'node_workflow': '3d'}}, {'entities': [sprite]}) == 'orbit'
+    assert default_scene_view({'editor': {'node_workflow': '2d'}}, camera_scene()) == 'layers'
+    assert default_scene_view({'editor': {'scene_camera': 'active'}}, {'entities': [sprite]}) == 'active'
+    assert default_scene_view({'editor': {'node_workflow': '2d'}}, {'ui_assets': [{}]}) == 'flat'
+
+
+def test_layer_view_is_editor_only_across_play_inspect_and_project_switch(app, tmp_path, monkeypatch):
+    path = create_starter_project(tmp_path / 'Art', 'Art', '2d')
+    cube = create_starter_project(tmp_path / 'World', 'World', '3d')
+    window = MainWindow(path, QSettings(str(tmp_path / 'layers.ini'), QSettings.IniFormat))
+    runtime = window.runtime
+    commands = []
+    monkeypatch.setattr(runtime, 'send', lambda command, **args: commands.append((command, args)))
+    try:
+        assert window.project['editor']['scene_camera'] == 'layers'
+        original = window.signature()
+        window.play_aspect = '9:16'
+        runtime.ready = True
+        window.editing_scene = True
+        window.restore_scene_camera()
+        assert commands[-1] == ('camera', {'yaw': 56., 'pitch': 14.})
+        assert not window.actions['Game Camera'].isChecked() and window.surface.aspect is None
+        window.flat_scene.trigger()
+        assert window.flat_scene.isChecked()
+        window.flat_scene.trigger()
+        assert commands[-1][0] == 'camera'
+        window.editing_scene = False
+        window.restore_play_camera()
+        assert commands[-1] == ('view_camera', {'game': True})
+        assert window.surface.aspect == 9 / 16
+        window.inspect_running_scene(True)
+        assert not window.actions['Game Camera'].isChecked() and window.surface.aspect is None
+        window.inspect_running_scene(False)
+        assert window.actions['Game Camera'].isChecked() and window.surface.aspect == 9 / 16
+        assert window.signature() == original and not window.dirty
+        runtime.ready = False
+        assert window.open_project(cube)
+        assert window.scene_view_mode == 'orbit' and not window.flat_scene.isChecked()
+        assert not window.actions['2D Layer View'].isVisible()
+        assert window.surface.aspect is None
+    finally:
+        runtime.ready = False
+        window.close()
+        window.deleteLater()
 
 
 @pytest.mark.parametrize('edit', [{'fov': 0}, {'fov': 180}, {'fov': True}, {'size': 0},

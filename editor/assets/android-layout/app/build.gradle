@@ -10,4 +10,11 @@ android {
         versionCode 1
         versionName '1.0'
     }
+    if (providers.gradleProperty('nodeEngineCompressJni').orNull == 'true') {
+        packaging {
+            jniLibs {
+                useLegacyPackaging = true
+            }
+        }
+    }
 }

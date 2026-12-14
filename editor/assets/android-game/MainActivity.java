@@ -1,9 +1,12 @@
 package APP_PACKAGE;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.util.JsonReader;
 import android.util.JsonToken;
 import org.libsdl.app.SDLActivity;
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -17,6 +20,34 @@ import java.util.zip.ZipInputStream;
 
 public final class MainActivity extends SDLActivity {
     private File project;
+
+    // Called by the native sprite loader on the asset-loading thread.
+    // Read dimensions before allocating either bitmap or GPU upload storage.
+    public static long webpDimensions(byte[] encoded) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(encoded, 0, encoded.length, options);
+        if (!"image/webp".equals(options.outMimeType)) return 0;
+        return ((long) options.outWidth << 32) | (options.outHeight & 0xffffffffL);
+    }
+
+    public static boolean decodeWebp(byte[] encoded, int width, int height, ByteBuffer rgba) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inScaled = false;
+        options.inPremultiplied = false;
+        options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        Bitmap bitmap = BitmapFactory.decodeByteArray(encoded, 0, encoded.length, options);
+        if (bitmap == null) return false;
+        try {
+            if (bitmap.getWidth() != width || bitmap.getHeight() != height ||
+                bitmap.getConfig() != Bitmap.Config.ARGB_8888 || bitmap.getRowBytes() != width * 4 ||
+                bitmap.getByteCount() != rgba.remaining()) return false;
+            bitmap.copyPixelsToBuffer(rgba);
+            return true;
+        } finally {
+            bitmap.recycle();
+        }
+    }
 
     private boolean matchesSize(File file, long size) {
         try {

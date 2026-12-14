@@ -223,11 +223,10 @@ def _commit_replacement(changes, root, *, create_only=False, originals=None):
     recovery = []
     keep_backups = True
     try:
+        versions = dict(originals)
         for index, (target, staged) in enumerate(changes.items()):
             replacing = not create_only and target in originals
-            needs_rollback = replacing or index + 1 < len(changes)
-            if needs_rollback:
-                published = _file_digest(staged)
+            published = _file_digest(staged)
             missing = []
             for parent in target.parents:
                 if parent.exists():
@@ -255,10 +254,15 @@ def _commit_replacement(changes, root, *, create_only=False, originals=None):
                         except OSError:
                             recovery.append(f'{target} (backup: {backup})')
                     raise
-            if needs_rollback:
-                committed.append((target, backup, published))
+            committed.append((target, backup, published))
+            versions[target] = published
             if backup is not None and _file_digest(backup) != originals[target]:
                 raise ValueError(f'Model file changed on disk during import: {target}')
+        # An external exporter can update a dependency while the final model
+        # is being published. Detect it while the original set is recoverable.
+        for path, digest in versions.items():
+            if path.is_symlink() or _file_digest(path) != digest:
+                raise ValueError(f'Model file changed on disk during import: {path}')
     except BaseException as error:
         keep_recovery_files = bool(recovery)
         for index, (target, backup, published) in enumerate(reversed(committed)):

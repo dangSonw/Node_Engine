@@ -33,6 +33,45 @@ control. A conflict in any document stops the entire merge before saving.
 The project save operation checks for concurrent document edits and rolls
 back files if a write fails.
 
+### Merge changes to the scene list
+
+For three version 2 revisions of the same project, add `--merge-manifest`
+to include changes to the manifest. Run the check first.
+
+```powershell
+.\.venv\Scripts\python.exe -m editor.merge --all-scenes --merge-manifest base\Game.nen ours\Game.nen theirs\Game.nen
+.\.venv\Scripts\python.exe -m editor.merge --all-scenes --merge-manifest base\Game.nen ours\Game.nen theirs\Game.nen --apply
+```
+
+Scenes match by ID across revisions, including renamed files. Independent
+additions retain the authors' order. A deleted scene conflicts with an edit
+to its entry, graph or scene. Removing a scene from the manifest leaves its
+files on disk. A new path must be unoccupied. The project ID must agree
+across all three manifests. Other lists such as the manifest asset inventory
+merge as a single value.
+
+### Resolve referenced asset conflicts
+
+Both forms of `--all-scenes` compare SHA-256 hashes across the three folders
+for referenced files, including model dependencies. An incoming change
+that differs from the local file stops the merge. The conflict report
+lists each path and identifies incoming edits, deletions and divergent
+contents. Local-only edits and matching revisions pass automatically.
+
+To accept an incoming edit, resolve the asset in the local folder through
+version control and run the check again. To keep the local file, repeat
+`--keep-local-asset` for each chosen path exactly as the report prints it.
+Review the result and repeat the command with `--apply` to save.
+
+```powershell
+.\.venv\Scripts\python.exe -m editor.merge --all-scenes base\Game.nen ours\Game.nen theirs\Game.nen --keep-local-asset assets/tone.wav
+```
+
+The command rejects stale or misspelled choices and requires valid local
+references. It writes project documents only. During publication it rechecks
+the asset hashes in all three folders and rolls back document writes if an
+asset changed.
+
 ## Matching and conflict rules
 
 The merge matches entities, graph nodes, event definitions and dialogue lines
@@ -54,7 +93,8 @@ choices within one line, cutscene cues, tile arrays, vectors and function defini
 are merged as a single value.
 
 Exit status 0 means validation succeeded. Status 1 reports the first
-conflict with an ID-based path, e.g. `/entities/player/position`.
+document conflict with an ID-based path, e.g. `/entities/player/position`,
+or the list of pending asset conflicts.
 Status 2 indicates a document, compilation, argument or I/O error.
 Resolve the reported change and rerun the command. An existing output
 file is replaced atomically after successful validation.

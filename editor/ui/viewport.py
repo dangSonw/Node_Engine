@@ -2,6 +2,27 @@
 from PySide6.QtWidgets import QWidget
 
 
+def default_scene_view(project, scene):
+    """Choose an editing view without changing the scene's playback camera."""
+    editor = project.get('editor', {})
+    requested = editor.get('scene_camera')
+    if requested in ('layers', 'active', 'orbit', 'flat'):
+        return requested
+    workflow = editor.get('node_workflow', 'all')
+    if workflow == '3d':
+        return 'orbit'
+    entities = scene.get('entities', [])
+    sprites = any(e.get('sprite') for e in entities)
+    tiles = scene.get('features', {}).get('2d', {}).get('tilemap')
+    if workflow == '2d':
+        if project.get('portable_app') or (not entities and scene.get('ui_assets') and not tiles):
+            return 'flat'
+        return 'layers'
+    if (sprites or tiles) and not any(e.get('mesh') for e in entities):
+        return 'layers'
+    return 'orbit'
+
+
 class PreviewSurface(QWidget):
     def __init__(self,parent=None):
         super().__init__(parent)

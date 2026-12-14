@@ -1,9 +1,7 @@
 # Game UI templates and nodes
 
-Basic game UI now runs through the shared RmlUi service in native Preview and
-generated games, both headless and on SDL GPU. Nineteen UI definitions bring the
-builtin registry to 352. This delivers a reusable HUD foundation; the remaining
-category 18 features are listed below.
+Game UI runs through the shared RmlUi service in native Preview and
+generated games, both headless and on SDL GPU.
 
 ## Author a HUD
 
@@ -16,8 +14,11 @@ updates the greeting. A/D moves the robot while gameplay has keyboard focus.
    its name and RML markup; **Import RML…** reads an existing template. Templates
    are saved inside the scene and support Undo/Redo. Imported resource references
    must point to files already under the project's `assets/` directory.
-2. Connect **On Game Start → Create Widget**. Select the template in the Inspector
-   and give its instance a unique Widget name, such as `hud`.
+2. For a HUD that follows the scene, connect **On Scene Loaded → Create Widget**.
+   This event runs on entry and after each scene change or reload. **On Game Start**
+   runs once per Play session. Give one event ownership of each widget instance
+   to avoid creating it twice on first entry. Select the template in the Inspector
+   and give its instance a unique Widget name, such as `hud`. [Scene lifecycle](scenes.md)
 3. Address controls by their RML element IDs. Connect **On Button Click**, **On UI
    Value Changed** or **On UI Text Submitted** to ordinary game actions. Optional
    Widget/Element filters are constant IDs; an empty filter matches all IDs.
@@ -33,6 +34,7 @@ updates the greeting. A/D moves the robot while gameplay has keyboard focus.
 | Set/Get Widget Checked, Set/Get Widget Enabled | Checkbox and form-control state |
 | Focus Widget Element | Keyboard focus by element ID |
 | Set Widget Style, Set Widget Position, Set Widget Size | RCSS property and pixel layout changes |
+| Tween Widget | Interpolate pixel offsets, XY scale, rotation in degrees and opacity with one Progress input |
 | On Button Click, On UI Value Changed, On UI Text Submitted | Deferred graph event entry points |
 
 UI consumes handled mouse/keyboard input before gameplay actions, including
@@ -43,6 +45,21 @@ Pause freezes game/UI state; Stop discards instances, and Play recreates default
 Loading a replacement scene preflights its templates/resources before replacing
 the live scene. Missing images or references outside `assets/` preserve the
 existing scene and runtime process.
+
+## Animate a widget and a scene together
+
+Connect **Get Game Time → Tween Phase → Tween Widget** and run the widget action
+from **On Update**. Create the widget on startup. Set **Delay** and **Duration**
+in seconds, and choose **once**, **loop** or **ping-pong**. Duration is the time
+for one leg. Curve and Controls follow **Ease Range**. For interactive scrubbing,
+connect a slider value to Time.
+
+Offset uses pixels relative to the laid-out position. The action owns the
+element's RCSS transform and opacity. It rotates around the element's transform
+origin. Easing can overshoot, with opacity clamped to 0–1. Use a nested element
+to compose with an authored transform. Share the phase with **Vector Lerp**
+and **Set Position** for sprites or 3D models. **Tween Transform** already
+applies smoothstep internally, so choose a linear phase for that action.
 
 ## Native modules
 
@@ -140,7 +157,116 @@ byte-identical. See `artifacts/validation/ui-workflow-checks.json`,
 `--ui-replay path.json` supplies version-1 events (`move`, `button`, `text`, `key`,
 `clear`) at zero-based frames. `examples/ui_demo/ui-replay.json` exercises clicks,
 disabled behavior, checkbox, slider and Unicode submission on every native path.
-Replay is deterministic context input; it does not prove physical devices or IME.
+The event `{"frame":0,"tap":"go"}` moves the pointer to the center of the
+visible form control `go` on widget `hud`, checks the actual hit target and
+presses and releases the primary button. Supply `"widget":"menu"` for a different
+instance. An obscured, disabled or off-screen center causes a replay error.
+Use `--viewport-size 390 780` with the headless host for a portrait layout and
+control bounds in the snapshot. Physical input and IME require separate tests.
+
+## Bind a native HUD to scene variables
+
+In **Scene > UI Templates…**, edit the template and double-click a row in
+**Structure**. **Properties…** edits the inline style and plain caption. An
+element with an ID can also select compatible scene variables. For example,
+`<progress id="health" ne-bind-value="hp" />` reads a numeric scene variable
+named `hp`. The runtime clamps progress to 0–1.
+
+Text accepts strings, numbers and booleans. Visibility, form control enablement
+and checkbox state accept booleans. The compiler resolves these one-way bindings
+from `ne-bind-text`, `ne-bind-visible`, `ne-bind-enabled`, `ne-bind-checked` and
+`ne-bind-value`. The native UI applies them on creation and when the variable
+changes during layout or frame updates. Use UI events to write user edits back
+to scene variables. Browser previews use the authored defaults.
+
+## Add native game controls
+
+Choose **Scene > UI Templates… > Empty game HUD**, open **Edit…** and
+double-click a control under **Native game HUD**. Select its panel in
+**Structure** and open **Properties…** to edit it. NodeSCP creates the
+same editable template. On a new scene, preview and apply this batch:
+
+~~~python
+variable.set('lives', 3)
+variable.set('paused', 0)
+hud.hearts('life', 'lives', 3)
+hud.bar('health', 'lives', 3, segments=3)
+hud.timer('clock', 75)
+hud.counter('score', 4, label='Pts')
+hud.iconButton('pause', 'pause', value='paused')
+onsceneloaded() >> createwidget('hud','hud')
+~~~
+
+Give each control a unique ID. Reusing it replaces that control's generated
+markup. To target a different template pass `template='status'`. Use the
+control ID for button events or progress and `ne-hud-<id>` for **Tween Widget**
+on the entire panel. Keep one **Create Widget** per instance on scene load.
+
+| Control | Data and appearance |
+|---|---|
+| `hud.bar` | Numeric value or variable, normalized from `min` and `max` (default 0–1) and clamped. Set `segments` to 1–64 and `track` to the empty color. |
+| `hud.hearts` | One filled icon per whole life, up to `max` (1–20). Customize `icon`, `emptyIcon` and `track`. |
+| `hud.counter` | Integer readout truncated toward zero. Optional `label` and `icon`. |
+| `hud.timer` | Seconds displayed as minutes and seconds, clamped to 00:00–5999:59. Bind an elapsed or remaining time variable for a live clock. |
+| `hud.iconButton` | The `value` variable switches to `activeIcon` at 0.5. Built-in pairs are pause/play and sound/mute. Bind `enabled` to a boolean variable. |
+| `hud.button` | Caption in `text`, optional scene variable in `bind`, boolean variable in `enabled`. |
+| `hud.label` | Static text or a variable in `bind`. Set `align` to left, center or right. |
+| `hud.input` | Initial `text` and `limit` of 1–4096 characters. Read user edits via Get Widget Text. |
+| `hud.check` | Set `checked` to a boolean or the name of a boolean variable. Use a Change event to handle user edits. |
+
+Use `hud.patch('health',segments=5,color='#ff8055')` to update specific
+properties on a generated control. Set an optional property to `null` to
+restore its default. `hud.remove('health')` removes that panel and its generated
+style. Review event handlers referring to its ID. Label, input and button
+font sizes accept 6–256 pixels.
+
+Connect **On Button Click** with Widget `hud` and Element `pause` to your
+pause action and update `paused` there. A sound button can similarly drive
+the audio volume and update a muted flag. The bindings only read state.
+For custom icons, supply a PNG or JPEG path under `assets/`. Use
+`frame={'src':'assets/frame.png','width':64,'height':64,'border':8}`
+to draw a nine-slice background using the source dimensions in pixels.
+
+Use `anchor` with `top-left`, `top`, `top-right`, `left`, `center`, `right`,
+`bottom-left`, `bottom` or `bottom-right`. Controls at the same anchor
+stack when inserted unless you specify `y`. Positive edge offsets move inward.
+The manual `safe` inset defaults to 16 pixels. Supply a number or a list
+such as `[24,16,20,16]` in top, right, bottom, left order. Width accepts
+pixels or a percentage such as `'28%'`. Set height in pixels, `color` and
+`background` in #RRGGBB or #RRGGBBAA, and `visible` to a boolean variable.
+
+## Show health, progress and an icon
+
+Create a template with ID `hud` and instantiate it as `hud` on scene load.
+The NodeSCP expression is `onsceneloaded()>>createwidget('hud','hud')`
+when the scene has no existing load handler.
+Use a project image with a path relative to the project root. Place the
+following controls inside the RML body. The example expects a numeric scene
+variable named `score` and an imported `assets/textures/pickup.png`.
+
+~~~html
+<img id="gold" src="assets/textures/pickup.png" style="width:38px; height:38px;" />
+<span id="points" ne-bind-text="score">0</span>
+<progress id="hp" value="1" />
+<progress id="track" value="0" />
+~~~
+
+Put these rules in the head's style block. A progress control draws its
+colored portion on the `fill` child. Give the empty track a distinct color.
+
+~~~css
+progress { display: block; width: 240px; height: 12px; background-color: #514457; }
+#hp fill { background-color: #ff667b; }
+#track fill { background-color: #ffcf56; }
+~~~
+
+With numeric variables `lives` (0–3) and `count` (0–24), send the fractions
+to **Set Widget Value**. On a free Update output the NodeSCP expression is
+`update>>value('hud','hp',get('lives')/3)>>value('hud','track',get('count')/24)`.
+For other ranges, guard a zero maximum and clamp the fraction to 0–1.
+If the scene already maintains a normalized variable, use `ne-bind-value`
+instead of writing the same control from the graph. Check both the replay
+values and a game camera capture with partially filled bars.
 
 ## Remaining work
 
@@ -148,12 +274,11 @@ Internal UI checkpoint groundwork is implemented and exercised across process
 restart, including document/focus history, edited controls, scroll and queued
 events. See [persistence.md](persistence.md#native-ui-checkpoints) for the 105-check
 report, six matching GPU image pairs, rollback guarantees and limitations.
-Public Save/Load Game nodes and transient caret/gesture/animation restoration
-remain pending.
+**Save Game** and **Load Game** expose whole-game checkpoints. Restoration
+of transient caret, gesture and animation state still has limitations.
 
-Templates currently use an RML text editor, with no visual layout designer.
-Dedicated image/button-label, anchor/alignment/z-order nodes, property bindings,
-navigation/gamepad, UI animation/drag/drop, IME composition, accessibility,
+Dedicated image swapping and anchor/alignment/z-order nodes, two-way bindings,
+navigation/gamepad, drag/drop, IME composition, accessibility,
 localization, HDR and other platforms remain incomplete or unverified. Desktop
 Unicode entry/clipboard and Enter were exercised on Windows; this does not
 establish Vietnamese IME composition support.

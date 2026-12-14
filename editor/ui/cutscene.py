@@ -19,8 +19,13 @@ from .cutscene_preview import CutscenePreview
 ACTIONS = {
     'camera': 'Camera cut', 'animation': 'Play animation', 'sound': 'Play sound',
     'stop_sound': 'Stop sound', 'event': 'Broadcast event', 'marker': 'Log marker',
+    'checkpoint': 'Save checkpoint',
 }
 TARGETS = {'camera': 'camera', 'animation': 'entity', 'sound': 'sound', 'event': 'event'}
+DETAILS = {
+    'sound': ('voice', 'cutscene'), 'stop_sound': ('voice', 'cutscene'),
+    'marker': ('name', 'Marker'), 'checkpoint': ('slot', 'chapter'),
+}
 
 
 class CutsceneDialog(QDialog):
@@ -79,7 +84,7 @@ class CutsceneDialog(QDialog):
         layout.addLayout(transport)
         self.table = QTableWidget(0, 5)
         self.table.setAccessibleName('Cutscene cues')
-        self.table.setHorizontalHeaderLabels(['Time (s)', 'Action', 'Target', 'Clip / Voice / Marker', 'Loop'])
+        self.table.setHorizontalHeaderLabels(['Time (s)', 'Action', 'Target', 'Clip / Voice / Marker / Slot', 'Loop'])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setColumnWidth(0, 95)
@@ -195,9 +200,12 @@ class CutsceneDialog(QDialog):
             target.currentIndexChanged.connect(lambda: self._fill_clips(target, picker))
             self.table.setCellWidget(row, 3, picker)
             picker.currentIndexChanged.connect(self._refresh)
-        elif kind in ('sound', 'stop_sound', 'marker'):
-            detail = cue.get('name', 'Marker') if kind == 'marker' else cue.get('voice', 'cutscene')
-            self.table.setItem(row, 3, QTableWidgetItem(detail))
+        elif kind in DETAILS:
+            key, default = DETAILS[kind]
+            detail = QTableWidgetItem(cue.get(key, default))
+            if kind == 'checkpoint':
+                detail.setToolTip('Save Game slot. Open Save Storage in the graph before the cue runs.')
+            self.table.setItem(row, 3, detail)
         if kind in ('animation', 'sound'):
             loop = QCheckBox()
             loop.setAccessibleName('Loop ' + ACTIONS[kind])
@@ -218,8 +226,9 @@ class CutsceneDialog(QDialog):
             cue[TARGETS[kind]] = self.table.cellWidget(row, 2).currentData()
         if kind == 'animation':
             cue['clip'] = self.table.cellWidget(row, 3).currentData()
-        elif kind in ('sound', 'stop_sound', 'marker'):
-            cue['name' if kind == 'marker' else 'voice'] = self.table.item(row, 3).text()
+        elif kind in DETAILS:
+            key, _ = DETAILS[kind]
+            cue[key] = self.table.item(row, 3).text()
         if kind in ('animation', 'sound'):
             cue['loop'] = self.table.cellWidget(row, 4).isChecked()
         return cue
