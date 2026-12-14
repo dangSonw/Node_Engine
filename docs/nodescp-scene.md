@@ -22,7 +22,7 @@ particles.put("embers", "Embers", entity="light")
 
 ## Rebuild Headland
 
-[![Headland with a lit beacon, pine trees, a pier and gulls at sunset](images/release-2.0.0/headland.png)](images/release-2.0.0/headland.png)
+[![Headland with a lit beacon, pine trees, a pier and gulls at sunset](https://cdn.jsdelivr.net/gh/dangSonw/Node_Engine@8618b75c4f8d5fc456810b3fe516e67f3c528bb0/docs/images/release-2.0.0/headland.png)](https://cdn.jsdelivr.net/gh/dangSonw/Node_Engine@8618b75c4f8d5fc456810b3fe516e67f3c528bb0/docs/images/release-2.0.0/headland.png)
 
 The [Headland recipe](../examples/headland.nodescp) builds the island, tower, beacon, pier and birds with 47 commands. The camera frames the tower. The lamp material glows, a point light illuminates nearby objects and the water reflects the scene.
 

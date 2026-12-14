@@ -8,7 +8,7 @@ Version 2.0.0 groups related nodes by operation, adds a layer view for 2D projec
 
 | 2D flight over a mountain lake | 3D flight along a river |
 | --- | --- |
-| [![Glider, collectible and three-heart HUD](images/release-2.0.0/flight-2d.png)](images/release-2.0.0/flight-2d.png) | [![Aeroplane, water and on-screen steering controls](images/release-2.0.0/flight-3d.png)](images/release-2.0.0/flight-3d.png) |
+| [![Glider, collectible and three-heart HUD](https://cdn.jsdelivr.net/gh/dangSonw/Node_Engine@8618b75c4f8d5fc456810b3fe516e67f3c528bb0/docs/images/release-2.0.0/flight-2d.png)](https://cdn.jsdelivr.net/gh/dangSonw/Node_Engine@8618b75c4f8d5fc456810b3fe516e67f3c528bb0/docs/images/release-2.0.0/flight-2d.png) | [![Aeroplane, water and on-screen steering controls](https://cdn.jsdelivr.net/gh/dangSonw/Node_Engine@8618b75c4f8d5fc456810b3fe516e67f3c528bb0/docs/images/release-2.0.0/flight-3d.png)](https://cdn.jsdelivr.net/gh/dangSonw/Node_Engine@8618b75c4f8d5fc456810b3fe516e67f3c528bb0/docs/images/release-2.0.0/flight-3d.png) |
 
 Both captures come from the Windows native player at 960 × 540. The flight scenes illustrate the HUD and materials. For an editable scene you can build from this checkout, try [Headland](nodescp-scene.md#rebuild-headland).
 
